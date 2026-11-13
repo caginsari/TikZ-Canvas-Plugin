@@ -1,0 +1,7 @@
+dist/
+node_modules/
+publish/
+assets/bin/
+src/bin/
+.spike/
+*.log

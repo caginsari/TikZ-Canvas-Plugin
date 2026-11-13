@@ -1,0 +1,42 @@
+{
+	"$comment": "Pinned toolchain versions and SHA-256 checksums. Tectonic digests are the ones published by the GitHub API for release tectonic@0.17.0. MuPDF is pinned by its source tarball digest (mutool is built from it; see build/build-mutool.sh).",
+	"tectonic": {
+		"version": "0.17.0",
+		"releaseTag": "tectonic@0.17.0",
+		"baseUrl": "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/",
+		"assets": {
+			"linux-x64": {
+				"file": "tectonic-0.17.0-x86_64-unknown-linux-musl.tar.gz",
+				"sha256": "8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7",
+				"binary": "tectonic"
+			},
+			"linux-arm64": {
+				"file": "tectonic-0.17.0-aarch64-unknown-linux-musl.tar.gz",
+				"sha256": "b10954a95404f3ab2328d2fa59a5ebab8e657f893fab096f98be8db7c0c979b8",
+				"binary": "tectonic"
+			},
+			"darwin-x64": {
+				"file": "tectonic-0.17.0-x86_64-apple-darwin.tar.gz",
+				"sha256": "7c90ef5b6ddb1eb1937e4337add5237b79338e4b9676459fa91187d24d6cdf80",
+				"binary": "tectonic"
+			},
+			"darwin-arm64": {
+				"file": "tectonic-0.17.0-aarch64-apple-darwin.tar.gz",
+				"sha256": "a3f1cac7c5678f01661a92212f58480ae3b0634115d880dbc59e2953ded45667",
+				"binary": "tectonic"
+			},
+			"win32-x64": {
+				"file": "tectonic-0.17.0-x86_64-pc-windows-msvc.zip",
+				"sha256": "f61ce51f0b0ade1015b7de7ef368541c5424e9756ecbd0d7af97d6d48030845f",
+				"binary": "tectonic.exe"
+			}
+		}
+	},
+	"mupdf": {
+		"version": "1.28.6",
+		"sourceFile": "mupdf-1.28.6-source.tar.gz",
+		"sourceUrl": "https://github.com/ArtifexSoftware/mupdf-downloads/releases/download/1.28.6/mupdf-1.28.6-source.tar.gz",
+		"sha256": "dc85000640a45d90ca9b77b061f6ca67cce0c4d4fbecf8819647baf573eef101",
+		"$note": "No official per-platform mutool binaries exist (checked 2026-11). Build with build/build-mutool.sh. Windows CI builds via MSBuild (see .github/workflows/release.yml)."
+	}
+}

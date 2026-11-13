@@ -1,0 +1,98 @@
+# Builds one .jpl per platform (each bundles its own Tectonic + mutool
+# binaries) and publishes all of them to a GitHub Release when a v* tag is
+# pushed. Users install the .jpl matching their OS/arch.
+#
+# Toolchain pins live in build/checksums.json; everything here reads them.
+
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+          - os: windows-latest
+            platform: win32-x64
+          - os: macos-13
+            platform: darwin-x64
+          - os: macos-14
+            platform: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download pinned Tectonic
+        run: node build/download-binaries.mjs --platform ${{ matrix.platform }} --force
+
+      - name: Build mutool from pinned source (unix)
+        if: runner.os != 'Windows'
+        run: bash build/build-mutool.sh
+
+      - name: Set up MSBuild (Windows)
+        if: runner.os == 'Windows'
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build mutool from pinned source (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\build\build-mutool.ps1
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build plugin archive
+        run: npm run dist
+
+      - name: Upload .jpl artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: joplin-tikz-${{ matrix.platform }}
+          path: publish/*.jpl
+
+      - name: Upload plugin info (manifest+json)
+        uses: actions/upload-artifact@v4
+        with:
+          name: joplin-tikz-${{ matrix.platform }}-info
+          path: publish/*.json
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect release files
+        run: |
+          mkdir -p release
+          find artifacts -name '*.jpl' -exec cp {} release/ \;
+          find artifacts -name '*.json' -exec cp {} release/ \;
+          ls -la release/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true

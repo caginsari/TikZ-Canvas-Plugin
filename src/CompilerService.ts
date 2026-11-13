@@ -1,0 +1,262 @@
+// CompilerService: compiles a TikZ source block to PDF with the bundled
+// Tectonic binary, converts it to SVG with mutool, and reports structured,
+// user-friendly errors (mapping TeX log line numbers back to the code block).
+//
+// Security model (see toolchain.md): Tectonic already disables shell escape
+// by default and we add `--untrusted`; we also run it with a restricted PATH
+// (only the bundled bin dir) and cwd set to a throwaway temp dir, so a
+// malicious document cannot reach the user's tools. Compiling the user's own
+// notes is the intended (and documented) threat model.
+
+import * as path from 'path';
+import * as fs from 'fs';
+import * as os from 'os';
+import { spawn } from 'child_process';
+import { convertPdfToSvg, ConvertError } from './SvgConverter';
+import { parseTectonicLog, toUserLine } from './logParser';
+
+export class CompileError extends Error {
+	constructor(
+		message: string,
+		public readonly kind: 'missing-binary' | 'compile' | 'timeout' | 'io' = 'compile',
+	) {
+		super(message);
+		this.name = 'CompileError';
+	}
+}
+
+export interface RenderSettings {
+	/** Extra `\usepackage{...}` lines (one per element). */
+	extraPackages: string[];
+	/** Raw preamble lines inserted before `\begin{document}`. */
+	fixedPreamble: string;
+	timeoutSec: number;
+}
+
+export interface RenderResult {
+	svgPath: string;
+	pdfPath: string;
+	logText: string;
+	/** Timing data for progress reporting. */
+	elapsedMs: number;
+}
+
+/** Registry of created temp dirs, for the startup stale-dir sweep. */
+export const managedTempDirs: string[] = [];
+
+function tempRoot(): string {
+	const base = path.join(os.tmpdir(), 'joplin-tikz-render');
+	fs.mkdirSync(base, { recursive: true });
+	return base;
+}
+
+/** Resolves the platform-specific bundled binary directory (installed .jpl). */
+export function bundledBinDir(): string {
+	const plat = process.platform === 'win32' ? 'win32' : process.platform;
+	const arch = process.arch === 'x64' ? 'x64' : process.arch === 'arm64' ? 'arm64' : process.arch;
+	return path.join(__dirname, 'bin', `${plat}-${arch}`);
+}
+
+/**
+ * Makes a bundled binary executable. The build/archive process can strip the
+ * executable bit, and it varies by OS how Joplin extracts the .jpl, so we
+ * explicitly chmod on unix before the first spawn. No-op on Windows (the
+ * concept doesn't apply there).
+ */
+export function ensureExecutable(binPath: string): void {
+	if (process.platform === 'win32') return;
+	try {
+		fs.chmodSync(binPath, 0o755);
+	} catch {
+		// Best-effort; if chmod fails the spawn below will surface a clear error.
+	}
+}
+
+/**
+ * Wraps the user's TikZ source in a standalone document. Returns the number
+ * of wrapper lines that precede the user's source (the `header`).
+ */
+export function buildWrapper(source: string, settings: RenderSettings): { tex: string; headerLines: number } {
+	const header: string[] = [
+		'\\documentclass[border=4pt]{standalone}',
+		'\\usepackage{tikz}',
+	];
+	for (const pkg of settings.extraPackages) {
+		const trimmed = pkg.trim();
+		if (trimmed) header.push(trimmed.startsWith('\\') ? trimmed : `\\usepackage{${trimmed}}`);
+	}
+	for (const line of settings.fixedPreamble.split('\n')) {
+		const t = line.trim();
+		if (t) header.push(t);
+	}
+	header.push('\\begin{document}');
+	const headerLines = header.length;
+	const footer = ['\\end{document}'];
+	return { tex: [...header, source, ...footer].join('\n'), headerLines };
+}
+
+/**
+ * Removes stale temp dirs from previous sessions/processes (older than
+ * `maxAgeMs`, default 1 hour).
+ */
+export function sweepStaleTempDirs(maxAgeMs = 60 * 60 * 1000): void {
+	let base: string;
+	try {
+		base = tempRoot();
+	} catch {
+		return; // tmpdir unavailable; nothing to do
+	}
+	const now = Date.now();
+	for (const entry of fs.readdirSync(base)) {
+		const full = path.join(base, entry);
+		try {
+			const st = fs.statSync(full);
+			if (st.isDirectory() && now - st.mtimeMs > maxAgeMs) {
+				fs.rmSync(full, { recursive: true, force: true });
+			}
+		} catch {
+			// ignore files or unremovable entries
+		}
+	}
+}
+
+export class CompilerService {
+	private queue: Promise<unknown> = Promise.resolve();
+
+	/**
+	 * Serializes all renders behind a single-flight promise chain so that a
+	 * burst of requests never runs multiple heavy Tectonic processes at once.
+	 */
+	render(source: string, settings: RenderSettings): Promise<RenderResult> {
+		const job = this.queue.then(() => this.renderNow(source, settings));
+		this.queue = job.catch(() => undefined); // never let one failure poison the chain
+		return job;
+	}
+
+	private async renderNow(source: string, settings: RenderSettings): Promise<RenderResult> {
+		const binariesOk = ['tectonic', 'mutool'].every((name) => {
+			const bin = path.join(bundledBinDir(), process.platform === 'win32' ? `${name}.exe` : name);
+			return fs.existsSync(bin);
+		});
+		if (!binariesOk) {
+			throw new CompileError(
+				'TikZ Renderer: bundled Tectonic/mutool binaries are missing for this platform. ' +
+					'Install a platform-matched build (see README).',
+				'missing-binary',
+			);
+		}
+		// Ensure the bundled binaries are executable (the .jpl build/extraction
+		// may strip the exec bit). Safe to call on every render.
+		ensureExecutable(path.join(bundledBinDir(), process.platform === 'win32' ? 'tectonic.exe' : 'tectonic'));
+		ensureExecutable(path.join(bundledBinDir(), process.platform === 'win32' ? 'mutool.exe' : 'mutool'));
+
+		const workDir = fs.mkdtempSync(path.join(tempRoot(), 'render-'));
+		managedTempDirs.push(workDir);
+		const start = Date.now();
+
+		const { tex, headerLines } = buildWrapper(source, settings);
+		const mainTex = path.join(workDir, 'main.tex');
+		fs.writeFileSync(mainTex, tex, 'utf8');
+
+		try {
+			await this.runTectonic(mainTex, workDir, headerLines, settings.timeoutSec);
+			const pdfPath = path.join(workDir, 'main.pdf');
+			if (!fs.existsSync(pdfPath)) {
+				const logText = safeRead(path.join(workDir, 'main.log'));
+				throw new CompileError(
+					'TikZ Renderer: Tectonic produced no PDF. ' + humanizeLog(logText, headerLines),
+					'compile',
+				);
+			}
+			const svgPath = path.join(workDir, 'render.svg');
+			await convertPdfToSvg(path.join(bundledBinDir(), 'mutool'), pdfPath, svgPath, {
+				timeoutMs: 30_000,
+			});
+			return { svgPath, pdfPath, logText: safeRead(path.join(workDir, 'main.log')), elapsedMs: Date.now() - start };
+		} catch (err) {
+			if (err instanceof ConvertError || err instanceof CompileError) throw err;
+			throw new CompileError(`TikZ Renderer: unexpected failure: ${(err as Error).message}`);
+		} finally {
+			if (!fs.existsSync(workDir)) fs.mkdirSync(workDir, { recursive: true }); // guard
+			// Keep the workDir alive for ephemeral SVG reads by the caller, but
+			// schedule its removal shortly after (the stale sweep catches stragglers).
+			const cleanup = setTimeout(() => {
+				fs.rmSync(workDir, { recursive: true, force: true });
+				const idx = managedTempDirs.indexOf(workDir);
+				if (idx >= 0) managedTempDirs.splice(idx, 1);
+			}, 60_000);
+			cleanup.unref();
+		}
+	}
+
+	private runTectonic(mainTex: string, workDir: string, headerLines: number, timeoutSec: number): Promise<void> {
+		return new Promise((resolve, reject) => {
+			const tectonicPath = path.join(bundledBinDir(), process.platform === 'win32' ? 'tectonic.exe' : 'tectonic');
+			const processEnv: NodeJS.ProcessEnv = {
+				...process.env,
+				PATH: bundledBinDir(), // restricted: only the bundled bin dir
+			};
+			const proc = spawn(tectonicPath, ['--untrusted', 'main.tex', '-o', workDir], {
+				cwd: workDir,
+				env: processEnv,
+			});
+
+			let stderr = '';
+			let done = false;
+			const timer = setTimeout(() => {
+				if (done) return;
+				done = true;
+				proc.kill('SIGKILL');
+				reject(new CompileError(
+					`TikZ Renderer: Tectonic timed out after ${timeoutSec}s. The document may hang (e.g. an unbounded \\foreach).`,
+					'timeout',
+				));
+			}, timeoutSec * 1000);
+			timer.unref();
+
+			proc.stderr.on('data', (c) => { stderr += c; });
+			proc.on('error', (err) => {
+				if (done) return;
+				done = true;
+				clearTimeout(timer);
+				reject(new CompileError(`TikZ Renderer: failed to start Tectonic: ${err.message}`, 'io'));
+			});
+			proc.on('exit', (code) => {
+				if (done) return;
+				done = true;
+				clearTimeout(timer);
+				if (code !== 0) {
+					const logText = safeRead(path.join(workDir, 'main.log')) || stderr;
+					reject(new CompileError(
+						`TikZ Renderer: Tectonic exited with code ${code}.` + humanizeLog(logText, headerLines),
+						'compile',
+					));
+				} else {
+					resolve();
+				}
+			});
+		});
+	}
+}
+
+function safeRead(p: string): string {
+	try {
+		return fs.readFileSync(p, 'utf8');
+	} catch {
+		return '';
+	}
+}
+
+/**
+ * Turns a Tectonic/TeX log into a short user-facing hint with a mapped line
+ * number. We recompute headerLines cheaply from a dummy wrapper (the header is
+ * source-independent) so callers don't have to thread it through.
+ */
+function humanizeLog(logText: string, headerLines: number): string {
+	if (!logText) return ' No error details were produced.';
+	const parsed = parseTectonicLog(logText);
+	if (!parsed) return ' No parseable error was found in Tectonic\'s log.';
+	const userLine = toUserLine(parsed.texLine, headerLines);
+	const lineNote = userLine !== undefined ? ` (line ${userLine} of your TikZ block)` : '';
+	return `\n${parsed.excerpt}${lineNote}`;
+}

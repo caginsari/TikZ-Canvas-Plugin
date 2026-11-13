@@ -1,0 +1,272 @@
+// TikZ Renderer plugin for Joplin (desktop only).
+//
+// Flow:
+//   1. User clicks the toolbar button (or runs "Render TikZ") while editing
+//      a note in the Markdown (CodeMirror 6) editor.
+//   2. We fetch the live editor document + cursor via the content script's
+//      `tikz-get-state` editor command (so unsaved edits are included).
+//   3. We locate every ```tikz fenced block, and for each one:
+//      - compile it to PDF with the bundled Tectonic (--untrusted, restricted
+//        PATH, temp cwd), then convert PDF->SVG with mutool;
+//      - create a Joplin resource from the SVG;
+//      - replace/insert the marked image block `<!-- tikz-local:v1 -->...![](:/<id>)`;
+//      - delete the orphaned resource if we replaced an older render.
+//   4. A toast summarises the result; compile errors open a dialog with the
+//      TeX excerpt and the mapped line number inside the code block.
+
+import joplin from 'api';
+import { ToolbarButtonLocation, ContentScriptType, SettingItemType, SettingItem, ToastType } from 'api/types';
+import { CompilerService, RenderSettings, CompileError, sweepStaleTempDirs } from './CompilerService';
+import { findTikzBlocks, computeRenderEdit, detectShading, TikzEdit } from './tikzBlocks';
+
+const TIMEOUT_DEFAULT = 60;
+
+async function showToast(message: string, type: ToastType = ToastType.Info) {
+	try {
+		await joplin.views.dialogs.showToast({ message, type, duration: 4000 });
+	} catch {
+		// toasts are non-critical
+	}
+}
+
+async function getEditorState(): Promise<{ doc: string; cursor: number }> {
+	// editor.execCommand forwards to the content script command registered in
+	// contentScript.ts. If it returns undefined, the bridge isn't reachable
+	// (e.g. a non-CM6 editor or the content script failed to load).
+	const state = await joplin.commands.execute('editor.execCommand', {
+		name: 'tikz-get-state',
+		args: [],
+	});
+	if (!state || typeof state.doc !== 'string') {
+		throw new CompileError(
+			'TikZ Renderer: could not read the editor. Make sure the note is open in the Markdown editor ' +
+				'(CodeMirror 6) and the plugin content script is active. Rich-text/HTML notes are not supported.',
+			'io',
+		);
+	}
+	return state as { doc: string; cursor: number };
+}
+
+async function applyEdits(edits: TikzEdit[]): Promise<void> {
+	const res = await joplin.commands.execute('editor.execCommand', {
+		name: 'tikz-apply-edits',
+		args: [edits],
+	});
+	if (!res || res.ok !== true) {
+		throw new CompileError('TikZ Renderer: failed to apply edits to the editor. ' + (res?.reason ?? ''));
+	}
+}
+
+async function createSvgResource(svgPath: string): Promise<{ id: string }> {
+	const resource = await joplin.data.post(
+		['resources'],
+		null,
+		{
+			title: `TikZ render ${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}`,
+			mime: 'image/svg+xml',
+		},
+		[{ path: svgPath }],
+	);
+	return { id: resource.id };
+}
+
+async function deleteResource(resourceId: string): Promise<void> {
+	try {
+		await joplin.data.delete(['resources', resourceId], { permanent: 1 });
+	} catch {
+		// best-effort; leaving an orphan is acceptable
+	}
+}
+
+async function readSettings(): Promise<RenderSettings> {
+	const values = await joplin.settings.values(['extraPackages', 'fixedPreamble', 'timeoutSec']);
+	const extraPackages: string[] = Array.isArray(values.extraPackages)
+		? values.extraPackages.map((s) => String(s ?? '').trim()).filter((s) => s.length > 0)
+		: (String(values.extraPackages ?? '').trim() ? [String(values.extraPackages)] : []);
+	return {
+		extraPackages,
+		fixedPreamble: String(values.fixedPreamble ?? ''),
+		timeoutSec: Number(values.timeoutSec ?? TIMEOUT_DEFAULT),
+	};
+}
+
+function applyEditToDoc(doc: string, edit: TikzEdit): string {
+	return doc.slice(0, edit.from) + edit.insert + doc.slice(edit.to);
+}
+
+async function renderNote() {
+	const noteIds = await joplin.workspace.selectedNoteIds();
+	if (!noteIds || noteIds.length !== 1) {
+		await showToast('TikZ Renderer: open a single note to render its TikZ blocks.', ToastType.Error);
+		return;
+	}
+
+	let state: { doc: string; cursor: number };
+	try {
+		state = await getEditorState();
+	} catch (err) {
+		await showToast((err as Error).message, ToastType.Error);
+		return;
+	}
+
+	const blocks = findTikzBlocks(state.doc);
+	if (blocks.length === 0) {
+		await showToast('TikZ Renderer: no ```tikz code blocks found in this note.', ToastType.Info);
+		return;
+	}
+
+	const compiler = new CompilerService();
+	const settings = await readSettings();
+
+	let rendered = 0;
+	let failed = 0;
+	let firstErr: Error | null = null;
+	let shadingWarning = false;
+
+	await showToast(
+		`TikZ Renderer: compiling ${blocks.length} block(s)… (first run downloads TeX packages and can take ~a minute)`,
+	);
+
+	for (const block of blocks) {
+		try {
+			const shading = detectShading(block.content);
+			if (shading.found) shadingWarning = true;
+
+			const result = await compiler.render(block.content, settings);
+
+			let resource: { id: string } | null = null;
+			let replacedId: string | null = null;
+			try {
+				resource = await createSvgResource(result.svgPath);
+				const ce = computeRenderEdit(state.doc, block, resource.id);
+				replacedId = ce.replacedResourceId;
+				// Evolve `state.doc` in place so subsequent blocks' offsets stay correct.
+				state.doc = applyEditToDoc(state.doc, ce.edit);
+				await applyEdits([ce.edit]);
+			} catch (err) {
+				if (resource) await deleteResource(resource.id);
+				throw err;
+			}
+
+			if (replacedId) await deleteResource(replacedId);
+			rendered++;
+		} catch (err) {
+			failed++;
+			if (!firstErr) firstErr = err as Error;
+		}
+	}
+
+	const summary = `TikZ Renderer: rendered ${rendered}/${blocks.length} block(s), ${failed} error(s).` +
+		(shadingWarning ? '\n\nNote: shading features (\\shade, color gradients) are not supported by Tectonic and were skipped.' : '');
+
+	if (firstErr) {
+		await showErrorDialog(firstErr);
+		await showToast(summary, ToastType.Error);
+	} else {
+		await showToast(summary, failed === 0 ? ToastType.Success : ToastType.Info);
+	}
+}
+
+async function showErrorDialog(err: Error) {
+	let message: string;
+	if (err instanceof CompileError) {
+		if (err.kind === 'missing-binary') {
+			message = 'The bundled Tectonic/mutool binaries are missing for this platform.';
+		} else if (err.kind === 'compile') {
+			message = 'Tectonic failed to compile the diagram.\n\n' + err.message;
+		} else {
+			message = err.message;
+		}
+	} else {
+		message = err.message;
+	}
+	try {
+		await joplin.views.dialogs.showMessageBox('TikZ Renderer\n\n' + message);
+	} catch {
+		// dialog failed; nothing else to do
+	}
+}
+
+async function registerDefaultSettings() {
+	const settings: Record<string, SettingItem> = {
+		extraPackages: {
+			value: '',
+			type: SettingItemType.String,
+			label: 'Extra LaTeX packages',
+			description:
+				'LaTeX packages to load after \\usepackage{tikz}. One per line — either a package name ' +
+				'(\\usepackage will be added) or a full \\usepackage line. E.g. pgfplots.',
+			public: true,
+		},
+		fixedPreamble: {
+			value: '',
+			type: SettingItemType.String,
+			label: 'Fixed preamble',
+			description:
+				'Raw lines inserted before \\begin{document}. Use Tectonic bundle fonts only ' +
+				'(do NOT add inputenc/fontenc — see toolchain.md).',
+			public: true,
+		},
+		timeoutSec: {
+			value: TIMEOUT_DEFAULT,
+			type: SettingItemType.Int,
+			label: 'Compile timeout (seconds)',
+			description: 'Kills a Tectonic compile that exceeds this. Raise it for very large documents.',
+			public: true,
+		},
+	};
+	await joplin.settings.registerSettings(settings);
+}
+
+async function prewarm() {
+	try {
+		const settings = await readSettings();
+		const service = new CompilerService();
+		await service.render(
+			'\\begin{tikzpicture}\n\\draw (0,0) -- (1,0);\n\\end{tikzpicture}',
+			settings,
+		);
+		console.info('[tikz] pre-warm completed (TeX package cache ready)');
+	} catch (err) {
+		console.warn('[tikz] pre-warm skipped:', (err as Error).message);
+	}
+}
+
+joplin.plugins.register({
+	onStart: async function () {
+		console.info('[tikz] TikZ Renderer starting…');
+
+		await registerDefaultSettings();
+
+		await joplin.contentScripts.register(
+			ContentScriptType.CodeMirrorPlugin,
+			'com.cagin.joplin-tikz-cm',
+			'./contentScript.js',
+		);
+
+		await joplin.commands.register({
+			name: 'renderTikz',
+			label: 'Render TikZ',
+			iconName: 'fas fa-drafting-compass',
+			enabledCondition: 'markdownEditorVisible',
+			execute: renderNote,
+		});
+
+		await joplin.views.toolbarButtons.create(
+			'renderTikzButton',
+			'renderTikz',
+			ToolbarButtonLocation.EditorToolbar,
+		);
+
+		// Sweep temp dirs left over from previous sessions.
+		sweepStaleTempDirs();
+
+		// Background pre-warm: fetch Tectonic packages so the first real render
+		// is fast, and surface a missing-binaries error early.
+		setTimeout(() => {
+			void prewarm();
+		}, 15_000);
+
+		console.info('[tikz] TikZ Renderer ready');
+	},
+});
