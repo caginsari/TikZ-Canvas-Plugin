@@ -50,11 +50,19 @@ function tempRoot(): string {
 	return base;
 }
 
-/** Resolves the platform-specific bundled binary directory (installed .jpl). */
-export function bundledBinDir(): string {
+/**
+ * The platform-arch key used for the bundled binary directory
+ * (`bin/<platformKey>/` inside the plugin installation dir).
+ *
+ * NOTE: this must NOT be resolved relative to `__dirname` — Joplin copies the
+ * plugin's index.js to a temp dir and runs it from there (see
+ * PluginRunner.ts), so `__dirname` does not point at the plugin's files.
+ * Callers must resolve the base via `joplin.plugins.installationDir()`.
+ */
+export function platformKey(): string {
 	const plat = process.platform === 'win32' ? 'win32' : process.platform;
 	const arch = process.arch === 'x64' ? 'x64' : process.arch === 'arm64' ? 'arm64' : process.arch;
-	return path.join(__dirname, 'bin', `${plat}-${arch}`);
+	return `${plat}-${arch}`;
 }
 
 /**
@@ -124,6 +132,13 @@ export class CompilerService {
 	private queue: Promise<unknown> = Promise.resolve();
 
 	/**
+	 * @param binDir directory containing the `tectonic` and `mutool` binaries
+	 * for this platform — resolve it from `joplin.plugins.installationDir()`,
+	 * never from `__dirname` (which points at Joplin's temp dir at runtime).
+	 */
+	constructor(private binDir: string) {}
+
+	/**
 	 * Serializes all renders behind a single-flight promise chain so that a
 	 * burst of requests never runs multiple heavy Tectonic processes at once.
 	 */
@@ -135,20 +150,20 @@ export class CompilerService {
 
 	private async renderNow(source: string, settings: RenderSettings): Promise<RenderResult> {
 		const binariesOk = ['tectonic', 'mutool'].every((name) => {
-			const bin = path.join(bundledBinDir(), process.platform === 'win32' ? `${name}.exe` : name);
+			const bin = path.join(this.binDir, process.platform === 'win32' ? `${name}.exe` : name);
 			return fs.existsSync(bin);
 		});
 		if (!binariesOk) {
 			throw new CompileError(
-				'TikZ Renderer: bundled Tectonic/mutool binaries are missing for this platform. ' +
+				`TikZ Renderer: bundled Tectonic/mutool binaries are missing for this platform (looked in ${this.binDir}). ` +
 					'Install a platform-matched build (see README).',
 				'missing-binary',
 			);
 		}
 		// Ensure the bundled binaries are executable (the .jpl build/extraction
 		// may strip the exec bit). Safe to call on every render.
-		ensureExecutable(path.join(bundledBinDir(), process.platform === 'win32' ? 'tectonic.exe' : 'tectonic'));
-		ensureExecutable(path.join(bundledBinDir(), process.platform === 'win32' ? 'mutool.exe' : 'mutool'));
+		ensureExecutable(path.join(this.binDir, process.platform === 'win32' ? 'tectonic.exe' : 'tectonic'));
+		ensureExecutable(path.join(this.binDir, process.platform === 'win32' ? 'mutool.exe' : 'mutool'));
 
 		const workDir = fs.mkdtempSync(path.join(tempRoot(), 'render-'));
 		managedTempDirs.push(workDir);
@@ -169,7 +184,7 @@ export class CompilerService {
 				);
 			}
 			const svgPath = path.join(workDir, 'render.svg');
-			await convertPdfToSvg(path.join(bundledBinDir(), 'mutool'), pdfPath, svgPath, {
+			await convertPdfToSvg(path.join(this.binDir, 'mutool'), pdfPath, svgPath, {
 				timeoutMs: 30_000,
 			});
 			return { svgPath, pdfPath, logText: safeRead(path.join(workDir, 'main.log')), elapsedMs: Date.now() - start };
@@ -191,10 +206,10 @@ export class CompilerService {
 
 	private runTectonic(mainTex: string, workDir: string, headerLines: number, timeoutSec: number): Promise<void> {
 		return new Promise((resolve, reject) => {
-			const tectonicPath = path.join(bundledBinDir(), process.platform === 'win32' ? 'tectonic.exe' : 'tectonic');
+			const tectonicPath = path.join(this.binDir, process.platform === 'win32' ? 'tectonic.exe' : 'tectonic');
 			const processEnv: NodeJS.ProcessEnv = {
 				...process.env,
-				PATH: bundledBinDir(), // restricted: only the bundled bin dir
+				PATH: this.binDir, // restricted: only the bundled bin dir
 			};
 			const proc = spawn(tectonicPath, ['--untrusted', 'main.tex', '-o', workDir], {
 				cwd: workDir,

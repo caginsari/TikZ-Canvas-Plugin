@@ -4,6 +4,7 @@
 
 import { spawn } from 'child_process';
 import * as fs from 'fs';
+import * as path from 'path';
 
 export class ConvertError extends Error {
 	constructor(message: string, public readonly pdfPath: string) {
@@ -42,7 +43,7 @@ export function convertPdfToSvg(mutoolPath: string, pdfPath: string, svgPath: st
 		}
 
 		const proc = spawn(mutoolPath, ['draw', '-q', '-F', 'svg', '-o', svgPath, pdfPath], {
-			cwd: __dirname, // arbitrary; mutool only reads the given absolute paths
+			cwd: path.dirname(pdfPath), // mutool only reads absolute paths; keep cwd near the work dir
 		});
 
 		let stdout = '';

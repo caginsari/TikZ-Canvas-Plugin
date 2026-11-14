@@ -15,11 +15,27 @@
 //      TeX excerpt and the mapped line number inside the code block.
 
 import joplin from 'api';
-import { ToolbarButtonLocation, ContentScriptType, SettingItemType, SettingItem, ToastType } from 'api/types';
-import { CompilerService, RenderSettings, CompileError, sweepStaleTempDirs } from './CompilerService';
+import { ToolbarButtonLocation, ContentScriptType, SettingItemType, SettingItem, ToastType, MenuItemLocation } from 'api/types';
+import { CompilerService, RenderSettings, CompileError, sweepStaleTempDirs, platformKey } from './CompilerService';
 import { findTikzBlocks, computeRenderEdit, detectShading, TikzEdit } from './tikzBlocks';
+import * as path from 'path';
 
 const TIMEOUT_DEFAULT = 60;
+
+/**
+ * Directory holding the bundled `tectonic`/`mutool` binaries for this
+ * platform. Resolved from the plugin's installation dir (NOT __dirname —
+ * Joplin copies index.js to a temp dir before running it). Cached after the
+ * first call.
+ */
+let cachedBinDir: string | null = null;
+async function getBinDir(): Promise<string> {
+	if (!cachedBinDir) {
+		const installDir = await joplin.plugins.installationDir();
+		cachedBinDir = path.join(installDir, 'bin', platformKey());
+	}
+	return cachedBinDir;
+}
 
 async function showToast(message: string, type: ToastType = ToastType.Info) {
 	try {
@@ -115,7 +131,7 @@ async function renderNote() {
 		return;
 	}
 
-	const compiler = new CompilerService();
+	const compiler = new CompilerService(await getBinDir());
 	const settings = await readSettings();
 
 	let rendered = 0;
@@ -188,6 +204,11 @@ async function showErrorDialog(err: Error) {
 }
 
 async function registerDefaultSettings() {
+	await joplin.settings.registerSection('tikzRenderer', {
+		label: 'TikZ Renderer',
+		description: 'Settings for the TikZ Renderer plugin (LaTeX preamble and compile behaviour).',
+	});
+
 	const settings: Record<string, SettingItem> = {
 		extraPackages: {
 			value: '',
@@ -197,6 +218,7 @@ async function registerDefaultSettings() {
 				'LaTeX packages to load after \\usepackage{tikz}. One per line — either a package name ' +
 				'(\\usepackage will be added) or a full \\usepackage line. E.g. pgfplots.',
 			public: true,
+			section: 'tikzRenderer',
 		},
 		fixedPreamble: {
 			value: '',
@@ -206,6 +228,7 @@ async function registerDefaultSettings() {
 				'Raw lines inserted before \\begin{document}. Use Tectonic bundle fonts only ' +
 				'(do NOT add inputenc/fontenc — see toolchain.md).',
 			public: true,
+			section: 'tikzRenderer',
 		},
 		timeoutSec: {
 			value: TIMEOUT_DEFAULT,
@@ -213,6 +236,7 @@ async function registerDefaultSettings() {
 			label: 'Compile timeout (seconds)',
 			description: 'Kills a Tectonic compile that exceeds this. Raise it for very large documents.',
 			public: true,
+			section: 'tikzRenderer',
 		},
 	};
 	await joplin.settings.registerSettings(settings);
@@ -221,14 +245,17 @@ async function registerDefaultSettings() {
 async function prewarm() {
 	try {
 		const settings = await readSettings();
-		const service = new CompilerService();
+		const service = new CompilerService(await getBinDir());
 		await service.render(
 			'\\begin{tikzpicture}\n\\draw (0,0) -- (1,0);\n\\end{tikzpicture}',
 			settings,
 		);
 		console.info('[tikz] pre-warm completed (TeX package cache ready)');
 	} catch (err) {
-		console.warn('[tikz] pre-warm skipped:', (err as Error).message);
+		console.warn('[tikz] pre-warm failed:', (err as Error).message);
+		// Make pre-warm failures visible: if spawning the toolchain is broken on
+		// this system, the user should know before they rely on the render button.
+		await showToast('TikZ Renderer: pre-warm failed — rendering may not work. ' + (err as Error).message, ToastType.Error);
 	}
 }
 
@@ -256,6 +283,14 @@ joplin.plugins.register({
 			'renderTikzButton',
 			'renderTikz',
 			ToolbarButtonLocation.EditorToolbar,
+		);
+
+		// Also expose the command in the Tools menu so it stays reachable when
+		// the editor toolbar isn't visible (e.g. viewer-only layout).
+		await joplin.views.menuItems.create(
+			'renderTikzMenuItem',
+			'renderTikz',
+			MenuItemLocation.Tools,
 		);
 
 		// Sweep temp dirs left over from previous sessions.
