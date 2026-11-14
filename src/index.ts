@@ -17,7 +17,7 @@
 import joplin from 'api';
 import { ToolbarButtonLocation, ContentScriptType, SettingItemType, SettingItem, ToastType, MenuItemLocation } from 'api/types';
 import { CompilerService, RenderSettings, CompileError, sweepStaleTempDirs, platformKey, tempRoot } from './CompilerService';
-import { findTikzBlocks, computeRenderEdit, detectShading, TikzEdit } from './tikzBlocks';
+import { findTikzBlocks, computeAllRenderEdits, detectShading, TikzEdit } from './tikzBlocks';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -143,10 +143,6 @@ async function readSettings(): Promise<RenderSettings> {
 	};
 }
 
-function applyEditToDoc(doc: string, edit: TikzEdit): string {
-	return doc.slice(0, edit.from) + edit.insert + doc.slice(edit.to);
-}
-
 async function renderNote() {
 	debugLog('renderNote invoked');
 	const noteIds = await joplin.workspace.selectedNoteIds();
@@ -194,37 +190,49 @@ async function renderNote() {
 	}, 20_000);
 
 	try {
-	for (const block of blocks) {
+	// Phase 1: compile every block (serialized through the shared queue) and
+	// upload each SVG as a Joplin resource. Document edits happen only after
+	// all compiles are known, so block offsets stay consistent.
+	const compiledResources: (string | null)[] = new Array(blocks.length).fill(null);
+	for (let i = 0; i < blocks.length; i++) {
+		const block = blocks[i];
 		try {
 			const shading = detectShading(block.content);
 			if (shading.found) shadingWarning = true;
 
-			debugLog(`renderNote: compiling block at line ${block.line} (${block.content.length} chars)`);
+			debugLog(`renderNote: compiling block ${i} at line ${block.line} (${block.content.length} chars)`);
 			const result = await compiler.render(block.content, settings);
-			debugLog(`renderNote: block compiled in ${result.elapsedMs}ms`);
+			debugLog(`renderNote: block ${i} compiled in ${result.elapsedMs}ms`);
 
-			let resource: { id: string } | null = null;
-			let replacedId: string | null = null;
-			try {
-				resource = await createSvgResource(result.svgPath);
-				const ce = computeRenderEdit(state.doc, block, resource.id);
-				replacedId = ce.replacedResourceId;
-				// Evolve `state.doc` in place so subsequent blocks' offsets stay correct.
-				state.doc = applyEditToDoc(state.doc, ce.edit);
-				await applyEdits([ce.edit]);
-			} catch (err) {
-				if (resource) await deleteResource(resource.id);
-				throw err;
-			}
-
-			if (replacedId) await deleteResource(replacedId);
+			const resource = await createSvgResource(result.svgPath);
+			compiledResources[i] = resource.id;
 			rendered++;
 		} catch (err) {
 			failed++;
 			if (!firstErr) firstErr = err as Error;
-			debugLog(`renderNote: block failed: ${(err as Error).message}`);
+			debugLog(`renderNote: block ${i} failed: ${(err as Error).message}`);
 		}
 	}
+
+	// Phase 2: apply all document edits in ONE editor transaction (offsets are
+	// kept correct by computeAllRenderEdits' running delta; also a single undo
+	// step for the user). On failure, delete the freshly-created resources so
+	// they don't become orphans.
+	const all = computeAllRenderEdits(state.doc, blocks, (i) => compiledResources[i]);
+	if (all.edits.length > 0) {
+		try {
+			await applyEdits(all.edits);
+			state.doc = all.doc;
+			debugLog(`renderNote: applied ${all.edits.length} edit(s); replacing ${all.replacedResourceIds.length} old render(s)`);
+		} catch (err) {
+			for (const id of compiledResources) if (id) await deleteResource(id);
+			failed += rendered;
+			rendered = 0;
+			if (!firstErr) firstErr = err as Error;
+			debugLog(`renderNote: applying edits failed: ${(err as Error).message}`);
+		}
+	}
+	for (const id of all.replacedResourceIds) await deleteResource(id);
 	} finally {
 		clearInterval(progressTicker);
 	}

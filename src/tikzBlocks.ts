@@ -147,6 +147,50 @@ export function computeRenderEdit(doc: string, block: TikzBlock, resourceId: str
 	};
 }
 
+export interface AllRenderEdits {
+	/** The document after applying all edits (for callers that track it locally). */
+	doc: string;
+	/** Edits in document order — safe to apply in a single editor transaction. */
+	edits: TikzEdit[];
+	/** Resource ids of render regions that were replaced (for orphan cleanup). */
+	replacedResourceIds: string[];
+}
+
+/**
+ * Computes edits for ALL rendered blocks at once, keeping offsets correct:
+ * blocks were located in the original document, but every insertion shifts
+ * everything below it, so a running `delta` adjusts each subsequent block's
+ * position. Blocks are processed in document order and every edit lands at or
+ * after its block's fence, so a single cumulative delta is exact.
+ *
+ * `resourceIdFor(i)` returns the new resource id for block i, or null to skip
+ * it (e.g. compilation failed for that block).
+ */
+export function computeAllRenderEdits(
+	doc: string,
+	blocks: TikzBlock[],
+	resourceIdFor: (index: number) => string | null,
+): AllRenderEdits {
+	const edits: TikzEdit[] = [];
+	const replacedResourceIds: string[] = [];
+	let delta = 0;
+	for (let i = 0; i < blocks.length; i++) {
+		const resourceId = resourceIdFor(i);
+		if (!resourceId) continue;
+		const adjusted: TikzBlock = {
+			...blocks[i],
+			start: blocks[i].start + delta,
+			end: blocks[i].end + delta,
+		};
+		const ce = computeRenderEdit(doc, adjusted, resourceId);
+		edits.push(ce.edit);
+		if (ce.replacedResourceId) replacedResourceIds.push(ce.replacedResourceId);
+		doc = doc.slice(0, ce.edit.from) + ce.edit.insert + doc.slice(ce.edit.to);
+		delta += ce.edit.insert.length - (ce.edit.to - ce.edit.from);
+	}
+	return { doc, edits, replacedResourceIds };
+}
+
 export interface ShadingDetection {
 	found: boolean;
 	patterns: string[];
