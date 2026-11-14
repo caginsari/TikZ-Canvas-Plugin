@@ -44,7 +44,8 @@ export interface RenderResult {
 /** Registry of created temp dirs, for the startup stale-dir sweep. */
 export const managedTempDirs: string[] = [];
 
-function tempRoot(): string {
+/** Root directory for render work dirs (created on first use). */
+export function tempRoot(): string {
 	const base = path.join(os.tmpdir(), 'joplin-tikz-render');
 	fs.mkdirSync(base, { recursive: true });
 	return base;

@@ -16,11 +16,37 @@
 
 import joplin from 'api';
 import { ToolbarButtonLocation, ContentScriptType, SettingItemType, SettingItem, ToastType, MenuItemLocation } from 'api/types';
-import { CompilerService, RenderSettings, CompileError, sweepStaleTempDirs, platformKey } from './CompilerService';
+import { CompilerService, RenderSettings, CompileError, sweepStaleTempDirs, platformKey, tempRoot } from './CompilerService';
 import { findTikzBlocks, computeRenderEdit, detectShading, TikzEdit } from './tikzBlocks';
 import * as path from 'path';
+import * as fs from 'fs';
 
 const TIMEOUT_DEFAULT = 60;
+
+/**
+ * Appends a line to the plugin's own debug log in its data dir. The plugin's
+ * console output never reaches Joplin's log.txt (it runs in a hidden Electron
+ * window), so this file is the only reliable way to diagnose what happens
+ * inside the plugin on a user's machine. Never throws.
+ */
+let debugLogPath: string | null = null;
+function debugLog(msg: string): void {
+	try {
+		if (debugLogPath) {
+			fs.appendFileSync(debugLogPath, `${new Date().toISOString()} ${msg}\n`, 'utf8');
+		}
+	} catch {
+		// logging must never break the plugin
+	}
+}
+async function initDebugLog(): Promise<void> {
+	try {
+		const dir = await joplin.plugins.dataDir();
+		debugLogPath = path.join(dir, 'debug.log');
+	} catch {
+		// leave disabled
+	}
+}
 
 /**
  * Directory holding the bundled `tectonic`/`mutool` binaries for this
@@ -35,6 +61,17 @@ async function getBinDir(): Promise<string> {
 		cachedBinDir = path.join(installDir, 'bin', platformKey());
 	}
 	return cachedBinDir;
+}
+
+/**
+ * One shared CompilerService so the pre-warm and user-triggered renders are
+ * serialized through the same single-flight queue (two concurrent Tectonic
+ * runs would contend on the TeX bundle lock).
+ */
+let sharedService: CompilerService | null = null;
+async function getService(): Promise<CompilerService> {
+	if (!sharedService) sharedService = new CompilerService(await getBinDir());
+	return sharedService;
 }
 
 async function showToast(message: string, type: ToastType = ToastType.Info) {
@@ -111,8 +148,10 @@ function applyEditToDoc(doc: string, edit: TikzEdit): string {
 }
 
 async function renderNote() {
+	debugLog('renderNote invoked');
 	const noteIds = await joplin.workspace.selectedNoteIds();
 	if (!noteIds || noteIds.length !== 1) {
+		debugLog(`renderNote: expected 1 selected note, got ${noteIds?.length ?? 'none'}`);
 		await showToast('TikZ Renderer: open a single note to render its TikZ blocks.', ToastType.Error);
 		return;
 	}
@@ -121,18 +160,21 @@ async function renderNote() {
 	try {
 		state = await getEditorState();
 	} catch (err) {
+		debugLog(`renderNote: getEditorState failed: ${(err as Error).message}`);
 		await showToast((err as Error).message, ToastType.Error);
 		return;
 	}
 
 	const blocks = findTikzBlocks(state.doc);
+	debugLog(`renderNote: editor doc ${state.doc.length} chars, ${blocks.length} tikz block(s)`);
 	if (blocks.length === 0) {
 		await showToast('TikZ Renderer: no ```tikz code blocks found in this note.', ToastType.Info);
 		return;
 	}
 
-	const compiler = new CompilerService(await getBinDir());
+	const compiler = await getService();
 	const settings = await readSettings();
+	debugLog(`renderNote: settings timeoutSec=${settings.timeoutSec}, extraPackages=${settings.extraPackages.length}`);
 
 	let rendered = 0;
 	let failed = 0;
@@ -143,12 +185,23 @@ async function renderNote() {
 		`TikZ Renderer: compiling ${blocks.length} block(s)… (first run downloads TeX packages and can take ~a minute)`,
 	);
 
+	// Long compiles (cold TeX bundle download) can exceed a minute; re-toast
+	// periodically so the user knows it is still working.
+	const startTime = Date.now();
+	const progressTicker = setInterval(() => {
+		const secs = Math.round((Date.now() - startTime) / 1000);
+		void showToast(`TikZ Renderer: still compiling… (${secs}s elapsed)`);
+	}, 20_000);
+
+	try {
 	for (const block of blocks) {
 		try {
 			const shading = detectShading(block.content);
 			if (shading.found) shadingWarning = true;
 
+			debugLog(`renderNote: compiling block at line ${block.line} (${block.content.length} chars)`);
 			const result = await compiler.render(block.content, settings);
+			debugLog(`renderNote: block compiled in ${result.elapsedMs}ms`);
 
 			let resource: { id: string } | null = null;
 			let replacedId: string | null = null;
@@ -169,9 +222,14 @@ async function renderNote() {
 		} catch (err) {
 			failed++;
 			if (!firstErr) firstErr = err as Error;
+			debugLog(`renderNote: block failed: ${(err as Error).message}`);
 		}
 	}
+	} finally {
+		clearInterval(progressTicker);
+	}
 
+	debugLog(`renderNote: done — ${rendered} rendered, ${failed} failed`);
 	const summary = `TikZ Renderer: rendered ${rendered}/${blocks.length} block(s), ${failed} error(s).` +
 		(shadingWarning ? '\n\nNote: shading features (\\shade, color gradients) are not supported by Tectonic and were skipped.' : '');
 
@@ -244,15 +302,18 @@ async function registerDefaultSettings() {
 
 async function prewarm() {
 	try {
+		debugLog('prewarm: starting');
 		const settings = await readSettings();
-		const service = new CompilerService(await getBinDir());
+		const service = await getService();
 		await service.render(
 			'\\begin{tikzpicture}\n\\draw (0,0) -- (1,0);\n\\end{tikzpicture}',
 			settings,
 		);
 		console.info('[tikz] pre-warm completed (TeX package cache ready)');
+		debugLog('prewarm: completed OK');
 	} catch (err) {
 		console.warn('[tikz] pre-warm failed:', (err as Error).message);
+		debugLog(`prewarm: FAILED: ${(err as Error).message}`);
 		// Make pre-warm failures visible: if spawning the toolchain is broken on
 		// this system, the user should know before they rely on the render button.
 		await showToast('TikZ Renderer: pre-warm failed — rendering may not work. ' + (err as Error).message, ToastType.Error);
@@ -262,6 +323,15 @@ async function prewarm() {
 joplin.plugins.register({
 	onStart: async function () {
 		console.info('[tikz] TikZ Renderer starting…');
+
+		await initDebugLog();
+		debugLog(`onStart: platform=${process.platform} arch=${process.arch}`);
+		try {
+			debugLog(`onStart: binDir=${await getBinDir()}`);
+			debugLog(`onStart: tempRoot=${tempRoot()}`);
+		} catch (err) {
+			debugLog(`onStart: environment probe failed: ${(err as Error).message}`);
+		}
 
 		await registerDefaultSettings();
 
