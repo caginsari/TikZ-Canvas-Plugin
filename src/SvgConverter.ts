@@ -6,6 +6,16 @@ import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 
+/**
+ * Calls Node's `Timeout.unref()` when it exists. In Joplin's plugin window
+ * (an Electron renderer) `setTimeout` is the browser one, which returns a
+ * plain number without `.unref()` — so guard instead of assuming Node.
+ */
+export function unrefTimer(timer: unknown): void {
+	const t = timer as { unref?: () => void };
+	if (t && typeof t.unref === 'function') t.unref();
+}
+
 export class ConvertError extends Error {
 	constructor(message: string, public readonly pdfPath: string) {
 		super(message);
@@ -56,7 +66,7 @@ export function convertPdfToSvg(mutoolPath: string, pdfPath: string, svgPath: st
 			proc.kill('SIGKILL');
 			reject(new ConvertError(`${ERR_PREFIX} Timed out after ${options.timeoutMs}ms.`, pdfPath));
 		}, options.timeoutMs);
-		timer.unref();
+		unrefTimer(timer);
 
 		proc.stdout.on('data', (c) => { stdout += c; });
 		proc.stderr.on('data', (c) => { stderr += c; });

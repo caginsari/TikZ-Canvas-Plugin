@@ -12,7 +12,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { spawn } from 'child_process';
-import { convertPdfToSvg, ConvertError } from './SvgConverter';
+import { convertPdfToSvg, ConvertError, unrefTimer } from './SvgConverter';
 import { parseTectonicLog, toUserLine } from './logParser';
 
 export class CompileError extends Error {
@@ -200,7 +200,7 @@ export class CompilerService {
 				const idx = managedTempDirs.indexOf(workDir);
 				if (idx >= 0) managedTempDirs.splice(idx, 1);
 			}, 60_000);
-			cleanup.unref();
+			unrefTimer(cleanup);
 		}
 	}
 
@@ -227,7 +227,7 @@ export class CompilerService {
 					'timeout',
 				));
 			}, timeoutSec * 1000);
-			timer.unref();
+			unrefTimer(timer);
 
 			proc.stderr.on('data', (c) => { stderr += c; });
 			proc.on('error', (err) => {
