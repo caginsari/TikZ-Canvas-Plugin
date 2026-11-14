@@ -157,14 +157,19 @@ export interface AllRenderEdits {
 }
 
 /**
- * Computes edits for ALL rendered blocks at once, keeping offsets correct:
- * blocks were located in the original document, but every insertion shifts
- * everything below it, so a running `delta` adjusts each subsequent block's
- * position. Blocks are processed in document order and every edit lands at or
- * after its block's fence, so a single cumulative delta is exact.
+ * Computes edits for ALL rendered blocks at once, in the coordinate system of
+ * the ORIGINAL document (before any edit is applied). This is exactly what
+ * CodeMirror 6 expects when several changes are dispatched in a single
+ * transaction: positions are interpreted relative to the pre-transaction
+ * document and CM6 maps them through each other internally (changes must be
+ * sorted and non-overlapping — block fences never overlap by construction).
  *
  * `resourceIdFor(i)` returns the new resource id for block i, or null to skip
  * it (e.g. compilation failed for that block).
+ *
+ * The returned `doc` (original doc with all edits applied) is provided for
+ * callers that track the document locally; it is built by applying the edits
+ * in reverse order so their original coordinates stay valid.
  */
 export function computeAllRenderEdits(
 	doc: string,
@@ -173,22 +178,21 @@ export function computeAllRenderEdits(
 ): AllRenderEdits {
 	const edits: TikzEdit[] = [];
 	const replacedResourceIds: string[] = [];
-	let delta = 0;
 	for (let i = 0; i < blocks.length; i++) {
 		const resourceId = resourceIdFor(i);
 		if (!resourceId) continue;
-		const adjusted: TikzBlock = {
-			...blocks[i],
-			start: blocks[i].start + delta,
-			end: blocks[i].end + delta,
-		};
-		const ce = computeRenderEdit(doc, adjusted, resourceId);
+		// Original-document coordinates: each block's own existing-render
+		// region (if any) is found by scanning forward from its fence; other
+		// blocks' edits never affect these positions.
+		const ce = computeRenderEdit(doc, blocks[i], resourceId);
 		edits.push(ce.edit);
 		if (ce.replacedResourceId) replacedResourceIds.push(ce.replacedResourceId);
-		doc = doc.slice(0, ce.edit.from) + ce.edit.insert + doc.slice(ce.edit.to);
-		delta += ce.edit.insert.length - (ce.edit.to - ce.edit.from);
 	}
-	return { doc, edits, replacedResourceIds };
+	let finalDoc = doc;
+	for (const e of [...edits].sort((a, b) => b.from - a.from)) {
+		finalDoc = finalDoc.slice(0, e.from) + e.insert + finalDoc.slice(e.to);
+	}
+	return { doc: finalDoc, edits, replacedResourceIds };
 }
 
 export interface ShadingDetection {
