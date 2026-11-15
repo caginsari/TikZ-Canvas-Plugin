@@ -1,6 +1,7 @@
 {
 	"extraScripts": [
 		"contentScript.ts",
-		"markdownItPlugin.ts"
+		"markdownItPlugin.ts",
+		"canvasView.js"
 	]
 }

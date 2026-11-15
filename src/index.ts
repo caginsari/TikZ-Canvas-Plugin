@@ -18,6 +18,7 @@ import joplin from 'api';
 import { ToolbarButtonLocation, ContentScriptType, SettingItemType, SettingItem, ToastType, MenuItemLocation } from 'api/types';
 import { CompilerService, RenderSettings, CompileError, sweepStaleTempDirs, platformKey, tempRoot } from './CompilerService';
 import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRender, hashBlockContent, TikzEdit } from './tikzBlocks';
+import { openTikzCanvas, CanvasEdits } from './canvasDialog';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -331,6 +332,19 @@ async function registerDefaultSettings() {
 	await joplin.settings.registerSettings(settings);
 }
 
+async function openCanvasCommand() {
+	try {
+		const edits = await openTikzCanvas();
+		if (!edits || edits.length === 0) return; // cancelled
+		await applyEdits(edits);
+		await showToast('Diagram applied — rendering…');
+		await renderNote();
+	} catch (err) {
+		debugLog(`openCanvasCommand failed: ${(err as Error).message}`);
+		await showToast((err as Error).message, ToastType.Error);
+	}
+}
+
 async function prewarm() {
 	try {
 		debugLog('prewarm: starting');
@@ -404,6 +418,25 @@ joplin.plugins.register({
 
 		// Sweep temp dirs left over from previous sessions.
 		sweepStaleTempDirs();
+
+		// "TikZ Canvas" — open the visual diagram editor (modal dialog).
+		await joplin.commands.register({
+			name: 'openTikzCanvas',
+			label: 'TikZ Canvas…',
+			iconName: 'fas fa-drafting-compass',
+			enabledCondition: 'markdownEditorVisible',
+			execute: openCanvasCommand,
+		});
+		await joplin.views.toolbarButtons.create(
+			'openTikzCanvasButton',
+			'openTikzCanvas',
+			ToolbarButtonLocation.EditorToolbar,
+		);
+		await joplin.views.menuItems.create(
+			'openTikzCanvasMenuItem',
+			'openTikzCanvas',
+			MenuItemLocation.Tools,
+		);
 
 		// Background pre-warm: fetch Tectonic packages so the first real render
 		// is fast, and surface a missing-binaries error early.
