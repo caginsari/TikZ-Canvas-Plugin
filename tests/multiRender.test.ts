@@ -37,7 +37,7 @@ describe('computeAllRenderEdits (regression: multi-block offset shifting)', () =
 		expect(blocks).toHaveLength(3);
 
 		const ids = [ID_A, ID_B, ID_C];
-		const all = computeAllRenderEdits(DOC, blocks, (i) => ids[i]);
+		const all = computeAllRenderEdits(DOC, blocks, (i) => ({ id: ids[i] }));
 
 		// Structural assertions on the evolved document:
 		const markerA = all.doc.indexOf(`<!-- tikz-local:v1 r=${ID_A} -->`);
@@ -62,7 +62,7 @@ describe('computeAllRenderEdits (regression: multi-block offset shifting)', () =
 	it('re-render replaces markers in place and reports all old resources', () => {
 		const blocks = findTikzBlocks(DOC);
 		const ids = [ID_A, ID_B, ID_C];
-		const first = computeAllRenderEdits(DOC, blocks, (i) => ids[i]);
+		const first = computeAllRenderEdits(DOC, blocks, (i) => ({ id: ids[i] }));
 
 		// Second render with new ids on the evolved document:
 		const blocks2 = findTikzBlocks(first.doc);
@@ -71,7 +71,7 @@ describe('computeAllRenderEdits (regression: multi-block offset shifting)', () =
 		expect(blocks2[1].content).toBe('\\begin{tikzpicture}\n  \\draw (1,1);\n\\end{tikzpicture}');
 
 		const ids2 = [ID_D, ID_D.replace(/d/g, 'e'), ID_D.replace(/d/g, 'f')];
-		const second = computeAllRenderEdits(first.doc, blocks2, (i) => ids2[i]);
+		const second = computeAllRenderEdits(first.doc, blocks2, (i) => ({ id: ids2[i] }));
 		expect(second.replacedResourceIds.sort()).toEqual([ID_A, ID_B, ID_C].sort());
 		// New markers are present, old ones gone:
 		expect(second.doc).toContain(`r=${ids2[0]}`);
@@ -85,7 +85,7 @@ describe('computeAllRenderEdits (regression: multi-block offset shifting)', () =
 	it('skips failed blocks without disturbing others', () => {
 		const blocks = findTikzBlocks(DOC);
 		// Middle block "failed to compile" (null):
-		const all = computeAllRenderEdits(DOC, blocks, (i) => (i === 1 ? null : i === 0 ? ID_A : ID_C));
+		const all = computeAllRenderEdits(DOC, blocks, (i) => (i === 1 ? null : { id: i === 0 ? ID_A : ID_C }));
 		expect(all.edits).toHaveLength(2);
 		expect(all.doc).toContain(`r=${ID_A}`);
 		expect(all.doc).toContain(`r=${ID_C}`);
@@ -98,7 +98,7 @@ describe('computeAllRenderEdits (regression: multi-block offset shifting)', () =
 	it('matches buildRenderBlock output for single block docs', () => {
 		const doc = '```tikz\nX\n```';
 		const blocks = findTikzBlocks(doc);
-		const all = computeAllRenderEdits(doc, blocks, () => ID_A);
+		const all = computeAllRenderEdits(doc, blocks, () => ({ id: ID_A }));
 		expect(all.edits).toHaveLength(1);
 		expect(all.doc).toBe(doc + '\n' + buildRenderBlock(ID_A));
 	});

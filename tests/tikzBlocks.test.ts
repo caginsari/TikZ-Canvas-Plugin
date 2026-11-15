@@ -146,3 +146,33 @@ describe('detectShading', () => {
 		expect(r.patterns).toEqual([]);
 	});
 });
+describe('content-hash markers (skip-unchanged support)', () => {
+	it('buildRenderBlock embeds the hash and findExistingRender reads it back', async () => {
+		const { buildRenderBlock, findExistingRender, findTikzBlocks } = await import('../src/tikzBlocks');
+		const id = 'e'.repeat(32);
+		const doc = '```tikz\nA\n```\n\n' + buildRenderBlock(id, 'deadbeef');
+		const block = findTikzBlocks(doc)[0];
+		const region = findExistingRender(doc, block.end)!;
+		expect(region.resourceId).toBe(id);
+		expect(region.hash).toBe('deadbeef');
+	});
+
+	it('legacy markers without a hash parse with hash=null', async () => {
+		const { findExistingRender, findTikzBlocks } = await import('../src/tikzBlocks');
+		const id = 'f'.repeat(32);
+		const doc = '```tikz\nA\n```\n<!-- tikz-local:v1 r=' + id + ' -->\n![](:/' + id + ')\n<!-- /tikz-local:v1 -->';
+		const block = findTikzBlocks(doc)[0];
+		const region = findExistingRender(doc, block.end)!;
+		expect(region.resourceId).toBe(id);
+		expect(region.hash).toBeNull();
+	});
+
+	it('hashBlockContent is deterministic, 8 hex chars, and change-sensitive', async () => {
+		const { hashBlockContent } = await import('../src/tikzBlocks');
+		const a = hashBlockContent('\\draw (0,0);');
+		expect(a).toMatch(/^[0-9a-f]{8}$/);
+		expect(hashBlockContent('\\draw (0,0);')).toBe(a);
+		expect(hashBlockContent('\\draw (0,1);')).not.toBe(a);
+		expect(hashBlockContent('')).toMatch(/^[0-9a-f]{8}$/);
+	});
+});

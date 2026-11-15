@@ -17,7 +17,7 @@
 import joplin from 'api';
 import { ToolbarButtonLocation, ContentScriptType, SettingItemType, SettingItem, ToastType, MenuItemLocation } from 'api/types';
 import { CompilerService, RenderSettings, CompileError, sweepStaleTempDirs, platformKey, tempRoot } from './CompilerService';
-import { findTikzBlocks, computeAllRenderEdits, detectShading, TikzEdit } from './tikzBlocks';
+import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRender, hashBlockContent, TikzEdit } from './tikzBlocks';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -131,6 +131,15 @@ async function deleteResource(resourceId: string): Promise<void> {
 	}
 }
 
+async function resourceExists(resourceId: string): Promise<boolean> {
+	try {
+		await joplin.data.get(['resources', resourceId], { fields: ['id'] });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 async function readSettings(): Promise<RenderSettings> {
 	const values = await joplin.settings.values(['extraPackages', 'fixedPreamble', 'timeoutSec']);
 	const extraPackages: string[] = Array.isArray(values.extraPackages)
@@ -174,6 +183,7 @@ async function renderNote() {
 
 	let rendered = 0;
 	let failed = 0;
+	let skipped = 0;
 	let firstErr: Error | null = null;
 	let shadingWarning = false;
 
@@ -193,9 +203,21 @@ async function renderNote() {
 	// Phase 1: compile every block (serialized through the shared queue) and
 	// upload each SVG as a Joplin resource. Document edits happen only after
 	// all compiles are known, so block offsets stay consistent.
-	const compiledResources: (string | null)[] = new Array(blocks.length).fill(null);
+	//
+	// Blocks whose source (and the shared preamble) is unchanged since their
+	// existing render — verified by the content hash stored in the marker — are
+	// skipped entirely, as long as the referenced resource still exists.
+	const settingsFingerprint = hashBlockContent(JSON.stringify([settings.extraPackages, settings.fixedPreamble]));
+	const compiledResources: ({ id: string; hash: string } | null)[] = new Array(blocks.length).fill(null);
 	for (let i = 0; i < blocks.length; i++) {
 		const block = blocks[i];
+		const contentHash = hashBlockContent(settingsFingerprint + '\n' + block.content);
+		const existing = findExistingRender(state.doc, block.end);
+		if (existing && existing.hash === contentHash && (await resourceExists(existing.resourceId))) {
+			skipped++;
+			debugLog(`renderNote: block ${i} unchanged (h=${contentHash}), skipping`);
+			continue;
+		}
 		try {
 			const shading = detectShading(block.content);
 			if (shading.found) shadingWarning = true;
@@ -205,7 +227,7 @@ async function renderNote() {
 			debugLog(`renderNote: block ${i} compiled in ${result.elapsedMs}ms`);
 
 			const resource = await createSvgResource(result.svgPath);
-			compiledResources[i] = resource.id;
+			compiledResources[i] = { id: resource.id, hash: contentHash };
 			rendered++;
 		} catch (err) {
 			failed++;
@@ -225,7 +247,7 @@ async function renderNote() {
 			state.doc = all.doc;
 			debugLog(`renderNote: applied ${all.edits.length} edit(s); replacing ${all.replacedResourceIds.length} old render(s)`);
 		} catch (err) {
-			for (const id of compiledResources) if (id) await deleteResource(id);
+			for (const res of compiledResources) if (res) await deleteResource(res.id);
 			failed += rendered;
 			rendered = 0;
 			if (!firstErr) firstErr = err as Error;
@@ -237,8 +259,9 @@ async function renderNote() {
 		clearInterval(progressTicker);
 	}
 
-	debugLog(`renderNote: done — ${rendered} rendered, ${failed} failed`);
-	const summary = `TikZ Renderer: rendered ${rendered}/${blocks.length} block(s), ${failed} error(s).` +
+	debugLog(`renderNote: done — ${rendered} rendered, ${skipped} unchanged, ${failed} failed`);
+	const summary = `TikZ Renderer: rendered ${rendered}/${blocks.length} block(s), ${failed} error(s)` +
+		(skipped > 0 ? `, ${skipped} unchanged skipped` : '') + '.' +
 		(shadingWarning ? '\n\nNote: shading features (\\shade, color gradients) are not supported by Tectonic and were skipped.' : '');
 
 	if (firstErr) {
@@ -347,6 +370,14 @@ joplin.plugins.register({
 			ContentScriptType.CodeMirrorPlugin,
 			'com.cagin.joplin-tikz-cm',
 			'./contentScript.js',
+		);
+
+		// Markdown-it plugin: collapses ```tikz source blocks in the note viewer
+		// (source stays fully visible in the editor).
+		await joplin.contentScripts.register(
+			ContentScriptType.MarkdownItPlugin,
+			'com.cagin.joplin-tikz-mdit',
+			'./markdownItPlugin.js',
 		);
 
 		await joplin.commands.register({

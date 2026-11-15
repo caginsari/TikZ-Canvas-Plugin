@@ -26,6 +26,22 @@ export interface RenderRegion {
 	start: number;
 	end: number;
 	resourceId: string;
+	/** Content hash stored in the marker, or null for pre-hash markers. */
+	hash: string | null;
+}
+
+/**
+ * FNV-1a 32-bit hash (8 hex chars). Pure and dependency-free (the plugin runs
+ * in an Electron renderer where Node's crypto is not guaranteed) — plenty for
+ * detecting "did this block's source change since its last render".
+ */
+export function hashBlockContent(s: string): string {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < s.length; i++) {
+		h ^= s.charCodeAt(i);
+		h = Math.imul(h, 0x01000193);
+	}
+	return (h >>> 0).toString(16).padStart(8, '0');
 }
 
 const OPEN_FENCE_RE = /^\s{0,3}(`{3,}|~{3,})\s*(tikz)\b\s*.*$/i;
@@ -92,10 +108,12 @@ export function findTikzBlocks(doc: string): TikzBlock[] {
 }
 
 /**
- * Builds the marked render block inserted after a code fence.
+ * Builds the marked render block inserted after a code fence. The optional
+ * content hash lets later renders skip blocks whose source hasn't changed.
  */
-export function buildRenderBlock(resourceId: string): string {
-	return `<!-- tikz-local:v1 r=${resourceId} -->\n![](:/${resourceId})\n<!-- /tikz-local:v1 -->`;
+export function buildRenderBlock(resourceId: string, hash?: string): string {
+	const h = hash ? `h=${hash} ` : '';
+	return `<!-- tikz-local:v1 ${h}r=${resourceId} -->\n![](:/${resourceId})\n<!-- /tikz-local:v1 -->`;
 }
 
 /**
@@ -112,14 +130,15 @@ export function findExistingRender(doc: string, fromOffset: number): RenderRegio
 	let pos = 0;
 	while (pos < tail.length && /\s/.test(tail[pos])) pos++;
 
-	const regionRe = /^<!--\s*tikz-local:v1\s+r=([a-f0-9]{32})\s*-->[\s\S]{0,400}?<!--\s*\/tikz-local:v1\s*-->/;
+	const regionRe = /^<!--\s*tikz-local:v1\s+(?:h=([0-9a-f]{8})\s+)?r=([a-f0-9]{32})\s*-->[\s\S]{0,400}?<!--\s*\/tikz-local:v1\s*-->/;
 	const m = tail.slice(pos).match(regionRe);
 	if (!m) return null;
 
 	return {
 		start: fromOffset + pos,
 		end: fromOffset + pos + m[0].length,
-		resourceId: m[1],
+		resourceId: m[2],
+		hash: m[1] ?? null,
 	};
 }
 
@@ -133,16 +152,16 @@ export interface TikzEdit {
  * Computes the single edit that renders one block: replaces an existing
  * render region after the fence, or inserts a new one right after it.
  */
-export function computeRenderEdit(doc: string, block: TikzBlock, resourceId: string): { edit: TikzEdit; replacedResourceId: string | null } {
+export function computeRenderEdit(doc: string, block: TikzBlock, resourceId: string, hash?: string): { edit: TikzEdit; replacedResourceId: string | null } {
 	const existing = findExistingRender(doc, block.end);
 	if (existing) {
 		return {
-			edit: { from: existing.start, to: existing.end, insert: buildRenderBlock(resourceId) },
+			edit: { from: existing.start, to: existing.end, insert: buildRenderBlock(resourceId, hash) },
 			replacedResourceId: existing.resourceId,
 		};
 	}
 	return {
-		edit: { from: block.end, to: block.end, insert: `\n${buildRenderBlock(resourceId)}` },
+		edit: { from: block.end, to: block.end, insert: `\n${buildRenderBlock(resourceId, hash)}` },
 		replacedResourceId: null,
 	};
 }
@@ -164,8 +183,8 @@ export interface AllRenderEdits {
  * document and CM6 maps them through each other internally (changes must be
  * sorted and non-overlapping — block fences never overlap by construction).
  *
- * `resourceIdFor(i)` returns the new resource id for block i, or null to skip
- * it (e.g. compilation failed for that block).
+ * `resourceIdFor(i)` returns `{ id, hash? }` for block i, or null to skip it
+ * (e.g. compilation failed, or the existing render is already up to date).
  *
  * The returned `doc` (original doc with all edits applied) is provided for
  * callers that track the document locally; it is built by applying the edits
@@ -174,17 +193,17 @@ export interface AllRenderEdits {
 export function computeAllRenderEdits(
 	doc: string,
 	blocks: TikzBlock[],
-	resourceIdFor: (index: number) => string | null,
+	resourceIdFor: (index: number) => { id: string; hash?: string } | null,
 ): AllRenderEdits {
 	const edits: TikzEdit[] = [];
 	const replacedResourceIds: string[] = [];
 	for (let i = 0; i < blocks.length; i++) {
-		const resourceId = resourceIdFor(i);
-		if (!resourceId) continue;
+		const res = resourceIdFor(i);
+		if (!res) continue;
 		// Original-document coordinates: each block's own existing-render
 		// region (if any) is found by scanning forward from its fence; other
 		// blocks' edits never affect these positions.
-		const ce = computeRenderEdit(doc, blocks[i], resourceId);
+		const ce = computeRenderEdit(doc, blocks[i], res.id, res.hash);
 		edits.push(ce.edit);
 		if (ce.replacedResourceId) replacedResourceIds.push(ce.replacedResourceId);
 	}
