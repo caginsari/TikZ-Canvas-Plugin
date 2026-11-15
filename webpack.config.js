@@ -13,7 +13,7 @@ const crypto = require('crypto');
 const fs = require('fs-extra');
 const chalk = require('chalk');
 const CopyPlugin = require('copy-webpack-plugin');
-const zlib = require('zlib');
+const tar = require('tar');
 const glob = require('glob');
 const execSync = require('child_process').execSync;
 
@@ -129,110 +129,12 @@ function readManifest(manifestPath) {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal ZIP writer (no third-party deps). Joplin expects .jpl archives to be
-// standard ZIP files — an earlier revision of this script used `tar`, which
-// produced POSIX tar archives that Joplin cannot extract. The result was a
-// plugin whose bin/ directory never materialised in the installation dir
-// ("bundled Tectonic/mutool binaries are missing").
+// .jpl archives MUST be POSIX tar — NOT zip. Joplin extracts them with
+// node-tar via fsDriver.tarExtract() (see PluginService.loadPluginFromPackage
+// in packages/lib). A zip archive fails at startup with
+// "Error: invalid base256 encoding" and the plugin silently disappears from
+// the plugin list. Do not "modernise" this to zip/archiver.
 // ---------------------------------------------------------------------------
-
-let crcTable = null;
-function crc32(buf) {
-	if (!crcTable) {
-		crcTable = new Int32Array(256);
-		for (let n = 0; n < 256; n++) {
-			let c = n;
-			for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-			crcTable[n] = c;
-		}
-	}
-	let crc = -1;
-	for (let i = 0; i < buf.length; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ buf[i]) & 0xff];
-	return (crc ^ -1) >>> 0;
-}
-
-function dosDateTime(d) {
-	const time = ((d.getHours() & 0x1f) << 11) | ((d.getMinutes() & 0x3f) << 5) | (Math.floor(d.getSeconds() / 2) & 0x1f);
-	const date = (((Math.max(1980, d.getFullYear()) - 1980) & 0x7f) << 9) | (((d.getMonth() + 1) & 0xff) << 5) | (d.getDate() & 0x3f);
-	return [time, date];
-}
-
-function createZipArchive(sourceDir, fileNames, destPath) {
-	const parts = [];
-	const centralParts = [];
-	let offset = 0;
-
-	for (const name of fileNames) {
-		const fullPath = path.join(sourceDir, name);
-		const data = fs.readFileSync(fullPath);
-		const stat = fs.statSync(fullPath);
-		// Executables must keep their exec bit: copy-webpack-plugin strips it
-		// from dist/, and Joplin's own extractor may not restore it either
-		// (the plugin re-chmods at runtime as a second line of defence).
-		let mode = stat.mode & 0xffff;
-		if (name.startsWith('bin/') && !/\.exe$/.test(name)) {
-			mode = (mode & 0xf000) | 0o755;
-		}
-		const crc = crc32(data);
-		const compressed = zlib.deflateRawSync(data, { level: 6 });
-		const method = compressed.length < data.length ? 8 : 0; // deflate or store
-		const payload = method === 8 ? compressed : data;
-		const nameBuf = Buffer.from(name.replace(/\\/g, '/'), 'utf8');
-		const [time, date] = dosDateTime(stat.mtime);
-
-		const local = Buffer.alloc(30);
-		local.writeUInt32LE(0x04034b50, 0); // local file header signature
-		local.writeUInt16LE(20, 4);         // version needed to extract (2.0)
-		local.writeUInt16LE(0x0800, 6);     // flags: UTF-8 file name
-		local.writeUInt16LE(method, 8);
-		local.writeUInt16LE(time, 10);
-		local.writeUInt16LE(date, 12);
-		local.writeUInt32LE(crc, 14);
-		local.writeUInt32LE(payload.length, 18); // compressed size
-		local.writeUInt32LE(data.length, 22);    // uncompressed size
-		local.writeUInt16LE(nameBuf.length, 26);
-		local.writeUInt16LE(0, 28);              // extra field length
-
-		parts.push(local, nameBuf, payload);
-
-		const central = Buffer.alloc(46);
-		central.writeUInt32LE(0x02014b50, 0);   // central directory signature
-		// version made by: high byte = host system (3 = Unix, so extractors
-		// honour the unix mode in external attributes), low byte = zip version 2.0
-		central.writeUInt16LE((3 << 8) | 20, 4);
-		central.writeUInt16LE(20, 6);           // version needed to extract
-		central.writeUInt16LE(0x0800, 8);       // flags
-		central.writeUInt16LE(method, 10);
-		central.writeUInt16LE(time, 12);
-		central.writeUInt16LE(date, 14);
-		central.writeUInt32LE(crc, 16);
-		central.writeUInt32LE(payload.length, 20);
-		central.writeUInt32LE(data.length, 24);
-		central.writeUInt16LE(nameBuf.length, 28);
-		central.writeUInt16LE(0, 30);           // extra field length
-		central.writeUInt16LE(0, 32);          // file comment length
-		central.writeUInt16LE(0, 34);          // disk number start
-		central.writeUInt16LE(0, 36);          // internal file attributes
-		central.writeUInt32LE((mode << 16) >>> 0, 38); // external attrs: unix mode
-		central.writeUInt32LE(offset, 42);     // local header offset
-
-		centralParts.push(central, nameBuf);
-		offset += local.length + nameBuf.length + payload.length;
-	}
-
-	const centralSize = centralParts.reduce((sum, b) => sum + b.length, 0);
-	const eocd = Buffer.alloc(22);
-	eocd.writeUInt32LE(0x06054b50, 0); // end of central directory signature
-	eocd.writeUInt16LE(0, 4);          // disk number
-	eocd.writeUInt16LE(0, 6);          // disk with central directory
-	eocd.writeUInt16LE(fileNames.length, 8);
-	eocd.writeUInt16LE(fileNames.length, 10);
-	eocd.writeUInt32LE(centralSize, 12);
-	eocd.writeUInt32LE(offset, 16);    // offset of central directory
-	eocd.writeUInt16LE(0, 20);         // comment length
-
-	fs.writeFileSync(destPath, Buffer.concat([...parts, ...centralParts, eocd]));
-}
 
 function createPluginArchive(sourceDir, destPath) {
 	const distFiles = glob.sync(`${sourceDir}/**/*`, { nodir: true, windowsPathsNoEscape: true })
@@ -241,7 +143,25 @@ function createPluginArchive(sourceDir, destPath) {
 	if (!distFiles.length) throw new Error('Plugin archive was not created because the "dist" directory is empty');
 	fs.removeSync(destPath);
 
-	createZipArchive(sourceDir, distFiles, destPath);
+	// Restore exec bits on bundled binaries before archiving: copy-webpack-plugin
+	// strips them from dist/. node-tar honours the recorded modes on extract;
+	// the plugin also re-chmods at runtime as a second line of defence.
+	if (process.platform !== 'win32') {
+		for (const f of distFiles) {
+			if (f.startsWith('bin/')) fs.chmodSync(path.join(sourceDir, f), 0o755);
+		}
+	}
+
+	tar.create(
+		{
+			strict: true,
+			portable: true,
+			file: destPath,
+			cwd: sourceDir,
+			sync: true,
+		},
+		distFiles,
+	);
 
 	console.info(chalk.cyan(`Plugin archive has been created in ${destPath}`));
 }
