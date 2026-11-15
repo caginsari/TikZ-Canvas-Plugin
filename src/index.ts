@@ -470,7 +470,10 @@ joplin.plugins.register({
 		await joplin.commands.register({
 			name: 'openTikzCanvas',
 			label: 'TikZ Canvas…',
-			iconName: 'fas fa-project-diagram',
+			// Pencil + ruler = "draw it visually" (distinct from the drafting
+			// compass of Render TikZ). Verified to exist in Joplin's bundled
+			// Font Awesome (fa-pencil-ruler) — see build notes.
+			iconName: 'fas fa-pencil-ruler',
 			enabledCondition: 'markdownEditorVisible',
 			execute: openCanvasCommand,
 		});
