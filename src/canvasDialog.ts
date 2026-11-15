@@ -8,9 +8,33 @@
 // block is inserted at the cursor), then the note is re-rendered.
 
 import joplin from 'api';
+import type { ViewHandle } from 'api/types';
 import * as path from 'path';
 import { generateTikz, parseCanvasModel, CANVAS_NODE_TYPES, CanvasModel } from './tikzGen';
 import { CompileError } from './CompilerService';
+
+/**
+ * The dialog handle is created ONCE per plugin session and reused for every
+ * open. Joplin's dialog store keeps views alive across `open()` calls (and
+ * even across plugin restarts within the same app run), and there is no
+ * destroy API — calling `create('tikzCanvas')` a second time throws
+ * "View already added or there is already a view with this ID".
+ */
+let canvasDialog: ViewHandle | null = null;
+let canvasBusy = false;
+
+async function ensureCanvasDialog(): Promise<ViewHandle> {
+	if (canvasDialog) return canvasDialog;
+	try {
+		canvasDialog = await joplin.views.dialogs.create('tikzCanvas');
+	} catch (err) {
+		// A view with this ID survived a previous plugin session in the same
+		// app run. Fall back to a unique ID so we get a fresh, usable dialog.
+		console.warn('[tikz] canvas dialog create("tikzCanvas") failed, retrying with unique id:', (err as Error).message);
+		canvasDialog = await joplin.views.dialogs.create('tikzCanvas-' + Date.now().toString(36));
+	}
+	return canvasDialog;
+}
 
 const CSS = `
 :root { color-scheme: light dark; }
@@ -69,7 +93,7 @@ function buildHtml(initJson: string): string {
     <button data-tool="delete" title="Delete a node or edge">🗑 Delete</button>
     <button data-tool="select" title="Move / select">✋ Move</button>
   </div>
-  <div id="wrap"><svg id="canvas" width="1000" height="640"></svg></div>
+  <div id="wrap"><svg id="canvas" width="1000" height="640"><g id="gridLayer"></g><g id="edges"></g><g id="nodes"></g></svg></div>
   <div id="hint"></div>
   <form name="tikzcanvas"><input type="hidden" name="canvasState" id="canvasState" /></form>
   <script>window.__TIKZ_INIT__=${initJson};</script>
@@ -82,8 +106,8 @@ function inlineSvgDefs(): string {
 	return `(function(){var svg=document.getElementById('canvas');var defs=document.createElementNS('http://www.w3.org/2000/svg','defs');
 var m=document.createElementNS('http://www.w3.org/2000/svg','marker');m.setAttribute('id','arrow');m.setAttribute('markerWidth','8');m.setAttribute('markerHeight','8');m.setAttribute('refX','6');m.setAttribute('refY','3');m.setAttribute('orient','auto');m.setAttribute('class','glyph-fg');
 var p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d','M0,0 L6,3 L0,6 z');var c=getComputedStyle(document.body).getPropertyValue('--joplin-color')||'#333';p.setAttribute('fill',c.trim()||'#333');m.appendChild(p);defs.appendChild(m);svg.appendChild(defs);
-drawGrid(svg);
-function drawGrid(svg){var g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('class','grid');for(var x=45;x<1000;x+=45){var l=document.createElementNS('http://www.w3.org/2000/svg','line');l.setAttribute('x1',x);l.setAttribute('y1',0);l.setAttribute('x2',x);l.setAttribute('y2',640);g.appendChild(l);}for(var y=45;y<640;y+=45){var l2=document.createElementNS('http://www.w3.org/2000/svg','line');l2.setAttribute('x1',0);l2.setAttribute('y1',y);l2.setAttribute('x2',1000);l2.setAttribute('y2',y);g.appendChild(l2);}svg.appendChild(g);}
+drawGrid();
+function drawGrid(){var g=document.getElementById('gridLayer')||svg;for(var x=45;x<1000;x+=45){var l=document.createElementNS('http://www.w3.org/2000/svg','line');l.setAttribute('x1',x);l.setAttribute('y1',0);l.setAttribute('x2',x);l.setAttribute('y2',640);g.appendChild(l);}for(var y=45;y<640;y+=45){var l2=document.createElementNS('http://www.w3.org/2000/svg','line');l2.setAttribute('x1',0);l2.setAttribute('y1',y);l2.setAttribute('x2',1000);l2.setAttribute('y2',y);g.appendChild(l2);}}
 })();`;
 }
 
@@ -116,6 +140,18 @@ async function getEditorStateForCanvas(): Promise<{ doc: string; cursor: number;
 }
 
 export async function openTikzCanvas(): Promise<CanvasEdits | null> {
+	if (canvasBusy) {
+		throw new CompileError('TikZ Canvas: already opening — wait for the dialog to close and try again.');
+	}
+	canvasBusy = true;
+	try {
+		return await openTikzCanvasInner();
+	} finally {
+		canvasBusy = false;
+	}
+}
+
+async function openTikzCanvasInner(): Promise<CanvasEdits | null> {
 	const { doc, cursor, blocks } = await getEditorStateForCanvas();
 
 	// The block under the cursor, if any; otherwise we'll insert a new one.
@@ -138,7 +174,10 @@ export async function openTikzCanvas(): Promise<CanvasEdits | null> {
 		model = { nodes: [], edges: [] };
 	}
 
-	const handle = await joplin.views.dialogs.create('tikzCanvas');
+	// Reuse the session dialog (see ensureCanvasDialog). The content is
+	// re-set on every open, so a stale page from a previous session can never
+	// be shown.
+	const handle = await ensureCanvasDialog();
 	const initJson = JSON.stringify({ model, isNew, hadModel });
 	await joplin.views.dialogs.setHtml(handle, buildHtml(initJson));
 	await joplin.views.dialogs.setButtons(handle, [

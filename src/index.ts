@@ -52,26 +52,73 @@ async function initDebugLog(): Promise<void> {
 /**
  * Directory holding the bundled `tectonic`/`mutool` binaries for this
  * platform. Resolved from the plugin's installation dir (NOT __dirname —
- * Joplin copies index.js to a temp dir before running it). Cached after the
- * first call.
+ * Joplin copies index.js to a temp dir before running it).
+ *
+ * Two candidate locations, in priority order:
+ *   1. <installationDir>/bin/<platformKey> — the extracted .jpl contents.
+ *      NOTE: Joplin may wipe this cache directory at any time during a session
+ *      (observed on the user's machine: prewarm succeeded, then bin/ vanished
+ *      ~10 minutes later with no plugin restart), so…
+ *   2. <dataDir>/bin/<platformKey> — our own persistent copy made on start
+ *      (syncBinariesToDataDir). Survives cache wipes and .jpl reinstalls.
  */
-let cachedBinDir: string | null = null;
-async function getBinDir(): Promise<string> {
-	if (!cachedBinDir) {
-		const installDir = await joplin.plugins.installationDir();
-		cachedBinDir = path.join(installDir, 'bin', platformKey());
+function binNames(): string[] {
+	return process.platform === 'win32' ? ['tectonic.exe', 'mutool.exe'] : ['tectonic', 'mutool'];
+}
+
+function binariesPresent(dir: string): boolean {
+	return binNames().every((n) => fs.existsSync(path.join(dir, n)));
+}
+
+async function binDirs(): Promise<string[]> {
+	const installDir = await joplin.plugins.installationDir();
+	const dataDir = await joplin.plugins.dataDir();
+	const pk = platformKey();
+	return [path.join(installDir, 'bin', pk), path.join(dataDir, 'bin', pk)];
+}
+
+/** Copies the bundled binaries into the plugin's persistent data dir (once). */
+let binSyncPromise: Promise<void> | null = null;
+function syncBinariesToDataDir(): Promise<void> {
+	if (!binSyncPromise) {
+		binSyncPromise = (async () => {
+			try {
+				const dirs = await binDirs();
+				const src = dirs[0];
+				const dst = dirs[1];
+				if (binariesPresent(dst)) return; // already cached
+				if (!binNames().every((n) => fs.existsSync(path.join(src, n)))) return; // nothing to cache yet
+				fs.mkdirSync(dst, { recursive: true });
+				for (const n of binNames()) {
+					fs.copyFileSync(path.join(src, n), path.join(dst, n));
+					if (process.platform !== 'win32') fs.chmodSync(path.join(dst, n), 0o755);
+				}
+				debugLog(`binaries cached in dataDir: ${dst}`);
+			} catch (err) {
+				debugLog(`syncBinariesToDataDir failed: ${(err as Error).message}`);
+			}
+		})();
 	}
-	return cachedBinDir;
+	return binSyncPromise;
+}
+
+async function getBinDir(): Promise<string> {
+	await syncBinariesToDataDir(); // idempotent — makes the fallback exist before we look
+	const dirs = await binDirs();
+	for (const d of dirs) if (binariesPresent(d)) return d;
+	return dirs[0]; // none found — callers surface a clear error for this path
 }
 
 /**
  * One shared CompilerService so the pre-warm and user-triggered renders are
  * serialized through the same single-flight queue (two concurrent Tectonic
- * runs would contend on the TeX bundle lock).
+ * runs would contend on the TeX bundle lock). Recreated if the resolved bin
+ * dir changes (e.g. after a cache wipe moved us to the dataDir fallback).
  */
 let sharedService: CompilerService | null = null;
 async function getService(): Promise<CompilerService> {
-	if (!sharedService) sharedService = new CompilerService(await getBinDir());
+	const binDir = await getBinDir();
+	if (!sharedService || sharedService.binDir !== binDir) sharedService = new CompilerService(binDir);
 	return sharedService;
 }
 

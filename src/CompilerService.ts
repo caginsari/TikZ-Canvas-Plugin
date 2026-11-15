@@ -137,7 +137,7 @@ export class CompilerService {
 	 * for this platform — resolve it from `joplin.plugins.installationDir()`,
 	 * never from `__dirname` (which points at Joplin's temp dir at runtime).
 	 */
-	constructor(private binDir: string) {}
+	constructor(public readonly binDir: string) {}
 
 	/**
 	 * Serializes all renders behind a single-flight promise chain so that a

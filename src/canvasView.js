@@ -55,10 +55,34 @@
 	}
 
 	var svg = document.getElementById('canvas');
-	var edgeLayer = document.getElementById('edges');
-	var nodeLayer = document.getElementById('nodes');
+
+	// Layers are created in the dialog HTML; create any missing ones here so
+	// an HTML/JS mismatch can never crash the view (a crash before syncState()
+	// would leave the hidden form field empty and Apply would report
+	// "the canvas returned no model").
+	function ensureLayer(id, index) {
+		var g = document.getElementById(id);
+		if (!g) {
+			g = el('g', { id: id });
+			svg.insertBefore(g, svg.children[index] || null);
+		}
+		return g;
+	}
+
+	var edgeLayer = ensureLayer('edges', 1);
+	var nodeLayer = ensureLayer('nodes', 2);
 	var hint = document.getElementById('hint');
 	var stateInput = document.getElementById('canvasState');
+	if (!stateInput) {
+		var form = document.createElement('form');
+		form.setAttribute('name', 'tikzcanvas');
+		stateInput = document.createElement('input');
+		stateInput.type = 'hidden';
+		stateInput.name = 'canvasState';
+		stateInput.id = 'canvasState';
+		form.appendChild(stateInput);
+		document.body.appendChild(form);
+	}
 
 	var tool = 'select'; // select | add:<type> | edge | edgeDashed | delete
 	var edgeSource = null;
@@ -295,7 +319,7 @@
 		input.value = current;
 		input.style.left = px + 'px';
 		input.style.top = py + 'px';
-		document.getElementById('canvas-wrap').appendChild(input);
+		document.getElementById('wrap').appendChild(input);
 		labelEditor = { input: input, kind: kind, ref: ref };
 		setTimeout(function () { input.focus(); input.select(); }, 0);
 		input.addEventListener('keydown', function (ev) {
