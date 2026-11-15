@@ -423,7 +423,7 @@ joplin.plugins.register({
 		await joplin.commands.register({
 			name: 'openTikzCanvas',
 			label: 'TikZ Canvas…',
-			iconName: 'fas fa-drafting-compass',
+			iconName: 'fas fa-project-diagram',
 			enabledCondition: 'markdownEditorVisible',
 			execute: openCanvasCommand,
 		});
