@@ -258,7 +258,13 @@ async function renderNote() {
 	// Blocks whose source (and the shared preamble) is unchanged since their
 	// existing render — verified by the content hash stored in the marker — are
 	// skipped entirely, as long as the referenced resource still exists.
-	const settingsFingerprint = hashBlockContent(JSON.stringify([settings.extraPackages, settings.fixedPreamble]));
+	// RENDER_FORMAT_VERSION: bump when the generated source format changes in a
+	// way that should force a ONE-TIME re-render of existing blocks. 'imgembed-v1'
+	// (phase 9b): imported icons are now embedded via \includegraphics instead of
+	// dashed placeholders, so pre-existing renders must be invalidated once —
+	// otherwise the hash-skip below would keep showing the old placeholder boxes.
+	const RENDER_FORMAT_VERSION = 'imgembed-v1';
+	const settingsFingerprint = hashBlockContent(RENDER_FORMAT_VERSION + JSON.stringify([settings.extraPackages, settings.fixedPreamble]));
 	const compiledResources: ({ id: string; hash: string } | null)[] = new Array(blocks.length).fill(null);
 	for (let i = 0; i < blocks.length; i++) {
 		const block = blocks[i];
@@ -557,9 +563,18 @@ async function openCanvasCommand() {
 		const dataDir = await joplin.plugins.dataDir();
 		const libraries = (await loadSvgsLibrary(dataDir)).libraries;
 		const edits = await openTikzCanvas(renderLibraryPreview, exportFigure, libraries, handleImportSvgs, handleRenameLibrary);
-		if (!edits || edits.length === 0) return; // cancelled
-		await applyEdits(edits);
-		await showToast('Diagram applied — rendering…');
+		if (edits === null) return; // user cancelled — stay silent
+		debugLog(`openCanvasCommand: canvas returned ${edits.length} edit(s)`);
+		if (edits.length > 0) {
+			await applyEdits(edits);
+			await showToast('Diagram applied — rendering…');
+		} else {
+			// Nothing was dirty (the figures already match the note). Still run a
+			// render pass so stale renders get refreshed — e.g. blocks rendered
+			// before the icon-embed upgrade, or blocks whose marker went missing.
+			// The content-hash skip keeps genuinely fresh blocks cheap.
+			debugLog('openCanvasCommand: no dirty figures — running render pass anyway');
+		}
 		await renderNote();
 	} catch (err) {
 		debugLog(`openCanvasCommand failed: ${(err as Error).message}`);

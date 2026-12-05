@@ -895,6 +895,7 @@ async function openTikzCanvasInner(
 	if (!b64) throw new CompileError('TikZ Renderer: the canvas returned no model. Please retry.');
 
 	const state = decodeState(b64);
+	debugLog(`canvasApply: decoded state v${state.v2 ? 2 : 'legacy'}, figures=${state.v2 ? state.v2.figures.length : 1}, dirty=[${(state.v2?.figures || []).map((f) => (f.dirty ? 1 : 0)).join('')}]`);
 	let edits: Array<{ from: number; to: number; insert: string }> = [];
 
 	if (state.v2) {
@@ -931,6 +932,7 @@ async function openTikzCanvasInner(
 
 	// Return the edits to the caller (index.ts), which applies them and
 	// re-renders — avoids a circular dependency and keeps side effects in one place.
+	debugLog(`canvasApply: produced ${edits.length} edit(s)`);
 	return edits;
 }
 

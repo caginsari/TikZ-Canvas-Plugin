@@ -160,7 +160,10 @@ piece of UI is a one-table edit:
   sized to the node box — so notes show the real icon, not a stand-in. Icons
   that fail to convert (or whose library entry is missing) fall back to the
   legacy dashed placeholder box for that node only; one broken icon never
-  fails a whole render. The export source never embeds raw SVG markup. Content-dedupe is global
+  fails a whole render. Renders created before this change are re-rendered
+  once automatically (the render fingerprint carries a format version),
+  upgrading old placeholder boxes to embedded icons. The export source never
+  embeds raw SVG markup. Content-dedupe is global
   by SVG source across all libraries (re-importing the same file anywhere is a
   no-op, reported as skipped); an import that adds nothing and finds nothing
   leaves the library empty, which is dropped from the registry. Libraries
