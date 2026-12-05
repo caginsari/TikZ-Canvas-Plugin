@@ -367,9 +367,12 @@
 		});
 		var maxW = 0;
 		lines.forEach(function (l) { maxW = Math.max(maxW, measureTextWidth(l, fp)); });
+		// minH is the box's minimum height (TikZ `minimum height` parity): the
+		// canvas box never shrinks below it, and y-handles drag it directly.
+		var boxH = n.minH !== undefined ? n.minH * (PX_PER_CM / 10) : 0; // mm → px
 		return {
-			lines: lines, lineH: lineH, fontPx: fp, boxed: boxW > 0,
-			w: Math.max(boxW || maxW, 2 * def.rx), h: Math.max(lines.length * lineH, 2 * def.ry),
+			lines: lines, lineH: lineH, fontPx: fp, boxed: boxW > 0 || boxH > 0,
+			w: Math.max(boxW || maxW, 2 * def.rx), h: Math.max(lines.length * lineH, 2 * def.ry, boxH),
 		};
 	}
 
@@ -916,13 +919,35 @@
 
 	function renderNodes() {
 		clearEl(nodeLayer);
-		model.nodes.forEach(function (n) {
-			var g = el('g', {
+		model.nodes.forEach(function (n) { nodeLayer.appendChild(buildNodeG(n)); });
+	}
+
+	// One node's <g>: structure + gesture listeners. The content lives in
+	// paintNodeG so a live update can repaint an EXISTING g in place (lightRender
+	// for text boxes) without rebuilding layers or stealing focus from a focused
+	// Inspector input.
+	function buildNodeG(n) {
+		var g = el('g', {
 				transform: nodeTransformAttr(n),
 				'class': 'node' + (selected && selected.kind === 'node' && selected.id === n.id ? ' selected' : '') + (edgeSource === n.id ? ' edge-source' : ''),
 			});
-			g.dataset.id = n.id;
-			drawGlyph(g, n);
+		g.dataset.id = n.id;
+		paintNodeG(g, n);
+		g.addEventListener('pointerdown', function (ev) { onNodePointerDown(ev, n.id); });
+		g.addEventListener('dblclick', function (ev) {
+			ev.stopPropagation();
+			// Modifier double-clicks are selection gestures, never rename
+			// (mirrors the pointerdown guard above; this listener fires when
+			// no pointer capture retargeted the sequence away from the node).
+			if (ev.ctrlKey || ev.metaKey) return;
+			var sp = toScreen(n.x, n.y);
+			startLabelEdit('node', n.id, sp[0], sp[1] - 24);
+		});
+		return g;
+	}
+
+	function paintNodeG(g, n) {
+		drawGlyph(g, n);
 			// Icon elements carry their label below (Cisco style); strokes get
 			// it above the line/curve; basic shapes have it centered inside.
 			var ext = nodeExtents(n);
@@ -984,18 +1009,6 @@
 				t.textContent = lbl;
 			}
 			g.appendChild(t);
-			g.addEventListener('pointerdown', function (ev) { onNodePointerDown(ev, n.id); });
-			g.addEventListener('dblclick', function (ev) {
-				ev.stopPropagation();
-				// Modifier double-clicks are selection gestures, never rename
-				// (mirrors the pointerdown guard above; this listener fires when
-				// no pointer capture retargeted the sequence away from the node).
-				if (ev.ctrlKey || ev.metaKey) return;
-				var sp = toScreen(n.x, n.y);
-				startLabelEdit('node', n.id, sp[0], sp[1] - 24);
-			});
-			nodeLayer.appendChild(g);
-		});
 	}
 
 	// Selection overlay: dashed bounding box (in the element's rotated frame),
@@ -1144,6 +1157,11 @@
 		var t0 = performance.now();
 		var g = nodeLayer.querySelector('g.node[data-id="' + n.id + '"]');
 		if (g) g.setAttribute('transform', nodeTransformAttr(n));
+		// Text boxes: wrap lines, box frame and hit area depend on minW/minH/
+		// fontSize — repaint the node's <g> in place so live gestures (drag
+		// resize) and Inspector typing reflow without a full render() (which
+		// would rebuild the Inspector and steal focus mid-typing).
+		if (n.type === 'text' && g) { clearEl(g); paintNodeG(g, n); }
 		renderEdges();
 		renderOverlay();
 		// Live math overlay follow: the dragged/resized node's fraction moves
@@ -3054,6 +3072,22 @@
 
 	function applyResize(n, hd, pt) {
 		var l = screenToNodeLocal(n, pt[0], pt[1]); // rotated local frame, scaled
+		// Equation labels ($$…, including the $$$$ placeholder) keep the classic
+		// proportional scale — resizing an equation scales it in the note (the
+		// export's scope xscale/yscale), which is what its tikzGen test pins.
+		if (n.type === 'text' && !/^\$\$/.test(String(n.label || '').trim())) {
+			// Text boxes resize by BOX DIMENSIONS, not font stretch: the dragged
+			// edge follows the pointer and minW/minH (mm) drive the wrap — so the
+			// canvas and the TikZ `text width`/`minimum height` agree exactly.
+			// Any leftover scale from the old stretch behaviour is cleared to keep
+			// the two in sync. x-handles (incl. corners) → width, y-handles → height.
+			var mmPerPx = PX_PER_CM / 10;
+			if (hd.ax !== 'y') n.minW = Math.max(4, r2(Math.abs(l[0]) * 2 / mmPerPx));
+			if (hd.ax !== 'x') n.minH = Math.max(4, r2(Math.abs(l[1]) * 2 / mmPerPx));
+			if (n.scaleX !== undefined) delete n.scaleX;
+			if (n.scaleY !== undefined) delete n.scaleY;
+			return;
+		}
 		if (hd.ax === 'xy') {
 			// Corner handle: proportional — one factor for both axes.
 			var s = clampScale(Math.max(Math.abs(l[0]) / Math.abs(hd.lx), Math.abs(l[1]) / Math.abs(hd.ly)));

@@ -117,3 +117,120 @@ describe('text box: wrapping inside the box width', () => {
 		expect(tspans[1].textContent).toBe('line two');
 	});
 });
+
+describe('text boxes: drag-resize and live preview (phase 2)', () => {
+	// Harness default view: zoom=1, pan=(600,350), 45 px/cm — a node placed at
+	// clientX/Y is centred exactly there on screen.
+
+	async function placeBox(label: string, pointerId: number): Promise<string> {
+		fire(toolBtn('text') as El, 'click', {});
+		fire(registry['canvas'] as El, 'pointerdown', { button: 0, pointerId, clientX: 400, clientY: 400 });
+		fire(registry['canvas'] as El, 'pointerup', {});
+		const ed = (registry['canvasWrap'] as El).children.find((c: El) => c.tagName === 'TEXTAREA');
+		expect(ed).toBeTruthy();
+		ed.value = label;
+		fire(ed, 'keydown', { key: 'Enter', ctrlKey: true });
+		const m = exportedModel();
+		return m.nodes[m.nodes.length - 1].id;
+	}
+
+	function selectNode(id: string, pointerId: number): void {
+		const layer = svgEl.children[1].children[1];
+		const g = layer.children.find((c: El) => c.dataset.id === id);
+		fire(g as El, 'pointerdown', { button: 0, pointerId, clientX: 400, clientY: 400 });
+		fire(registry['canvas'] as El, 'pointerup', {});
+	}
+
+	function handle(cursor: string): El {
+		return (svgEl.children[2] as El).children.find((c: El) => c._classes.has('sel-handle') && c.style.cursor === cursor);
+	}
+
+	it('dragging a side handle sets the wrap width (minW), not font scale', async () => {
+		await bootView();
+		const id = await placeBox('alpha beta gamma delta epsilon zeta eta theta', 90);
+		selectNode(id, 91);
+		// start from a known narrow box via the Inspector
+		const minW = registry['inspMinW'] as El;
+		minW.value = '20';
+		fire(minW, 'input', {});
+		fire(minW, 'change', {});
+		expect(exportedModel().nodes.find((n: any) => n.id === id).minW).toBe(20);
+
+		// drag the right-middle handle (first ew-resize) to clientX 500: node
+		// centre is at screen x=400 → world px -200, so local dx = +100 px
+		// → minW = 2*100/4.5 ≈ 44 mm (snap may shift it a hair).
+		const h = handle('ew-resize');
+		expect(h).toBeTruthy();
+		fire(h as El, 'pointerdown', { button: 0, pointerId: 92 });
+		fire(svgEl as El, 'pointermove', { clientX: 500, clientY: 400 });
+		fire(svgEl as El, 'pointerup', {});
+		const n = exportedModel().nodes.find((x: any) => x.id === id);
+		expect(n.minW).toBeGreaterThan(20);
+		expect(n.minW).toBeLessThan(60);
+		expect(n.scaleX).toBeUndefined(); // dimension resize replaces font stretch
+	});
+
+	it('dragging a top handle sets the box height (minH), width untouched', async () => {
+		await bootView();
+		const id = await placeBox('short note', 93);
+		selectNode(id, 94);
+		const h = handle('ns-resize'); // first ns-resize = top-middle
+		expect(h).toBeTruthy();
+		fire(h as El, 'pointerdown', { button: 0, pointerId: 95 });
+		fire(svgEl as El, 'pointermove', { clientX: 400, clientY: 200 });
+		fire(svgEl as El, 'pointerup', {});
+		const n = exportedModel().nodes.find((x: any) => x.id === id);
+		expect(n.minH).toBeGreaterThan(40); // dragged ~200 px above the centre
+		expect(n.minW).toBeUndefined();     // a y-handle never touches the width
+	});
+
+	it('reflows live on Inspector input — no change/blur needed', async () => {
+		await bootView();
+		const id = await placeBox('alpha beta gamma delta epsilon zeta eta theta iota kappa', 96);
+		selectNode(id, 97);
+		const minW = registry['inspMinW'] as El;
+		minW.value = '12';
+		fire(minW, 'input', {}); // ONLY input — lightRender must repaint the node
+		const layer = svgEl.children[1].children[1];
+		const g = layer.children.find((c: El) => c.dataset.id === id);
+		const tEl = g.children.find((c: El) => c.tagName === 'TEXT');
+		const tspans = tEl.children.filter((c: El) => c.tagName === 'TSPAN');
+		expect(tspans.length).toBeGreaterThan(1);
+	});
+
+	it('minH grows the canvas box (hit area + frame) to the set height', async () => {
+		await bootView();
+		const id = await placeBox('hi', 98);
+		selectNode(id, 99);
+		const minH = registry['inspMinH'] as El;
+		minH.value = '40';
+		fire(minH, 'input', {});
+		fire(minH, 'change', {});
+		const layer = svgEl.children[1].children[1];
+		const g = layer.children.find((c: El) => c.dataset.id === id);
+		const hit = g.children.find((c: El) => c._classes.has('glyph-hitbox'));
+		expect(hit).toBeTruthy();
+		expect(parseFloat(hit.getAttribute('height'))).toBeGreaterThanOrEqual(179); // 40 mm ≈ 180 px
+	});
+
+	it('equations keep proportional scale-resize (no minW/minH)', async () => {
+		await bootView();
+		fire(toolBtn('equation') as El, 'click', {});
+		fire(registry['canvas'] as El, 'pointerdown', { button: 0, pointerId: 100, clientX: 400, clientY: 400 });
+		fire(registry['canvas'] as El, 'pointerup', {});
+		const ed = (registry['canvasWrap'] as El).children.find((c: El) => c.tagName === 'INPUT');
+		expect(ed).toBeTruthy(); // equations stay single-line
+		ed.value = '$$\\frac{a}{b}$$';
+		fire(ed, 'keydown', { key: 'Enter' });
+		const id = exportedModel().nodes[exportedModel().nodes.length - 1].id;
+		selectNode(id, 101);
+		const h = handle('nwse-resize');
+		expect(h).toBeTruthy();
+		fire(h as El, 'pointerdown', { button: 0, pointerId: 102 });
+		fire(svgEl as El, 'pointermove', { clientX: 700, clientY: 200 });
+		fire(svgEl as El, 'pointerup', {});
+		const n = exportedModel().nodes.find((x: any) => x.id === id);
+		expect(n.scaleX).toBeDefined(); // classic proportional stretch
+		expect(n.minW).toBeUndefined(); // never box-dimensions for equations
+	});
+});

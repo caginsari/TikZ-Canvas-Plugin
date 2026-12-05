@@ -20,8 +20,8 @@ Known limits of Phase 1 (addressed by later phases):
 
 ## Phase 2 — Direct manipulation on canvas 🔜 NEXT
 
-1. **Drag-to-resize the wrap width**: dragging a side handle on a text box changes `minW` (live reflow) instead of stretching the font; corner handles keep proportional scale for non-text types. *(medium effort, high impact)*
-2. **Live wrap preview while typing** the Inspector width value (full node rebuild per keystroke for that one node — cheap enough). *(small)*
+1. ✅ **Drag-to-resize the wrap width** *(shipped)*: side handles set `minW`, top/bottom handles set `minH` (canvas box + hit area respect it, TikZ `minimum height` parity); leftover font-stretch scale is cleared so canvas and export agree. Equation (`$$…$$`) labels keep the classic proportional scale-resize.
+2. ✅ **Live wrap preview** *(shipped)*: text nodes repaint in place inside `lightRender`, so Inspector typing AND drag-resize reflow live without a full render (no focus loss).
 3. **Inline caret editing**: double-click positions a caret inside the text on-canvas (overlay textarea aligned to the box, WYSIWYG-ish), so you edit *individual lines/words in place* instead of a popup blob. This is the "edit individual texts" experience done properly. *(large)*
 4. Editor niceties: `Tab`/`Shift+Tab` indent lines, word-level double-click selection inside the textarea, auto-grow rows while typing. *(small–medium)*
 
@@ -55,4 +55,4 @@ This is the biggest single item — worth doing after Phase 2's inline editing, 
 
 ## Suggested order
 
-Phase 2 items 1–2 (quick wins) → Phase 2 item 3 + Phase 3 together (inline editing + segments share the editor work) → Phase 4 → Phases 5–6 as polish.
+Phase 2 items 1–2 ✅ shipped → next: Phase 2 item 3 + Phase 3 together (inline editing + segments share the editor work) → Phase 4 → Phases 5–6 as polish.
