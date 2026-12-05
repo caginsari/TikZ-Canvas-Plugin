@@ -32,7 +32,7 @@ import { generateTikz } from '../src/tikzGen';
 type El = any;
 
 describe('imported SVG library (phase 9)', () => {
-	it('renders imported sections, places an image node, and exports a placeholder', async () => {
+	it('renders imported sections, places an image node, and embeds the rasterized icon', async () => {
 		await bootView();
 
 		// Imported sections rendered into the library panel
@@ -59,7 +59,7 @@ describe('imported SVG library (phase 9)', () => {
 		expect(grid1.hidden).toBe(false);
 		expect(caret0.textContent).toBe('▼');
 
-		// Clicking a card places an image node that exports a placeholder
+		// Clicking a card places an image node that embeds the rasterized icon
 		fire(cards1[0] as El, 'click', {});
 		const nodes = exportedModel().nodes;
 		expect(nodes).toHaveLength(1);
@@ -67,9 +67,10 @@ describe('imported SVG library (phase 9)', () => {
 		expect(nodes[0].imageId).toBe('item-a');
 		expect(nodes[0].label).toBe('acme-mark');
 
-		// The generated source shows the dashed placeholder, never a raw SVG paste
+		// The generated source embeds the rasterized icon (phase 9b), never a raw SVG paste
 		const sourceText = (registry['sourceView'] as El).innerHTML.replace(/<[^>]*>/g, '');
-		expect(sourceText).toContain('dashed');
+		expect(sourceText).toContain('\\includegraphics');
+		expect(sourceText).toContain('tikzimg_');
 		expect(sourceText).not.toContain('<svg');
 
 		// Dropping an imported card onto the canvas also creates the node
@@ -88,9 +89,9 @@ describe('imported SVG library (phase 9)', () => {
 		expect(imageTags.length).toBe(1);
 		expect(imageTags[0].getAttribute('href')).toContain('data:image/svg+xml');
 
-		// generateTikz renders the placeholder for image nodes (never raw SVG)
+		// generateTikz embeds the icon via \includegraphics (never raw SVG)
 		const exportedSource = generateTikz(exportedModel());
-		expect(exportedSource).toContain('dashed');
+		expect(exportedSource).toContain('\\includegraphics');
 		expect(exportedSource).not.toContain('<svg');
 
 		// The Ungrouped section is present and contains item-c

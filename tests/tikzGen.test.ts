@@ -245,16 +245,27 @@ describe('inspector v2 style options (phase 8a)', () => {
 		expect(back!.nodes[0].fontWeight).toBe('bold');
 	});
 
-	it('image nodes keep transform shape on the placeholder box only', () => {
+	it('image nodes embed the rasterized icon and round-trip', () => {
 		const node: CanvasNode = { id: 'n0', type: 'image', x: 1, y: 2, label: 'Icon', imageId: 'x', scaleX: 1.65, rotation: 45 };
 		const out = generateTikz({ nodes: [node], edges: [] });
 		expect(out).toContain('\\begin{scope}[shift={(1,2)}, xscale={1.65}, yscale={1}, rotate={45}]'); // NO transform shape on the scope
-		expect(out).toContain('\\node[draw, dashed, transform shape, minimum width=24mm, minimum height=15mm]'); // per-node on the box
+		expect(out).toContain('\\node[transform shape, minimum width=24mm, minimum height=15mm] (n0) at (0,0) {\\includegraphics[width=24mm, height=15mm, keepaspectratio]{tikzimg_n0.png}};');
+		expect(out).not.toContain('draw, dashed'); // the phase-9 stopgap box is gone
 		expect(out).toContain('imageId'); // the model comment carries it for the note round-trip
 		const back = parseCanvasSource(out)!;
 		expect(back!.nodes[0].type).toBe('image'); // stays an image (not a snippet box)
 		expect(back!.nodes[0].scaleX).toBe(1.65);
 		expect(back!.nodes[0].rotation).toBe(45);
+	});
+
+	it('unresolved image nodes fall back to the dashed placeholder box', () => {
+		const node: CanvasNode = { id: 'n0', type: 'image', x: 0, y: 0, label: 'Icon', imageId: 'missing' };
+		const out = generateTikz({ nodes: [node], edges: [] }, ['n0']);
+		expect(out).toContain('\\node[draw, dashed, transform shape, minimum width=24mm, minimum height=15mm] (n0) at (0,0) {};');
+		expect(out).not.toContain('includegraphics');
+		// The legacy placeholder form still parses back as an image node.
+		const back = parseCanvasSource(out)!;
+		expect(back!.nodes[0].type).toBe('image');
 	});
 
 	it('round-trips style fields through parseCanvasSource for every snippet family', () => {

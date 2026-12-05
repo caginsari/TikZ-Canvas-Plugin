@@ -20,8 +20,8 @@ import { CompilerService, RenderSettings, CompileError, sweepStaleTempDirs, plat
 import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRender, hashBlockContent, TikzEdit } from './tikzBlocks';
 import { openTikzCanvas, CanvasEdits, FigureExportResult } from './canvasDialog';
 import { loadSvgsLibrary, importSvgs, renameLibrary, SvgsLibrary } from './svgLibrary';
-import { LibraryItem, CanvasModel, libraryPreviewSource, generateTikz } from './tikzGen';
-import { convertPdfToPng } from './SvgConverter';
+import { LibraryItem, CanvasModel, libraryPreviewSource, generateTikz, parseCanvasSource, imagePngName, imagePlaceholderSnippet, imageEmbedSnippet } from './tikzGen';
+import { convertPdfToPng, svgToPng } from './SvgConverter';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -273,8 +273,24 @@ async function renderNote() {
 			const shading = detectShading(block.content);
 			if (shading.found) shadingWarning = true;
 
-			debugLog(`renderNote: compiling block ${i} at line ${block.line} (${block.content.length} chars)`);
-			const result = await compiler.render(block.content, settings);
+			// Imported-SVG icons (phase 9b): rasterize to PNG and stage them for
+			// \includegraphics. Old dashed-placeholder sources are upgraded in the
+			// compiled copy; unresolved icons keep their placeholder box.
+			let content = block.content;
+			let assets: { name: string; data: Buffer }[] | undefined;
+			const model = parseCanvasSource(content);
+			if (model && model.nodes.some((n) => n.type === 'image' && !n.snippet)) {
+				const staged = await stageImageAssets(model, await joplin.plugins.dataDir(), compiler.binDir);
+				for (const n of model.nodes) {
+					if (n.type !== 'image' || n.snippet || staged.unresolved.has(n.id)) continue;
+					const ph = imagePlaceholderSnippet(n);
+					if (content.includes(ph)) content = content.replace(ph, imageEmbedSnippet(n));
+				}
+				assets = staged.files.length > 0 ? staged.files : undefined;
+			}
+
+			debugLog(`renderNote: compiling block ${i} at line ${block.line} (${content.length} chars)`);
+			const result = await compiler.render(content, settings, assets);
 			debugLog(`renderNote: block ${i} compiled in ${result.elapsedMs}ms`);
 
 			const resource = await createSvgResource(result.svgPath);
@@ -412,6 +428,58 @@ async function renderLibraryPreview(item: LibraryItem): Promise<string | null> {
 }
 
 /**
+ * Phase 9b: rasterize every imported-SVG icon referenced by a canvas model
+ * into PNG buffers ready for \includegraphics. Returns the staged files plus
+ * the set of node ids whose asset could NOT be converted — those keep the
+ * dashed-box placeholder in the generated source, so one broken icon never
+ * fails a whole render.
+ */
+async function stageImageAssets(
+	model: CanvasModel,
+	dataDir: string,
+	binDir: string,
+): Promise<{ files: { name: string; data: Buffer }[]; unresolved: Set<string> }> {
+	const files: { name: string; data: Buffer }[] = [];
+	const unresolved = new Set<string>();
+	const imageNodes = model.nodes.filter((n) => n.type === 'image' && !n.snippet);
+	if (imageNodes.length === 0) return { files, unresolved };
+
+	let library: SvgsLibrary | null = null;
+	try {
+		library = await loadSvgsLibrary(dataDir);
+	} catch {
+		// No library yet — every icon stays unresolved (placeholder fallback).
+	}
+	const srcById = new Map<string, string>();
+	for (const lib of library?.libraries ?? []) {
+		for (const it of lib.items) if (!srcById.has(it.id)) srcById.set(it.id, it.src);
+	}
+
+	const mutool = path.join(binDir, process.platform === 'win32' ? 'mutool.exe' : 'mutool');
+	const scratch = fs.mkdtempSync(path.join(tempRoot(), 'assets-'));
+	try {
+		for (const n of imageNodes) {
+			const src = srcById.get(n.imageId ?? '');
+			if (!src) {
+				unresolved.add(n.id);
+				continue;
+			}
+			try {
+				const outPng = path.join(scratch, `${n.id}.png`);
+				await svgToPng(mutool, src, outPng, { timeoutMs: 15_000, dpi: 300 });
+				files.push({ name: imagePngName(n.id), data: fs.readFileSync(outPng) });
+			} catch (err) {
+				debugLog(`stageImageAssets(${n.id}) failed: ${(err as Error).message}`);
+				unresolved.add(n.id);
+			}
+		}
+	} finally {
+		fs.rmSync(scratch, { recursive: true, force: true });
+	}
+	return { files, unresolved };
+}
+
+/**
  * Phase 8d: export a canvas figure to a file on disk. The view sends the
  * active figure's label + model over webviewApi; the file is written into a
  * folder the user picks in a native directory picker (compiled first —
@@ -431,10 +499,13 @@ async function exportFigure(
 		if (!sel || sel.length === 0) return { ok: false, cancelled: true };
 		const destDir = sel[0];
 
-		const code = generateTikz(model);
 		const service = await getService();
+		// Rasterize imported icons first; unresolved ones fall back to the
+		// dashed placeholder inside generateTikz.
+		const staged = await stageImageAssets(model, await joplin.plugins.dataDir(), service.binDir);
+		const code = generateTikz(model, [...staged.unresolved]);
 		const settings = await readSettings();
-		const result = await service.render(code, settings);
+		const result = await service.render(code, settings, staged.files.length > 0 ? staged.files : undefined);
 		let outPath = result.svgPath;
 		if (format === 'png') {
 			const pngPath = path.join(path.dirname(result.pdfPath), 'render.png');

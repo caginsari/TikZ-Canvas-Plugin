@@ -155,9 +155,12 @@ piece of UI is a one-table edit:
   JSON registry (`svg-library.json`), and rendered as dynamically-built
   `.lib-imported-section` panels appended below the built-in sections.
   Click or drag creates a node of type `image` with an `imageId` back-reference.
-  Imported SVGs are **canvas-only**: TikZ export renders a dashed placeholder
-  box (with the node's label) instead — arbitrary SVGs cannot be embedded in
-  TikZ. The export source never embeds raw SVG markup. Content-dedupe is global
+  At render time each imported icon is rasterized to a 300 dpi PNG (bundled
+  `mutool convert`, alpha preserved) and embedded via `\includegraphics`
+  sized to the node box — so notes show the real icon, not a stand-in. Icons
+  that fail to convert (or whose library entry is missing) fall back to the
+  legacy dashed placeholder box for that node only; one broken icon never
+  fails a whole render. The export source never embeds raw SVG markup. Content-dedupe is global
   by SVG source across all libraries (re-importing the same file anywhere is a
   no-op, reported as skipped); an import that adds nothing and finds nothing
   leaves the library empty, which is dropped from the registry. Libraries
@@ -274,8 +277,9 @@ piece of UI is a one-table edit:
   nothing and read as "source edits broken") and the ✎ button reads
   "✎ Edit"; clicking the read-only code explains itself in the status bar.
   A source commit re-attaches `imageId` from the live model by node id, and
-  `parseElementSnippet` now recognizes the imported-SVG placeholder so image
-  nodes round-trip as images instead of degrading to snippet boxes. Guard
+  `parseElementSnippet` recognizes both imported-SVG forms (the `\includegraphics`
+  embed and the legacy dashed placeholder) so image nodes round-trip as images
+  instead of degrading to snippet boxes. Guard
   rails around Joplin's host page (which submits the dialog on Enter in any
   text input): the Library search box and every Inspector field stop
   Enter/Escape propagation; the dialog's own Apply/Cancel submit the form
@@ -303,7 +307,8 @@ Acceptance tests drive the *real* view through a fake DOM
 labels, undo, source round-trip), `canvasDrawSnap.test.ts` (node-boundary
 snapping + toolbar registry), `canvasFigures.test.ts` (per-figure model/history
 isolation, tab switching, "+" figures, v2 state), `canvasExport.test.ts` (webview↔plugin contract for SVG/PNG export), `canvasSnap.test.ts` (snap toggle across placement + line-commit paths), `canvasImport.test.ts`
-(imported-library rendering, click-to-place, image-node export placeholder, placement glyph),
+(imported-library rendering, click-to-place, image-node icon embedding, placement glyph),
+`svgToPng.test.ts` (real bundled-mutool rasterization: PNG magic bytes, scratch cleanup, garbage-input and missing-binary rejection),
 `svgLibrary.test.ts` (storage module: folder/file import, persistence, global content dedupe,
 rename + collision refusal), `canvasUiRedesign.test.ts` (formatting-row mappings, footer zoom
 mirror, grid/style toggles, tbtn tool buttons, on-paper label contrast),

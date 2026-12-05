@@ -387,24 +387,60 @@ export function nodeSnippet(node: CanvasNode): string {
 			if (node.textColor) opts.push(`text=${node.textColor}`);
 			return `\\node[${opts.join(', ')}] (${node.id}) at (0,0) {${label}};`;
 		}
-		case 'image': {
-			// Imported SVG asset (phase 9). TikZ can't embed arbitrary SVGs, so
-			// the export shows a dashed placeholder box with the label — the
-			// user is told the actual SVG lives in the plugin's library.
-			const w = node.minW !== undefined ? node.minW : 24;
-			const h = node.minH !== undefined ? node.minH : 15;
-			const labelBelow = h / 2 + 3;
-			return [
-				`\\node[draw, dashed, transform shape, minimum width=${round2(w)}mm, minimum height=${round2(h)}mm] (${node.id}) at (0,0) {};`,
-				`\\node[${fontOption(node, 'scriptsize')}, text=gray] at (0,-${round2(labelBelow)}mm) {${label}};`,
-			].join('\n');
-		}
+		case 'image':
+			return imageEmbedSnippet(node);
 		default:
 			return `\\node[${node.type}] (${node.id}) at (0,0) {${label}};`;
 	}
 }
 
-export function generateTikz(model: CanvasModel): string {
+/** Deterministic PNG filename for a rasterized imported-icon asset. */
+export function imagePngName(nodeId: string): string {
+	return `tikzimg_${nodeId}.png`;
+}
+
+/** Shared label computation for the image snippet builders (math passes through). */
+function imageLabel(node: CanvasNode): string {
+	return isMathLabel(node.label) ? node.label : escapeLatex(node.label);
+}
+
+/** Default carrier box (mm) for an imported icon when the Inspector didn't override it. */
+export function imageBoxMm(node: CanvasNode): { w: number; h: number } {
+	return { w: node.minW !== undefined ? node.minW : 24, h: node.minH !== undefined ? node.minH : 15 };
+}
+
+/**
+ * Imported-SVG icon, embedded (phase 9b). The render pipeline rasterizes the
+ * library SVG to a transparent PNG (mutool, 300 dpi) and stages it in the
+ * compile dir; \includegraphics letterboxes it into exactly the same carrier
+ * box the canvas view draws (`preserveAspectRatio=xMidYMid meet`), so what
+ * the user sees on the canvas is what lands in the note. The gray scriptsize
+ * label sits below the box, as before.
+ */
+export function imageEmbedSnippet(node: CanvasNode): string {
+	const { w, h } = imageBoxMm(node);
+	const labelBelow = h / 2 + 3;
+	return [
+		`\\node[transform shape, minimum width=${round2(w)}mm, minimum height=${round2(h)}mm] (${node.id}) at (0,0) {\\includegraphics[width=${round2(w)}mm, height=${round2(h)}mm, keepaspectratio]{${imagePngName(node.id)}}};`,
+		`\\node[${fontOption(node, 'scriptsize')}, text=gray] at (0,-${round2(labelBelow)}mm) {${imageLabel(node)}};`,
+	].join('\n');
+}
+
+/**
+ * Dashed placeholder box — the pre-9b export form for imported icons. Kept
+ * as a fallback for icons whose SVG fails to rasterize (and still parsed on
+ * round-trip so old notes keep working).
+ */
+export function imagePlaceholderSnippet(node: CanvasNode): string {
+	const { w, h } = imageBoxMm(node);
+	const labelBelow = h / 2 + 3;
+	return [
+		`\\node[draw, dashed, transform shape, minimum width=${round2(w)}mm, minimum height=${round2(h)}mm] (${node.id}) at (0,0) {};`,
+		`\\node[${fontOption(node, 'scriptsize')}, text=gray] at (0,-${round2(labelBelow)}mm) {${imageLabel(node)}};`,
+	].join('\n');
+}
+
+export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string[]): string {
 	const lines: string[] = [LIBRARY_HEADER, STYLE_HEADER];
 
 	// White background covering the diagram (or a default area when empty).
@@ -421,8 +457,13 @@ export function generateTikz(model: CanvasModel): string {
 	lines.push(`  \\fill[white] (${round2(minX)},${round2(minY)}) rectangle (${round2(maxX)},${round2(maxY)});`);
 
 	for (const node of model.nodes) {
+		// Image nodes whose PNG could not be staged fall back to the dashed box
+		// instead of referencing a missing file (which would fail the compile).
+		const snippet = node.type === 'image' && !node.snippet && unresolvedImageNodeIds?.includes(node.id)
+			? imagePlaceholderSnippet(node)
+			: nodeSnippet(node);
 		lines.push(`  \\begin{scope}[${scopeOptions(node)}]`);
-		for (const l of nodeSnippet(node).split('\n')) lines.push(`    ${l}`);
+		for (const l of snippet.split('\n')) lines.push(`    ${l}`);
 		lines.push('  \\end{scope}');
 	}
 
@@ -629,12 +670,16 @@ export function parseElementSnippet(body: string): { type: CanvasNodeType; label
 		if (style.minH === def.h) delete style.minH;
 		return { type, label: labM ? unescapeLatex(labM[2]) : '', style: withStyle(style) };
 	}
-	// Imported-SVG placeholder (phase 9): a dashed carrier + a gray scriptsize
-	// label below it. Recognized so a source round-trip keeps the element an
-	// image (the view re-attaches imageId from the live model by node id).
-	const imgM = /\\node\[draw, dashed, transform shape, minimum width=([\d.]+)mm, minimum height=([\d.]+)mm\] \(([\w-]+)\) at \(0,0\) \{\};/.exec(body);
-	if (imgM) {
-		const style: ParsedStyle = { minW: parseFloat(imgM[1]), minH: parseFloat(imgM[2]) };
+	// Imported-SVG element (phase 9): either an embedded \includegraphics
+	// carrier (9b — the icon rasterized to PNG by the render pipeline) or the
+	// legacy dashed placeholder box, each with a gray scriptsize label below.
+	// Recognized so a source round-trip keeps the element an image (the view
+	// re-attaches imageId from the live model by node id).
+	const embM = /\\node\[transform shape, minimum width=([\d.]+)mm, minimum height=([\d.]+)mm\] \(([\w-]+)\) at \(0,0\) \{\\includegraphics\[[^\]]*\]\{tikzimg_[\w.-]+\.png\}\};/.exec(body);
+	const imgM = embM ? null : /\\node\[draw, dashed, transform shape, minimum width=([\d.]+)mm, minimum height=([\d.]+)mm\] \(([\w-]+)\) at \(0,0\) \{\};/.exec(body);
+	const imgMatch = embM || imgM;
+	if (imgMatch) {
+		const style: ParsedStyle = { minW: parseFloat(imgMatch[1]), minH: parseFloat(imgMatch[2]) };
 		if (style.minW === 24) delete style.minW; // generated defaults
 		if (style.minH === 15) delete style.minH;
 		const labM = new RegExp(`\\\\node\\[(font=[^\\]]*)\\] at \\(\\s*0\\s*,\\s*[-\\d.]+mm\\s*\\) \\{${BRACED}\\};`).exec(body);

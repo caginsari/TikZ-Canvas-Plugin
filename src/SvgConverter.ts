@@ -124,3 +124,81 @@ export function convertPdfToSvg(mutoolPath: string, pdfPath: string, svgPath: st
 export function convertPdfToPng(mutoolPath: string, pdfPath: string, pngPath: string, options: RunOptions): Promise<ImageResult> {
 	return convertPdfToImage(mutoolPath, pdfPath, pngPath, 'png', options);
 }
+
+/**
+ * Rasterizes an SVG source string to a transparent PNG (phase 9b — imported
+ * library icons embedded via \includegraphics). Uses mutool's SVG importer:
+ *
+ *   mutool convert -F png -o <base>%d.png -O resolution=<dpi>,alpha <in.svg>
+ *
+ * mutool appends a page number unless the output name contains %d, so we
+ * convert to `<base>1.png` and rename it to the requested path. The input is
+ * written next to the output (mutool reads absolute paths; keep cwd there).
+ */
+export function svgToPng(mutoolPath: string, svgSource: string, outPngPath: string, options: RunOptions): Promise<ImageResult> {
+	const errPrefix = 'TikZ Renderer: SVG-to-PNG conversion failed.';
+	return new Promise((resolve, reject) => {
+		if (!fs.existsSync(mutoolPath)) {
+			reject(new ConvertError(`${errPrefix} The mutool binary is missing (expected at ${mutoolPath}).`, outPngPath));
+			return;
+		}
+		const dir = path.dirname(outPngPath);
+		if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+		const svgPath = path.join(dir, `convert-input-${Date.now()}.svg`);
+		fs.writeFileSync(svgPath, svgSource, 'utf8');
+
+		const base = outPngPath.replace(/\.png$/i, '');
+		const patternPng = `${base}%d.png`; // mutool page-number slot
+		const actualPng = `${base}1.png`;   // single-page output name
+		const dpi = options.dpi ?? 300;
+		const proc = spawn(mutoolPath, ['convert', '-F', 'png', '-o', patternPng, '-O', `resolution=${dpi},alpha`, svgPath], {
+			cwd: dir,
+		});
+
+		let stdout = '';
+		let stderr = '';
+		let done = false;
+		const timer = setTimeout(() => {
+			if (done) return;
+			done = true;
+			proc.kill('SIGKILL');
+			fs.rmSync(svgPath, { force: true });
+			reject(new ConvertError(`${errPrefix} Timed out after ${options.timeoutMs}ms.`, svgPath));
+		}, options.timeoutMs);
+		unrefTimer(timer);
+
+		proc.stdout.on('data', (c) => { stdout += c; });
+		proc.stderr.on('data', (c) => { stderr += c; });
+
+		proc.on('error', (err) => {
+			if (done) return;
+			done = true;
+			clearTimeout(timer);
+			fs.rmSync(svgPath, { force: true });
+			reject(new ConvertError(`${errPrefix} ${err.message}`, svgPath));
+		});
+
+		proc.on('exit', (code) => {
+			if (done) return;
+			done = true;
+			clearTimeout(timer);
+			const output = (stdout + stderr).trim();
+			fs.rmSync(svgPath, { force: true });
+			if (code !== 0) {
+				reject(new ConvertError(`${errPrefix} mutool exited with code ${code}.${output ? `\n${output}` : ''}`, svgPath));
+				return;
+			}
+			if (!fs.existsSync(actualPng)) {
+				reject(new ConvertError(`${errPrefix} mutool exited 0 but produced no PNG file.`, svgPath));
+				return;
+			}
+			try {
+				fs.renameSync(actualPng, outPngPath);
+			} catch (err) {
+				reject(new ConvertError(`${errPrefix} ${err.message}`, svgPath));
+				return;
+			}
+			resolve({ outPath: outPngPath, pdfPath: svgPath, output });
+		});
+	});
+}

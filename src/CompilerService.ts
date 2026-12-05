@@ -89,6 +89,9 @@ export function buildWrapper(source: string, settings: RenderSettings): { tex: s
 	const header: string[] = [
 		'\\documentclass[border=4pt]{standalone}',
 		'\\usepackage{tikz}',
+		// graphicx: imported-SVG icons are rasterized to PNG and embedded via
+		// \includegraphics (phase 9b). Unused packages cost nothing at compile.
+		'\\usepackage{graphicx}',
 	];
 	for (const pkg of settings.extraPackages) {
 		const trimmed = pkg.trim();
@@ -143,13 +146,17 @@ export class CompilerService {
 	 * Serializes all renders behind a single-flight promise chain so that a
 	 * burst of requests never runs multiple heavy Tectonic processes at once.
 	 */
-	render(source: string, settings: RenderSettings): Promise<RenderResult> {
-		const job = this.queue.then(() => this.renderNow(source, settings));
+	/**
+	 * `files` are extra assets (e.g. rasterized imported icons) staged into the
+	 * compile directory so \includegraphics can resolve them by bare name.
+	 */
+	render(source: string, settings: RenderSettings, files?: { name: string; data: Buffer }[]): Promise<RenderResult> {
+		const job = this.queue.then(() => this.renderNow(source, settings, files));
 		this.queue = job.catch(() => undefined); // never let one failure poison the chain
 		return job;
 	}
 
-	private async renderNow(source: string, settings: RenderSettings): Promise<RenderResult> {
+	private async renderNow(source: string, settings: RenderSettings, files?: { name: string; data: Buffer }[]): Promise<RenderResult> {
 		const binariesOk = ['tectonic', 'mutool'].every((name) => {
 			const bin = path.join(this.binDir, process.platform === 'win32' ? `${name}.exe` : name);
 			return fs.existsSync(bin);
@@ -169,6 +176,12 @@ export class CompilerService {
 		const workDir = fs.mkdtempSync(path.join(tempRoot(), 'render-'));
 		managedTempDirs.push(workDir);
 		const start = Date.now();
+
+		// Stage pre-rasterized assets (imported icons) so \includegraphics finds
+		// them. basename() guards against any path component in `name`.
+		if (files && files.length > 0) {
+			for (const f of files) fs.writeFileSync(path.join(workDir, path.basename(f.name)), f.data);
+		}
 
 		const { tex, headerLines } = buildWrapper(source, settings);
 		const mainTex = path.join(workDir, 'main.tex');
