@@ -1,0 +1,195 @@
+// ---------------------------------------------------------------------------
+// Persistent storage for user-imported SVG assets (phase: SVG library import).
+//
+// Imported SVGs live under the plugin's dataDir as a single registry JSON
+// file (`svg-library.json`); each library holds named SVG items. The note
+// itself only stores the image id of a placed node, so notes stay small — the
+// SVG source is resolved here and through the dialog init payload.
+// ---------------------------------------------------------------------------
+
+import * as fs from 'fs';
+import * as path from 'path';
+
+export interface ImportedItem {
+	id: string;
+	label: string;
+	src: string;
+}
+
+export interface ImportedLibrary {
+	id: string;
+	name: string;
+	items: ImportedItem[];
+}
+
+export interface SvgsLibrary {
+	libraries: ImportedLibrary[];
+}
+
+/** The bucket used when a file is imported without a library name. */
+export const UNGROUPED_LIBRARY_NAME = 'Ungrouped';
+
+const REGISTRY_FILE = 'svg-library.json';
+
+function libraryPath(dataDir: string): string {
+	return path.join(dataDir, REGISTRY_FILE);
+}
+
+function normalizeLibrary(raw: any): ImportedLibrary | null {
+	if (!raw || typeof raw !== 'object') return null;
+	const id = typeof raw.id === 'string' && raw.id ? raw.id : '';
+	const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : UNGROUPED_LIBRARY_NAME;
+	if (!id) return null;
+	const items: ImportedItem[] = [];
+	if (Array.isArray(raw.items)) {
+		for (const it of raw.items) {
+			if (!it || typeof it !== 'object') continue;
+			if (typeof it.id !== 'string' || !it.id) continue;
+			if (typeof it.src !== 'string') continue;
+			items.push({ id: it.id, label: typeof it.label === 'string' && it.label ? it.label : it.id, src: it.src });
+		}
+	}
+	return { id, name, items };
+}
+
+export async function loadSvgsLibrary(dataDir: string): Promise<SvgsLibrary> {
+	try {
+		const raw = await fs.promises.readFile(libraryPath(dataDir), 'utf8');
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.libraries)) return { libraries: [] };
+		const libraries = parsed.libraries.map(normalizeLibrary).filter((l): l is ImportedLibrary => !!l);
+		return { libraries };
+	} catch (e) {
+		return { libraries: [] };
+	}
+}
+
+async function saveSvgsLibrary(dataDir: string, lib: SvgsLibrary): Promise<void> {
+	await fs.promises.mkdir(dataDir, { recursive: true });
+	await fs.promises.writeFile(libraryPath(dataDir), JSON.stringify(lib, null, 2), 'utf8');
+}
+
+function isFolder(p: string): Promise<boolean> {
+	return fs.promises.stat(p).then((s) => s.isDirectory()).catch(() => false);
+}
+
+/** Resolve each input (file/dir) to a flat list of readable SVG files. */
+async function readSvgInputs(inputs: string[]): Promise<Array<{ filePath: string; fileName: string }>> {
+	const out: Array<{ filePath: string; fileName: string }> = [];
+	for (const input of inputs) {
+		try {
+			const stat = await fs.promises.stat(input);
+			if (stat.isDirectory()) {
+				const names = await fs.promises.readdir(input).catch(() => [] as string[]);
+				for (const name of names.sort()) {
+					if (!name.toLowerCase().endsWith('.svg')) continue;
+					out.push({ filePath: path.join(input, name), fileName: name });
+				}
+			} else if (stat.isFile() && input.toLowerCase().endsWith('.svg')) {
+				out.push({ filePath: input, fileName: path.basename(input) });
+			}
+		} catch (e) { /* unreadable input — skip */ }
+	}
+	return out;
+}
+
+function labelFromFileName(fileName: string): string {
+	const base = fileName.replace(/\.svg$/i, '');
+	const cleaned = base.replace(/[_-]+/g, ' ').trim();
+	return cleaned || base || 'Image';
+}
+
+function makeId(prefix: string): string {
+	return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+}
+
+export interface ImportResult {
+	library: ImportedLibrary;
+	added: number;
+	skipped: number;
+}
+
+/**
+ * Reads the given files/folders and adds their SVGs to the library.
+ * `libraryName` null/empty → the "Ungrouped" bucket (or the folder basename
+ * when a single folder was imported). Re-importing an already-present SVG
+ * (same content) skips the file instead of duplicating it.
+ */
+export async function importSvgs(
+	dataDir: string,
+	inputs: string[],
+	libraryName: string | null,
+): Promise<ImportResult | null> {
+	const files = await readSvgInputs(inputs);
+	if (!files.length) return null;
+
+	const lib = await loadSvgsLibrary(dataDir);
+
+	// Default library name for a folder import: the folder's basename.
+	const firstIsFolder = inputs.length === 1 ? await isFolder(inputs[0]) : false;
+	const fallback = firstIsFolder ? path.basename(inputs[0]) : UNGROUPED_LIBRARY_NAME;
+	const desired = (libraryName || '').trim() || fallback || UNGROUPED_LIBRARY_NAME;
+
+	let library = lib.libraries.find((l) => l.name.toLowerCase() === desired.toLowerCase());
+	if (!library) {
+		library = { id: makeId('lib'), name: desired, items: [] };
+		lib.libraries.push(library);
+	}
+
+	let added = 0;
+	let skipped = 0;
+	// Dedupe by content across ALL libraries — re-importing the same SVG
+	// anywhere in the store is a no-op instead of a duplicate.
+	const seen = new Set<string>();
+	for (const existing of lib.libraries) for (const i of existing.items) seen.add(i.src);
+	for (const file of files) {
+		let src = '';
+		try { src = await fs.promises.readFile(file.filePath, 'utf8'); } catch (e) { skipped++; continue; }
+		if (!/<svg[\s>]/i.test(src)) { skipped++; continue; } // not a real SVG
+		if (seen.has(src)) { skipped++; continue; } // duplicate content
+		seen.add(src);
+		library.items.push({
+			id: makeId('item'),
+			label: labelFromFileName(file.fileName),
+			src,
+		});
+		added++;
+	}
+
+	if (added === 0 && library.items.length === 0) {
+		// Nothing new and no pre-existing items — drop the fresh empty library.
+		lib.libraries = lib.libraries.filter((l) => l.id !== library!.id);
+	}
+	await saveSvgsLibrary(dataDir, lib);
+	return { library, added, skipped };
+}
+
+/** Rename an imported library; refuses to collide with another library's name. */
+export async function renameLibrary(
+	dataDir: string,
+	id: string,
+	name: string,
+): Promise<{ ok: boolean; error?: string; library?: ImportedLibrary }> {
+	const lib = await loadSvgsLibrary(dataDir);
+	const library = lib.libraries.find((l) => l.id === id);
+	if (!library) return { ok: false, error: 'library not found' };
+	const trimmed = name.trim();
+	if (!trimmed) return { ok: false, error: 'name cannot be empty' };
+	if (trimmed.toLowerCase() === UNGROUPED_LIBRARY_NAME.toLowerCase())
+		return { ok: false, error: 'the Ungrouped bucket cannot be renamed' };
+	if (lib.libraries.some((l) => l.id !== id && l.name.toLowerCase() === trimmed.toLowerCase()))
+		return { ok: false, error: 'a library with that name already exists' };
+	library.name = trimmed;
+	await saveSvgsLibrary(dataDir, lib);
+	return { ok: true, library };
+}
+
+/** Find an imported item by its id (across all libraries). */
+export function findImportedItem(lib: SvgsLibrary, itemId: string): ImportedItem | null {
+	for (const library of lib.libraries) {
+		for (const item of library.items) {
+			if (item.id === itemId) return item;
+		}
+	}
+	return null;
+}

@@ -1,0 +1,252 @@
+// ---------------------------------------------------------------------------
+// Shared fake-DOM harness for driving the REAL canvasView.js under Node.
+//
+// The view is browser code, so a minimal DOM stub is installed at import
+// time; the IIFE in canvasView.js then boots against it exactly like it does
+// in Joplin's dialog webview (no webviewApi → inline fallback init). State is
+// read back through the same hidden form field ("canvasState") that Joplin
+// uses when Apply is clicked — i.e. the exported model itself.
+//
+// renderInspector() writes the inspector as an HTML string and then grabs
+// the inputs by id — onInnerHTML materializes those fake elements whenever
+// that happens, picking up value="..." / selected options the way a browser
+// would parse them.
+// ---------------------------------------------------------------------------
+
+type El = any;
+
+export const registry: Record<string, El> = {};
+const docListeners: Record<string, Array<(...a: any[]) => void>> = {};
+
+function makeEl(tag: string): El {
+	const el: El = {
+		tagName: String(tag).toUpperCase(),
+		children: [] as El[],
+		parent: null as El | null,
+		_attrs: {} as Record<string, string>,
+		dataset: {} as Record<string, string>,
+		_classes: new Set<string>(),
+		style: {} as Record<string, any>,
+		listeners: {} as Record<string, Array<(...a: any[]) => void>>,
+		clientWidth: 0, clientHeight: 0,
+		offsetLeft: 0, offsetTop: 0,
+		hidden: false, disabled: false, value: '', spellcheck: true,
+		_text: '', _innerHTML: '',
+	};
+	el.classList = {
+		add: (...c: string[]) => c.forEach((x) => el._classes.add(x)),
+		remove: (...c: string[]) => c.forEach((x) => el._classes.delete(x)),
+		toggle: (c: string, force?: boolean) => {
+			const want = force === undefined ? !el._classes.has(c) : force;
+			if (want) el._classes.add(c); else el._classes.delete(c);
+		},
+		contains: (c: string) => el._classes.has(c),
+	};
+	Object.defineProperty(el, 'textContent', { get: () => el._text, set: (v: string) => { el._text = String(v); } });
+	Object.defineProperty(el, 'className', {
+		get: () => Array.from(el._classes).join(' '),
+		set: (v: string) => { el._classes = new Set(String(v).split(/\s+/).filter(Boolean)); },
+	});
+	Object.defineProperty(el, 'innerHTML', {
+		get: () => el._innerHTML,
+		set: (v: string) => { el._innerHTML = String(v); onInnerHTML(el); },
+	});
+	el.click = () => {
+		const e: any = { target: el, button: 0, stopPropagation: () => { }, preventDefault: () => { } };
+		(el.listeners.click || []).slice().forEach((f) => f(e));
+	};
+	el.setAttribute = (k: string, v: string) => {
+		el._attrs[k] = String(v);
+		if (k === 'data-id') el.dataset.id = String(v);
+		if (k === 'class') el._classes = new Set(String(v).split(/\s+/).filter(Boolean)); // keep classList in sync
+	};
+	el.getAttribute = (k: string) => (k in el._attrs ? el._attrs[k] : null);
+	el.appendChild = (c: El) => { c.parent = el; el.children.push(c); return c; };
+	el.insertBefore = (c: El, ref: El | null) => {
+		c.parent = el;
+		const i = ref ? el.children.indexOf(ref) : -1;
+		el.children.splice(i === -1 ? el.children.length : i, 0, c);
+		return c;
+	};
+	el.removeChild = (c: El) => { const i = el.children.indexOf(c); if (i >= 0) el.children.splice(i, 1); c.parent = null; return c; };
+	Object.defineProperty(el, 'firstChild', { get: () => el.children[0] || null });
+	Object.defineProperty(el, 'parentNode', { get: () => el.parent });
+	Object.defineProperty(el, 'nextSibling', {
+		get: () => {
+			if (!el.parent) return null;
+			const sibs = el.parent.children;
+			return sibs[sibs.indexOf(el) + 1] || null;
+		},
+	});
+	el.addEventListener = (t: string, f: (...a: any[]) => void) => { (el.listeners[t] = el.listeners[t] || []).push(f); };
+	el.contains = (c: El) => { let n: El | null = c; while (n) { if (n === el) return true; n = n.parent; } return false; };
+	el.querySelector = (sel: string) => findInTree(el, sel);
+	// Simple class-selector walker (".foo, .bar") — enough for the library
+	// search filter and menu-free DOM walks in tests.
+	el.querySelectorAll = (sel: string) => {
+		const classes = sel.split(',').map((p) => p.trim().replace(/^\./, '')).filter(Boolean);
+		const out: El[] = [];
+		(function walk(n: El) {
+			n.children.forEach((c: El) => {
+				if (classes.some((k) => c._classes && c._classes.has(k))) out.push(c);
+				walk(c);
+			});
+		})(el);
+		return out;
+	};
+	el.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1200, bottom: 700 });
+	el.focus = () => { }; el.select = () => { };
+	el.blur = () => { fire(el, 'blur', {}); };
+	el.remove = () => { if (el.parent) el.parent.removeChild(el); };
+	el.setPointerCapture = () => { };
+	Object.defineProperty(el, 'id', {
+		get: () => el._id,
+		set: (v: string) => { el._id = v; if (v) registry[v] = el; },
+	});
+	return el;
+}
+
+function findInTree(root: El, sel: string): El | null {
+	const m = /^g\.node\[data-id="(.+)"\]$/.exec(sel);
+	if (!m) return null;
+	for (const c of root.children) {
+		if (c.tagName === 'G' && c._classes.has('node') && c.dataset.id === m[1]) return c;
+	}
+	return null;
+}
+
+// Returns the tag AND its end index — the block slice must start at the tag's
+// position in the html, not at the tag string's length (that bug made every
+// non-first <select> parse the FIRST select's options).
+function tagFor(html: string, id: string): { tag: string; end: number } {
+	const re = new RegExp(`<\\w+[^>]*id="${id}"[^>]*>`);
+	const m = re.exec(html);
+	return m ? { tag: m[0], end: m.index + m[0].length } : { tag: '', end: 0 };
+}
+
+function onInnerHTML(el: El): void {
+	if (el.id !== 'inspectorBody') return; // sourceView HTML is never read back
+	el.children.slice().forEach((old) => { if (old._inspChild) el.removeChild(old); });
+	const html = el._innerHTML;
+	for (const m of html.matchAll(/id="(insp\w+)"/g)) {
+		const id = m[1];
+		const child = makeEl(id === 'inspSnippet' ? 'textarea' : 'input');
+		child.id = id;
+		child._inspChild = true;
+		if (id !== 'inspSnippet') {
+			const { tag, end } = tagFor(html, id);
+			if (tag.startsWith('<select')) {
+				const block = html.slice(end, html.indexOf('</select>', end));
+				const selM = /<option value="([^"]*)" selected>/.exec(block);
+				child.value = selM ? selM[1] : '';
+			} else {
+				const vM = /value="([^"]*)"/.exec(tag);
+				child.value = vM ? vM[1] : '';
+			}
+		}
+		el.appendChild(child);
+	}
+}
+
+// Real elements expose .click(); the fake DOM needs the same so view code
+// that drives buttons programmatically (menu actions) works in tests.
+// Installed per-element below once `fire` exists (see makeEl tail).
+
+export function fire(el: El, type: string, ev: Record<string, any> = {}): void {
+	const e: any = Object.assign({
+		target: el, button: 0, clientX: 0, clientY: 0, pointerId: 1,
+		shiftKey: false, ctrlKey: false, metaKey: false, key: '',
+		stopPropagation: () => { }, preventDefault: () => { }, dataTransfer: null,
+	}, ev);
+	(el.listeners[type] || []).slice().forEach((f) => f(e));
+}
+
+const bodyEl = makeEl('body');
+// The view registers its key handlers on `document`, not on the body.
+export function docKeyDown(ev: Record<string, any> = {}): void {
+	const e: any = Object.assign({
+		target: bodyEl, button: 0, clientX: 0, clientY: 0, pointerId: 1,
+		shiftKey: false, ctrlKey: false, metaKey: false, key: '',
+		stopPropagation: () => { }, preventDefault: () => { }, dataTransfer: null,
+	}, ev);
+	(docListeners['keydown'] || []).slice().forEach((f) => f(e));
+}
+const documentStub: any = {
+	body: bodyEl,
+	createElement: (t: string) => makeEl(t),
+	createElementNS: (_ns: string, t: string) => makeEl(t),
+	getElementById: (id: string) => registry[id] || null,
+	querySelectorAll: (sel: string) => {
+		if (sel !== '[data-tool]') return [];
+		const out: El[] = [];
+		(function walk(n: El): void {
+			n.children.forEach((c: El) => { if (c.dataset && c.dataset.tool !== undefined) out.push(c); walk(c); });
+		})(toolButtonsEl);
+		return out;
+	},
+	querySelector: () => null,
+	addEventListener: (t: string, f: (...a: any[]) => void) => { (docListeners[t] = docListeners[t] || []).push(f); },
+	activeElement: null as El | null,
+};
+
+function registerId(id: string, el: El): void { el.id = id; } // the id setter registers in `registry`
+
+export const svgEl = makeEl('svg'); svgEl.clientWidth = 1200; svgEl.clientHeight = 700;
+registerId('canvas', svgEl);
+for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode', 'stSel', 'stEl', 'stPerf', 'stHint',
+	'zoomPct', 'emptyState', 'undoBtn', 'redoBtn', 'zoomIn', 'zoomOut', 'zoom100', 'zoomFit', 'srcCopyBtn',
+	'srcEditBtn', 'insertBtn', 'stOk', 'figureTabs', 'exportSvgBtn', 'exportPngBtn', 'exportTikzBtn', 'snapBtn',
+	'libraryWrap', 'libImportBar', 'importHint', 'importNameInput', 'libImportBtn',
+	'importFolderBtn', 'importFilesBtn', 'importCancelBtn',
+	'styleToggleBtn', 'boldBtn', 'italicBtn', 'underlineBtn', 'fmtTextColor',
+	'textColorSwatch', 'gridBtn', 'footerZoom', 'lnCol', 'rightPanel',
+	'libSearch', 'menuLayer', 'helpOverlay', 'helpCloseBtn', 'applyBtn', 'cancelBtn', 'labelFontDd', 'labelSizeDd',
+	'alignLeftBtn', 'alignCenterHBtn', 'alignRightBtn', 'alignTopBtn', 'alignMiddleVBtn', 'bringFwdBtn', 'sendBwdBtn', 'overlayLayer', 'mathLayer',
+	'canvasCancel', 'menuFile', 'menuEdit', 'menuView', 'menuInsert', 'menuFormat',
+	'menuTools', 'menuHelp']) {
+	registerId(id, makeEl('div'));
+}
+// The Source panel lives inside the left panel body in the dialog HTML; give
+// it a parent so startSourceEdit() can insert its editor next to it.
+const sourceBody = makeEl('div');
+sourceBody.appendChild(documentStub.getElementById('sourceView')!);
+const rulerTop = makeEl('svg'); rulerTop.clientWidth = 800; rulerTop.clientHeight = 24; registerId('rulerTop', rulerTop);
+const rulerLeft = makeEl('svg'); rulerLeft.clientWidth = 24; rulerLeft.clientHeight = 650; registerId('rulerLeft', rulerLeft);
+
+// Tool buttons are built by the VIEW itself (TOOLS registry in canvasView.js)
+// inside #toolButtons; toolbarBtns is filled from that container at boot.
+export const toolbarBtns: El[] = [];
+const toolButtonsEl = makeEl('span'); registerId('toolButtons', toolButtonsEl);
+function collectToolButtons(): void {
+	toolbarBtns.length = 0;
+	(function walk(n: El): void {
+		n.children.forEach((c: El) => { if (c.dataset && c.dataset.tool !== undefined) toolbarBtns.push(c); walk(c); });
+	})(toolButtonsEl);
+}
+
+// Boot the real view against the stub.
+(globalThis as any).window = { addEventListener: () => { } };
+(globalThis as any).document = documentStub;
+
+export async function bootView(): Promise<void> {
+	await import('../src/canvasView');
+	collectToolButtons(); // the view builds its own toolbar (TOOLS registry)
+}
+
+/** The ACTIVE figure's model, read back through the hidden canvasState form field. */
+export function exportedModel(): any {
+	const stateEl = registry['canvasState']!;
+	const json = decodeURIComponent(escape(atob(stateEl.value)));
+	const parsed = JSON.parse(json);
+	if (parsed && parsed.v === 2 && Array.isArray(parsed.figures)) {
+		const i = Math.max(0, Math.min(parsed.active ?? 0, parsed.figures.length - 1));
+		return parsed.figures[i].model;
+	}
+	return parsed.model; // legacy single-figure state
+}
+
+/** The full v2 state (all figures + dirty flags), for multi-figure tests. */
+export function exportedState(): any {
+	const stateEl = registry['canvasState']!;
+	return JSON.parse(decodeURIComponent(escape(atob(stateEl.value))));
+}
