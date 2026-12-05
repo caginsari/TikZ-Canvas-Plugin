@@ -177,12 +177,21 @@ const documentStub: any = {
 	createElementNS: (_ns: string, t: string) => makeEl(t),
 	getElementById: (id: string) => registry[id] || null,
 	querySelectorAll: (sel: string) => {
-		if (sel !== '[data-tool]') return [];
-		const out: El[] = [];
-		(function walk(n: El): void {
-			n.children.forEach((c: El) => { if (c.dataset && c.dataset.tool !== undefined) out.push(c); walk(c); });
-		})(toolButtonsEl);
-		return out;
+		if (sel === '[data-tool]') {
+			const out: El[] = [];
+			(function walk(n: El): void {
+				n.children.forEach((c: El) => { if (c.dataset && c.dataset.tool !== undefined) out.push(c); walk(c); });
+			})(toolButtonsEl);
+			return out;
+		}
+		if (sel === '.section-title') {
+			const out: El[] = [];
+			(function walk(n: El): void {
+				n.children.forEach((c: El) => { if (c._classes && c._classes.has('section-title')) out.push(c); walk(c); });
+			})(registry['libraryWrap']);
+			return out;
+		}
+		return [];
 	},
 	querySelector: () => null,
 	addEventListener: (t: string, f: (...a: any[]) => void) => { (docListeners[t] = docListeners[t] || []).push(f); },
@@ -203,9 +212,27 @@ for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode
 	'libSearch', 'menuLayer', 'helpOverlay', 'helpCloseBtn', 'applyBtn', 'cancelBtn', 'labelFontDd', 'labelSizeDd',
 	'alignLeftBtn', 'alignCenterHBtn', 'alignRightBtn', 'alignTopBtn', 'alignMiddleVBtn', 'bringFwdBtn', 'sendBwdBtn', 'overlayLayer', 'mathLayer',
 	'canvasCancel', 'menuFile', 'menuEdit', 'menuView', 'menuInsert', 'menuFormat',
-	'menuTools', 'menuHelp']) {
+	'menuTools', 'menuHelp',
+	'fillColorInput', 'strokeColorInput', 'strokeWidthDd', 'bgColorInput']) {
 	registerId(id, makeEl('div'));
 }
+
+// Static library category sections mirror the dialog HTML so the collapsible-
+// category binding (canvasView init) has something to bind to.
+(function buildLibSections(): void {
+	['Network', 'Basic'].forEach((name) => {
+		const sec = makeEl('div');
+		sec.setAttribute('class', 'lib-section');
+		const title = makeEl('div');
+		title.setAttribute('class', 'section-title');
+		title.textContent = name;
+		const grid = makeEl('div');
+		grid.setAttribute('class', 'lib-grid');
+		sec.appendChild(title);
+		sec.appendChild(grid);
+		registry['libraryWrap'].appendChild(sec);
+	});
+})();
 // The Source panel lives inside the left panel body in the dialog HTML; give
 // it a parent so startSourceEdit() can insert its editor next to it.
 const sourceBody = makeEl('div');

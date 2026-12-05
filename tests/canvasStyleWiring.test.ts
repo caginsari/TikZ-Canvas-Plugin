@@ -1,0 +1,78 @@
+import { describe, it, expect } from 'vitest';
+import { bootView, exportedModel, fire, registry, svgEl } from './canvasHarness';
+type El = any;
+(globalThis as any).window.__TIKZ_INIT__ = { isNew: true, hadModel: false, model: { nodes: [], edges: [] } };
+
+function nodeG(id: string): El {
+	return svgEl.children[1].children[1].children.find((c: El) => c.dataset.id === id);
+}
+function bodyOf(g: El): El {
+	return g.children.find((c: El) => String(c.getAttribute('class') || '').indexOf('glyph-body') !== -1);
+}
+function select(id: string, pointerId: number): void {
+	const g = nodeG(id);
+	fire(g as El, 'pointerdown', { button: 0, pointerId, clientX: 300, clientY: 300 });
+	fire(registry['canvas'] as El, 'pointerup', {});
+}
+
+describe('style wiring: fill / stroke / line width / background / text colour', () => {
+	it('fill + stroke + line width paint the body and reach the model', async () => {
+		await bootView();
+		fire(registry['canvasWrap'] as El, 'drop', { clientX: 300, clientY: 300, dataTransfer: { getData: () => 'rect' } });
+		const id = exportedModel().nodes[0].id;
+		select(id, 200);
+		const fill = registry['fillColorInput'] as El;
+		fill.value = '#ff0000';
+		fire(fill, 'change', {});
+		const stroke = registry['strokeColorInput'] as El;
+		stroke.value = '#00ff00';
+		fire(stroke, 'change', {});
+		const lw = registry['strokeWidthDd'] as El;
+		lw.value = '3';
+		fire(lw, 'change', {});
+		const n = exportedModel().nodes.find((x: El) => x.id === id);
+		expect(n.fillColor).toBe('#ff0000');
+		expect(n.strokeColor).toBe('#00ff00');
+		expect(n.lineWidth).toBe(3);
+		const body = bodyOf(nodeG(id));
+		expect(body.style.fill).toBe('#ff0000');       // inline style beats the .glyph-* CSS
+		expect(body.style.stroke).toBe('#00ff00');
+		expect(body.style.strokeWidth).toBe('3');
+	});
+
+	it('canvas background is model-level and paints the svg root', async () => {
+		await bootView();
+		const bg = registry['bgColorInput'] as El;
+		bg.value = '#223344';
+		fire(bg, 'change', {});
+		expect(exportedModel().background).toBe('#223344');
+		expect(svgEl.style.background).toBe('#223344');
+	});
+
+	it('text colour now paints the canvas label (was stuck white)', async () => {
+		await bootView();
+		fire(registry['canvasWrap'] as El, 'drop', { clientX: 300, clientY: 300, dataTransfer: { getData: () => 'router' } });
+		// The LAST node — the model persists across tests in this file and nodes[0]
+		// is a stale rect whose press would hit the double-press rename window.
+		const all = exportedModel().nodes;
+		const id = all[all.length - 1].id;
+		select(id, 201);
+		const sel = registry['fmtTextColor'] as El;
+		sel.value = 'red';
+		fire(sel, 'change', {});
+		const tEl = nodeG(id).children.find((c: El) => String(c.tagName).toUpperCase() === 'TEXT');
+		expect(tEl.style.fill).toBe('#e05252'); // SWATCH_CSS.red — inline style beats .node-label fill
+	});
+
+	it('default library categories collapse on title click', async () => {
+		await bootView();
+		const titles = registry['libraryWrap'].querySelectorAll('.section-title');
+		expect(titles.length).toBeGreaterThan(0);
+		const netTitle = titles[0] as El;
+		fire(netTitle, 'click', {});
+		// Live class state (the stub's getAttribute snapshot doesn't track toggle).
+		expect(netTitle.parentNode._classes.has('collapsed')).toBe(true);
+		fire(netTitle, 'click', {});
+		expect(netTitle.parentNode._classes.has('collapsed')).toBe(false);
+	});
+});

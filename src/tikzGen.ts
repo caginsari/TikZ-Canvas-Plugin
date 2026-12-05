@@ -63,6 +63,12 @@ export interface CanvasNode {
 	underline?: boolean;
 	/** Label color — a built-in PGF color name (no xcolor needed). */
 	textColor?: string;
+	/** Body fill color — CSS hex (#rrggbb); exported via a generated \definecolor. */
+	fillColor?: string;
+	/** Body stroke/outline color — CSS hex; exported via a generated \definecolor. */
+	strokeColor?: string;
+	/** Outline width in pt (TikZ `line width`); absent = the type's default. */
+	lineWidth?: number;
 }
 
 export interface CanvasEdge {
@@ -75,6 +81,15 @@ export interface CanvasEdge {
 export interface CanvasModel {
 	nodes: CanvasNode[];
 	edges: CanvasEdge[];
+	/** Figure background — CSS hex; the export fills the diagram rectangle with it. */
+	background?: string;
+}
+
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+
+/** Stable TikZ color name for a CSS hex, e.g. #2f6fed → tk2f6fed. */
+export function customColorName(hex: string): string {
+	return 'tk' + String(hex).replace(/[^0-9a-fA-F]/g, '').toLowerCase();
 }
 
 export const CANVAS_MODEL_PREFIX = '%% tikz-canvas:v1:';
@@ -379,6 +394,11 @@ export function nodeSnippet(node: CanvasNode): string {
 			// its inline label stretch together (the label is the shape's body).
 			if (node.fontWeight || node.fontFamily || node.fontSize) opts.push(fontOption(node));
 			if (node.textColor) opts.push(`text=${node.textColor}`);
+			// Style overrides — node options come after the brect/bcirc/bdiamond
+			// style, so fill/draw/line width win over its defaults.
+			if (HEX_RE.test(node.fillColor || '')) opts.push(`fill=${customColorName(node.fillColor!)}`);
+			if (HEX_RE.test(node.strokeColor || '')) opts.push(`draw=${customColorName(node.strokeColor!)}`);
+			if (node.lineWidth !== undefined) opts.push(`line width=${round2(node.lineWidth)}pt`);
 			return `\\node[${style}${opts.length ? ', ' + opts.join(', ') : ''}] (${node.id}) at (0,0) {${label}};`;
 		}
 		case 'arrow':
@@ -468,7 +488,26 @@ export function imagePlaceholderSnippet(node: CanvasNode): string {
 export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string[]): string {
 	const lines: string[] = [LIBRARY_HEADER, STYLE_HEADER];
 
-	// White background covering the diagram (or a default area when empty).
+	// Custom colors (background / fill / stroke hexes) become named TikZ colors
+	// right after the headers — xcolor ships with TikZ, so \definecolor always
+	// compiles. Names are deterministic (customColorName), so canvas and export
+	// can never disagree.
+	const customHexes: string[] = [];
+	if (HEX_RE.test(model.background || '')) customHexes.push(model.background!);
+	model.nodes.forEach((n) => {
+		if (HEX_RE.test(n.fillColor || '')) customHexes.push(n.fillColor!);
+		if (HEX_RE.test(n.strokeColor || '')) customHexes.push(n.strokeColor!);
+	});
+	const seenNames: string[] = [];
+	customHexes.forEach((hex) => {
+		const name = customColorName(hex);
+		if (seenNames.indexOf(name) !== -1) return;
+		seenNames.push(name);
+		lines.push(`\\definecolor{${name}}{HTML}{${hex.slice(1).toUpperCase()}}`);
+	});
+
+	// Background covering the diagram (or a default area when empty) — white by
+	// default, the figure's custom color when set.
 	// The margin grows with the largest element scale so scaled-up nodes stay
 	// on the white background.
 	let minX = 0, minY = 0, maxX = 10, maxY = 6;
@@ -479,7 +518,8 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 		minY = Math.min(...model.nodes.map((n) => n.y)) - margin;
 		maxY = Math.max(...model.nodes.map((n) => n.y)) + margin;
 	}
-	lines.push(`  \\fill[white] (${round2(minX)},${round2(minY)}) rectangle (${round2(maxX)},${round2(maxY)});`);
+	const bgColor = HEX_RE.test(model.background || '') ? customColorName(model.background!) : 'white';
+	lines.push(`  \\fill[${bgColor}] (${round2(minX)},${round2(minY)}) rectangle (${round2(maxX)},${round2(maxY)});`);
 
 	for (const node of model.nodes) {
 		// Image nodes whose PNG could not be staged fall back to the dashed box

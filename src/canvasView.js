@@ -624,6 +624,24 @@
 		} else {
 			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body glyph-whitebody' }));
 		}
+		// Style overrides (fill / stroke / line width) paint over every body shape
+		// of this node via INLINE style — presentation attributes would lose to the
+		// .glyph-* CSS class rules. Detail marks (bricks, LEDs, lines) keep theirs.
+		// Style overrides apply to the node-based shapes whose TikZ export honours
+		// them (rect/circle/diamond). Network icons are \pic exports with fixed
+		// Cisco colours — recoloring those is a plan item, so their canvas bodies
+		// stay untouched rather than disagreeing with the compiled note.
+		var styleableBody = n.type === 'rect' || n.type === 'circle' || n.type === 'diamond';
+		if (styleableBody && (n.fillColor || n.strokeColor || n.lineWidth !== undefined)) {
+			for (var bi = 0; bi < g.children.length; bi++) {
+				var bEl = g.children[bi];
+				var bCls = String(bEl.getAttribute ? bEl.getAttribute('class') || '' : '');
+				if (bCls.indexOf('glyph-body') === -1) continue;
+				if (n.fillColor) bEl.style.fill = n.fillColor;
+				if (n.strokeColor) bEl.style.stroke = n.strokeColor;
+				if (n.lineWidth !== undefined) bEl.style.strokeWidth = String(n.lineWidth);
+			}
+		}
 	}
 
 	function nodeById(id) {
@@ -988,6 +1006,9 @@
 			if (n.fontWeight === 'bold') t.setAttribute('font-weight', 'bold');
 			else if (n.fontWeight === 'italic') t.setAttribute('font-style', 'italic');
 			if (n.underline) t.setAttribute('text-decoration', 'underline');
+			// Text color paints via INLINE style so it beats the .node-label CSS
+			// fill — the canvas used to ignore n.textColor entirely ("stuck white").
+			if (n.textColor && SWATCH_CSS[n.textColor]) t.style.fill = SWATCH_CSS[n.textColor];
 			// `$$…$$` labels are LaTeX math: the canvas shows the TeX source
 			// (the compiled note renders the real equation).
 			var lbl = n.label || '';
@@ -1150,6 +1171,9 @@
 	// Full re-render: model edits, tool changes, pointer-up after a drag.
 	function render() {
 		var t0 = performance.now();
+		// The figure background colour lives on the svg root — re-applied on every
+		// render so tab switches, undo and format-bar changes all stick.
+		if (svg && svg.style) svg.style.background = model.background || '';
 		renderEdges();
 		renderNodes();
 		renderOverlay();
@@ -2222,6 +2246,46 @@
 	if (sendBwd) sendBwd.addEventListener('click', function () { orderSelected(-1); });
 	if (labelFontDd) labelFontDd.addEventListener('change', function () { applyRowFont('fontFamily', labelFontDd.value); });
 	if (labelSizeDd) labelSizeDd.addEventListener('change', function () { applyRowFont('fontSize', labelSizeDd.value); });
+
+	// ---- style overrides: fill / stroke / line width / canvas background ----
+	var fillColorInput = document.getElementById('fillColorInput');
+	var strokeColorInput = document.getElementById('strokeColorInput');
+	var strokeWidthDdEl = document.getElementById('strokeWidthDd');
+	var bgColorInput = document.getElementById('bgColorInput');
+	function applyRowStyle(key, v) {
+		var n = selectedStyleNode();
+		if (!n) { stHint.textContent = 'Select an element first — style controls apply to the selection.'; syncFormatRow(); return; }
+		recordStep();
+		if (v) n[key] = v; else delete n[key];
+		render();
+		styleHintIfNotStyleable(n);
+	}
+	function applyRowLineWidth(v) {
+		var n = selectedStyleNode();
+		if (!n) { stHint.textContent = 'Select an element first — stroke width applies to the selection.'; syncFormatRow(); return; }
+		recordStep();
+		if (v === '') delete n.lineWidth; else n.lineWidth = parseFloat(v);
+		render();
+		styleHintIfNotStyleable(n);
+	}
+	// Honest feedback: only rect/circle/diamond compile fill/stroke/width today
+	// (network icons are fixed-colour \pic exports — recoloring is planned).
+	function styleHintIfNotStyleable(n) {
+		if (n && n.type !== 'rect' && n.type !== 'circle' && n.type !== 'diamond') {
+			stHint.textContent = 'Note: fill/stroke/width compile for rect, circle and diamond — network icons keep their Cisco colours (recoloring is planned).';
+		}
+	}
+	// 'change' (not 'input') so dragging inside the OS colour picker doesn't spam
+	// the undo history with intermediate colours.
+	if (fillColorInput) fillColorInput.addEventListener('change', function () { applyRowStyle('fillColor', fillColorInput.value); });
+	if (strokeColorInput) strokeColorInput.addEventListener('change', function () { applyRowStyle('strokeColor', strokeColorInput.value); });
+	if (strokeWidthDdEl) strokeWidthDdEl.addEventListener('change', function () { applyRowLineWidth(strokeWidthDdEl.value); });
+	// Canvas background is MODEL-level, not per-node.
+	if (bgColorInput) bgColorInput.addEventListener('change', function () {
+		recordStep();
+		if (bgColorInput.value) model.background = bgColorInput.value; else delete model.background;
+		render(); // render() re-applies svg.style.background
+	});
 	if (gridBtn) {
 		gridBtn.classList.toggle('active', gridVisible); // mirror the static HTML (same idiom as snapBtn)
 		gridBtn.addEventListener('click', function () {
@@ -2317,8 +2381,25 @@
 		if (textColorSwatch) textColorSwatch.style.background = (n && n.textColor && SWATCH_CSS[n.textColor]) || '#e8eaed';
 		if (labelFontDd) labelFontDd.value = (n && n.fontFamily) || '';
 		if (labelSizeDd) labelSizeDd.value = (n && n.fontSize) || '';
+		if (fillColorInput) fillColorInput.value = (n && n.fillColor) || '#2f6fed';
+		if (strokeColorInput) strokeColorInput.value = (n && n.strokeColor) || '#f0b429';
+		if (strokeWidthDdEl) strokeWidthDdEl.value = (n && n.lineWidth !== undefined) ? String(n.lineWidth) : '';
+		if (bgColorInput) bgColorInput.value = model.background || '#191b1f';
 		if (styleToggleBtn) styleToggleBtn.classList.toggle('active', rightTab === 'inspector');
 	}
+
+	// Default library categories collapse like the imported-library sections:
+	// the section title is the toggle, state is session-only (a DOM class).
+	// Imported sections keep their own collapsedLibs logic — skip them.
+	document.querySelectorAll('.section-title').forEach(function (titleEl) {
+		var sec = titleEl.parentNode;
+		if (!sec || !sec.getAttribute) return;
+		if (String(sec.getAttribute('class') || '').indexOf('lib-imported-section') !== -1) return;
+		titleEl.classList.add('lib-collapsible');
+		titleEl.addEventListener('click', function () {
+			if (sec.classList) sec.classList.toggle('collapsed');
+		});
+	});
 
 	buildToolbar();
 	buildFigureTabs();

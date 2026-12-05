@@ -445,3 +445,19 @@ describe('text-box 4:3 default export parity', () => {
 		expect(out).toContain('minimum height=30mm');
 	});
 });
+
+describe('style overrides export', () => {
+	it('fill/stroke/lineWidth become definecolor + node options', () => {
+		const out = generateTikz({ nodes: [{ id: 'r0', type: 'rect', x: 0, y: 0, label: 'R', fillColor: '#2f6fed', strokeColor: '#f0b429', lineWidth: 3 }], edges: [] });
+		expect(out).toContain('\\definecolor{tk2f6fed}{HTML}{2F6FED}');
+		expect(out).toContain('\\definecolor{tkf0b429}{HTML}{F0B429}');
+		expect(out).toContain('fill=tk2f6fed');
+		expect(out).toContain('draw=tkf0b429');
+		expect(out).toContain('line width=3pt');
+	});
+	it('figure background replaces the white fill', () => {
+		const out = generateTikz({ nodes: [], edges: [], background: '#191b1f' });
+		expect(out).toContain('\\definecolor{tk191b1f}{HTML}{191B1F}');
+		expect(out).toContain('\\fill[tk191b1f]');
+	});
+});

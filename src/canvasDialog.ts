@@ -213,6 +213,13 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .lib-section-title-left { display:flex; align-items:center; gap:6px; min-width:0; }
 .lib-caret { flex:0 0 auto; font-size:8px; color:var(--muted); }
 .lib-section-name { font-weight:600; color:var(--muted); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* Default library categories collapse like the imported-library sections. */
+.lib-section > .section-title.lib-collapsible { cursor:pointer; user-select:none; display:flex; align-items:center; gap:5px; }
+.lib-section > .section-title.lib-collapsible::before { content:"▾"; font-size:9px; color:var(--muted); }
+.lib-section.collapsed > .section-title.lib-collapsible::before { content:"▸"; }
+.lib-section.collapsed .lib-grid { display:none; }
+/* Native colour pickers styled as format-row swatches. */
+.swatch-input { width:26px; height:20px; padding:0 1px; border:1px solid var(--btn-border); border-radius:4px; background:none; cursor:pointer; }
 .lib-rename { border:none; background:transparent; cursor:pointer; color:var(--muted); font-size:10px; padding:1px 5px; border-radius:4px; }
 .lib-rename:hover { color:#fff; background:var(--hover); }
 .lib-rename[hidden] { display:none; }
@@ -455,9 +462,9 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
     <button id="underlineBtn" class="tbtn icon-only" title="Underline — applies to the selected element (same as Inspector → Underline)"><u>U</u></button>
     <span class="sep"></span>
     <span class="color-btn" id="textColorBtn" title="Text color of the selected element (same as Inspector → Text color)"><span class="swatch" id="textColorSwatch" style="background:#e8eaed"></span><select id="fmtTextColor"></select></span>
-    <span class="color-btn inert" title="Fill color — not wired yet (mockup placeholder)"><span class="swatch" style="background:#2f6fed"></span><span class="hex">#2F6FED</span></span>
-    <span class="color-btn inert" title="Stroke color — not wired yet (mockup placeholder)"><span class="swatch" style="background:#f0b429"></span><span class="hex">#F0B429</span></span>
-    <span class="dd" title="Stroke width — not wired yet (mockup placeholder)"><select id="strokeWidthDd" disabled style="max-width:70px"><option>2 pt</option><option>1 pt</option><option>3 pt</option><option>4 pt</option></select></span>
+    <span class="color-btn" title="Fill color of the selected shape — any colour"><input type="color" id="fillColorInput" class="swatch-input" value="#2f6fed"></span>
+    <span class="color-btn" title="Stroke color of the selected shape — any colour"><input type="color" id="strokeColorInput" class="swatch-input" value="#f0b429"></span>
+    <span class="dd" title="Stroke width of the selected shape"><select id="strokeWidthDd" style="max-width:70px"><option value="">Default</option><option value="1">1 pt</option><option value="2">2 pt</option><option value="3">3 pt</option><option value="4">4 pt</option></select></span>
     <span class="sep"></span>
     <button id="alignLeftBtn" class="tbtn icon-only" title="Align the selected element to the left edge of the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3v10M5 4h9M5 8h6M5 12h8"/></svg></button>
     <button id="alignCenterHBtn" class="tbtn icon-only" title="Center the selected element horizontally on the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3v10M2 4h12M4 8h8M3 12h10"/></svg></button>
@@ -468,7 +475,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
     <button id="bringFwdBtn" class="tbtn icon-only" title="Bring the selected element one step forward (draw on top)">↑</button>
     <button id="sendBwdBtn" class="tbtn icon-only" title="Send the selected element one step backward">↓</button>
     <span class="sep"></span>
-    <span class="color-btn inert" title="Canvas background — not wired yet (mockup placeholder)"><span class="swatch" style="background:#191b1f"></span><span class="hex">Canvas</span></span>
+    <span class="color-btn" title="Canvas background colour of this figure"><input type="color" id="bgColorInput" class="swatch-input" value="#191b1f"><span class="hex">Canvas</span></span>
     <span class="spacer"></span>
     <button id="snapBtn" class="tbtn ghost active" title="Snap placements and drawn endpoints to the 0.25 cm grid — click to toggle">⊞ Snap</button>
     <button id="gridBtn" class="tbtn ghost active" title="Show or hide the canvas grid">▦ Grid</button>
