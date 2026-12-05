@@ -234,3 +234,85 @@ describe('text boxes: drag-resize and live preview (phase 2)', () => {
 		expect(n.minW).toBeUndefined(); // never box-dimensions for equations
 	});
 });
+
+describe('text boxes: inline in-place editing (phase 2.3)', () => {
+	function textElOf(id: string): El {
+		const layer = svgEl.children[1].children[1];
+		const g = layer.children.find((c: El) => c.dataset.id === id);
+		return g.children.find((c: El) => String(c.tagName).toUpperCase() === 'TEXT');
+	}
+	function openEd(): El {
+		return (registry['canvasWrap'] as El).children.find((c: El) => c._classes.has('label-input'));
+	}
+	function place(pid: number): string {
+		fire(toolBtn('text') as El, 'click', {});
+		fire(registry['canvas'] as El, 'pointerdown', { button: 0, pointerId: pid, clientX: 400, clientY: 300 });
+		fire(registry['canvas'] as El, 'pointerup', {});
+		const ed = openEd();
+		expect(ed).toBeTruthy();
+		return exportedModel().nodes[exportedModel().nodes.length - 1].id;
+	}
+
+	it('placement and double-click both open the editor in place over the box', async () => {
+		await bootView();
+		const id = place(110);
+		const ed = openEd() as El;
+		expect(ed.tagName).toBe('TEXTAREA');
+		expect(ed._classes.has('inline-edit')).toBe(true);
+		expect(ed.style.left).toBeTruthy(); // positioned over the box, not a corner popup
+		ed.value = 'in place notes';
+		fire(ed, 'keydown', { key: 'Enter', ctrlKey: true });
+		const layer = svgEl.children[1].children[1];
+		const g = layer.children.find((c: El) => c.dataset.id === id);
+		fire(g as El, 'dblclick', {});
+		const ed2 = openEd() as El;
+		expect(ed2._classes.has('inline-edit')).toBe(true);
+		expect(textElOf(id).getAttribute('visibility')).toBe('hidden'); // canvas copy yields to the editor
+	});
+
+	it('committing and cancelling both restore the canvas label', async () => {
+		await bootView();
+		const id = place(111);
+		const ed = openEd() as El;
+		ed.value = 'hello world';
+		fire(ed, 'keydown', { key: 'Enter', ctrlKey: true });
+		expect(textElOf(id).getAttribute('visibility')).not.toBe('hidden');
+		const layer = svgEl.children[1].children[1];
+		const g = layer.children.find((c: El) => c.dataset.id === id);
+		fire(g as El, 'dblclick', {});
+		expect(textElOf(id).getAttribute('visibility')).toBe('hidden');
+		const ed2 = openEd() as El;
+		ed2.value = 'changed';
+		fire(ed2, 'keydown', { key: 'Escape' });
+		expect(exportedModel().nodes.find((n: any) => n.id === id).label).toBe('hello world');
+		expect(textElOf(id).getAttribute('visibility')).not.toBe('hidden'); // cancel restores too
+	});
+
+	it('equations keep the popup single-line input (never inline)', async () => {
+		await bootView();
+		fire(toolBtn('equation') as El, 'click', {});
+		fire(registry['canvas'] as El, 'pointerdown', { button: 0, pointerId: 112, clientX: 400, clientY: 300 });
+		fire(registry['canvas'] as El, 'pointerup', {});
+		const ed = openEd() as El;
+		expect(ed.tagName).toBe('INPUT');
+		expect(ed._classes.has('inline-edit')).toBe(false);
+		ed.value = '$$x$$';
+		fire(ed, 'keydown', { key: 'Enter' });
+		const id = exportedModel().nodes[exportedModel().nodes.length - 1].id;
+		const layer = svgEl.children[1].children[1];
+		const g = layer.children.find((c: El) => c.dataset.id === id);
+		fire(g as El, 'dblclick', {});
+		const ed2 = openEd() as El;
+		expect(ed2.tagName).toBe('INPUT');
+		expect(ed2._classes.has('inline-edit')).toBe(false);
+	});
+
+	it('auto-grows the textarea height while typing', async () => {
+		await bootView();
+		place(113);
+		const ed = openEd() as El;
+		(ed as any).scrollHeight = 120; // stub layout metric
+		fire(ed, 'input', {});
+		expect(String(ed.style.height)).toContain('px');
+	});
+});

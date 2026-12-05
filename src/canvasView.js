@@ -726,6 +726,7 @@
 		drawRulers();
 		renderOverlay();
 		renderMathOverlays(); // pan/zoom move the HTML math overlays with the model
+		if (labelEditor && labelEditor.inline) positionInlineEditor(labelEditor); // keep the in-place editor glued to its box
 	}
 
 	// ---------- $$…$$ math overlays (KaTeX) ----------
@@ -3339,6 +3340,29 @@
 
 	// ---------- inline label editing (window.prompt is NOT available in Electron webviews) ----------
 	var labelEditor = null;
+	// In-place editor geometry: the textarea lands exactly over a text box —
+	// same width/height/font metrics as the canvas copy (zoom-scaled), rotated
+	// with the node. updateView re-calls this so pan/zoom keep it glued.
+	function positionInlineEditor(le) {
+		var n = nodeById(le.ref);
+		if (!n || !le.input) return;
+		var tm = textBoxMetrics(n);
+		var sp = toScreen(n.x, n.y);
+		var w = Math.max(tm.w * zoom, 60), h = Math.max(tm.h * zoom, 24);
+		var sr = svg.getBoundingClientRect(), wr = canvasWrap.getBoundingClientRect();
+		var z = (svg.clientWidth && sr.width) ? sr.width / svg.clientWidth : 1;
+		var st = le.input.style;
+		st.width = w + 'px';
+		st.minHeight = h + 'px';
+		st.fontSize = Math.max(8, tm.fontPx * zoom) + 'px';
+		st.lineHeight = tm.lineH * zoom + 'px';
+		// Same rendered-units → local-units correction as the popup positioner.
+		st.left = (sr.left - wr.left + sp[0] - w / 2) / z + 'px';
+		st.top = (sr.top - wr.top + sp[1] - h / 2) / z + 'px';
+		// TikZ rotation is CCW; screen/CSS rotation is CW → negate.
+		st.transform = n.rotation ? 'rotate(' + (-n.rotation) + 'deg)' : '';
+	}
+
 	function startLabelEdit(kind, ref, px, py) {
 		closeLabelEdit(false);
 		var nodeRef = kind === 'node' ? nodeById(ref) : null;
@@ -3349,25 +3373,41 @@
 		// which are one-line TeX by nature.
 		var multiline = !!(nodeRef && nodeRef.type === 'text' && !/^\$\$/.test(String(current).trim()));
 		var input = document.createElement(multiline ? 'textarea' : 'input');
-		input.className = 'label-input';
+		input.className = multiline ? 'label-input inline-edit' : 'label-input';
 		input.value = current;
+		var hiddenText = null;
 		if (multiline) {
 			input.rows = Math.min(14, String(current).split('\n').length + 1);
-			input.style.width = Math.max(180, Math.round(textBoxMetrics(nodeRef).w)) + 'px';
 			input.title = 'Ctrl+Enter applies · Esc cancels — Enter starts a new line';
+			input.addEventListener('input', function () {
+				// Auto-grow while typing; never shrink below the box (minHeight).
+				if (input.scrollHeight) input.style.height = Math.min(480, input.scrollHeight + 6) + 'px';
+			});
+			// Hide the canvas copy so the textarea IS the text while editing.
+			var gg = nodeLayer.querySelector('g.node[data-id="' + ref + '"]');
+			if (gg) {
+				for (var ci = 0; ci < gg.children.length; ci++) {
+					if (String(gg.children[ci].tagName).toUpperCase() === 'TEXT') { hiddenText = gg.children[ci]; break; }
+				}
+			}
+			if (hiddenText) hiddenText.setAttribute('visibility', 'hidden');
 		}
-		// Position with live layout rects, not offsetLeft/offsetTop: offsets
-		// ignore ancestor transforms/zoom. Divide by the rendered/layout scale
-		// so it also stays correct when the dialog webview is zoomed (Joplin
-		// font-size / zoomFactor): clientX and rect pixels are RENDERED units,
-		// while style.left/top are LOCAL units — without this the box landed
-		// far from the element in real dialogs.
-		var sr = svg.getBoundingClientRect(), wr = canvasWrap.getBoundingClientRect();
-		var z = (svg.clientWidth && sr.width) ? sr.width / svg.clientWidth : 1;
-		input.style.left = (sr.left - wr.left + px) / z + 'px';
-		input.style.top = (sr.top - wr.top + py) / z + 'px';
+		labelEditor = { input: input, kind: kind, ref: ref, orig: current, inline: multiline, hiddenText: hiddenText };
 		canvasWrap.appendChild(input);
-		labelEditor = { input: input, kind: kind, ref: ref, orig: current };
+		if (multiline) {
+			positionInlineEditor(labelEditor); // in place over the box; updateView keeps it glued
+		} else {
+			// Position with live layout rects, not offsetLeft/offsetTop: offsets
+			// ignore ancestor transforms/zoom. Divide by the rendered/layout scale
+			// so it also stays correct when the dialog webview is zoomed (Joplin
+			// font-size / zoomFactor): clientX and rect pixels are RENDERED units,
+			// while style.left/top are LOCAL units — without this the box landed
+			// far from the element in real dialogs.
+			var sr = svg.getBoundingClientRect(), wr = canvasWrap.getBoundingClientRect();
+			var z = (svg.clientWidth && sr.width) ? sr.width / svg.clientWidth : 1;
+			input.style.left = (sr.left - wr.left + px) / z + 'px';
+			input.style.top = (sr.top - wr.top + py) / z + 'px';
+		}
 		setTimeout(function () { input.focus(); if (!multiline) input.select(); }, 0);
 		input.addEventListener('keydown', function (ev) {
 			// Textarea: plain Enter inserts a newline (default), Ctrl+Enter applies.
@@ -3381,6 +3421,9 @@
 		if (!labelEditor) return;
 		var le = labelEditor;
 		labelEditor = null;
+		// Restore the canvas copy on BOTH paths — cancel must not leave the
+		// box's text invisible (commit re-renders anyway).
+		if (le.hiddenText) le.hiddenText.setAttribute('visibility', 'visible');
 		if (commit && le.input.value !== le.orig) {
 			recordStep();
 			if (le.kind === 'node') {

@@ -311,6 +311,9 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .label-input { position:absolute; border:1px solid var(--btn-border); border-radius:4px; font-size:12px; padding:2px 5px; z-index:10; background:var(--btn-bg); color:var(--text); outline:none; }
 .label-input:focus { border-color:var(--accent); }
 textarea.label-input { resize:none; line-height:1.4; font-family:inherit; white-space:pre; }
+/* In-place text-box editing: transparent over the canvas copy (which is hidden
+   while editing), dashed accent frame mirrors the box, centred like the export. */
+.label-input.inline-edit { background:transparent; border:1px dashed var(--accent); color:var(--text); text-align:center; }
 
 /* ---------- inspector ---------- */
 #inspectorBody { flex:1 1 auto; min-height:0; padding:2px 0 12px; overflow:auto; overscroll-behavior:contain; }
