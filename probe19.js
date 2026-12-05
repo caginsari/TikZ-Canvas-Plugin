@@ -91,10 +91,11 @@ async function main() {
           return r.result.result && r.result.result.value !== undefined ? r.result.result.value : r.result;
         };
         // Real mouse press+release at (x,y); modifiers: 2 = Ctrl.
-        const click = async (x, y, ctrl) => {
-          await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1, modifiers: ctrl ? 2 : 0 });
+        const click = async (x, y, ctrl, button) => {
+          const b = button || 'left';
+          await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: b, clickCount: 1, modifiers: ctrl ? 2 : 0 });
           await sleep(40);
-          await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1, modifiers: ctrl ? 2 : 0 });
+          await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: b, clickCount: 1, modifiers: ctrl ? 2 : 0 });
           await sleep(120);
         };
         const state = () => ev(`(function(){
@@ -150,6 +151,16 @@ async function main() {
         await sleep(140);
         await click(p3.x, p3.y, true);
         out.steps.push(['rapid ctrl R3 x2', Object.assign(await state(), { labelEditorOpen: await ev(`!!document.querySelector('#canvasWrap input, #labelEditor input') || (document.activeElement && document.activeElement.tagName === 'INPUT')`) })]);
+        await sleep(500);
+        // macOS-style ctrl+click arrives as a SECONDARY click (button 2) — must
+        // still toggle the multi-selection, not fall through.
+        await click(p1.x, p1.y, true, 'right');
+        out.steps.push(['ctrl+RIGHT R1 (expect Sel: 2)', await state()]);
+        await sleep(500);
+        // Some touchpad/WM configs deliver ctrl+click as MIDDLE-click (button 1)
+        // — must toggle, not start a pan gesture.
+        await click(p2.x, p2.y, true, 'middle');
+        out.steps.push(['ctrl+MIDDLE R2 (expect Sel: 3)', await state()]);
         await sleep(500);
         // Escape clears any multi-selection + label editor -> deterministic reset.
         await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);

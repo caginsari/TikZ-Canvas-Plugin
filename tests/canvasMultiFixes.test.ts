@@ -87,5 +87,34 @@ describe('ctrl+click multi-select fixes (round 19)', () => {
 		fire(registry['canvas'] as El, 'pointerup', {});
 		fire(gD as El, 'pointerdown', { button: 0, pointerId: 43, clientX: 600, clientY: 350 });
 		expect(findEditor()).toBeTruthy();
+
+		// --- phase 3: ctrl+click arriving as an ALTERNATE button code must still
+		// toggle. macOS delivers ctrl+click as a secondary click (button 2); some
+		// touchpad/WM configs deliver it as middle-click (button 1). Both used to
+		// fall through to `return` / startPan — multi-select silently failed and
+		// the stray pan read as "the canvas froze for a moment".
+		const editor = findEditor();
+		fire(editor as El, 'keydown', { key: 'Enter' }); // commit (unchanged) to close
+		drop(900, 350); // second router E
+		const m3 = exportedModel();
+		expect(m3.nodes).toHaveLength(2);
+		const gE = layer.children.find((c: El) => c.dataset.id === m3.nodes[1].id);
+		// render() rebuilt the layer — re-look-up D (the stale ref is detached).
+		const gD2 = layer.children.find((c: El) => c.dataset.id === m2.nodes[0].id);
+		// placeNode() selects what it drops, so E is the primary right now.
+
+		// ctrl+RIGHT (button 2) on D -> joins the selection (E primary + D member)
+		fire(gD2 as El, 'pointerdown', { button: 2, pointerId: 50, clientX: 600, clientY: 350, ctrlKey: true });
+		expect((registry['stSel'] as El).textContent).toBe('Sel: 2');
+
+		// ctrl+MIDDLE (button 1) on E -> toggles the primary off, D promoted
+		fire(gE as El, 'pointerdown', { button: 1, pointerId: 51, clientX: 900, clientY: 350, ctrlKey: true });
+		expect((registry['stSel'] as El).textContent).toBe('Sel: 1');
+
+		// Delete removes the promoted primary (D); E survives.
+		docKeyDown({ key: 'Delete' });
+		const after3 = exportedModel();
+		expect(after3.nodes).toHaveLength(1);
+		expect(after3.nodes[0].id).toBe(m3.nodes[1].id);
 	});
 });

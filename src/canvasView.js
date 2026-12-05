@@ -2760,6 +2760,17 @@
 	// detection, same reason as the node double-click above).
 	var lastBgDown = 0;
 	svg.addEventListener('pointerdown', function (ev) {
+		// Diagnostic trace (debug.log): every press reaching the canvas SVG —
+		// background or node — with raw button/modifier codes. Node presses also
+		// emit a node-pdown line from onNodePointerDown; if NEITHER appears for a
+		// click, the host/OS never delivered the event to the webview at all.
+		try {
+			var t = ev.target;
+			var td = (t && t.tagName) ? t.tagName : '?';
+			var gn = (t && t.closest) ? t.closest('g.node') : null;
+			if (gn && gn.dataset) td += '#' + gn.dataset.id;
+			trace('svg-pdown btn=' + ev.button + ' ctrl=' + !!ev.ctrlKey + ' meta=' + !!ev.metaKey + ' tgt=' + td);
+		} catch (e) { /* tracing must never break input */ }
 		// Select-mode background presses only: placement tools consume their
 		// clicks, and presses on elements/handles target those nodes (capture
 		// sees the real target), so they never count toward a fit gesture.
@@ -2772,6 +2783,12 @@
 	}, true);
 	// Middle-click autoscroll in Chromium is not stopped by pointerdown alone.
 	svg.addEventListener('mousedown', function (ev) { if (ev.button === 1) ev.preventDefault(); });
+	// With a modifier held, ctrl/cmd+click is a selection gesture — suppress the
+	// native context menu (macOS fires one for ctrl+click) so it cannot cover the
+	// canvas mid-multi-select. A plain right-click keeps its default.
+	svg.addEventListener('contextmenu', function (ev) {
+		if (ev.ctrlKey || ev.metaKey) ev.preventDefault();
+	});
 
 	document.addEventListener('keydown', function (ev) {
 		var typing = labelEditor || (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA'));
@@ -2819,17 +2836,59 @@
 		selectedMulti = [];
 	}
 
+	// Ctrl/Cmd+click toggles a node in/out of the multi-selection. The clicked
+	// node stays the primary (the Inspector shows it) when added; group actions
+	// (move/nudge/delete/align) act on primary + members. Toggling the PRIMARY
+	// off promotes the first member, so a selection always keeps one primary —
+	// without one nothing renders and multi-select reads as broken.
+	function toggleMultiSelect(id) {
+		if (!selected || selected.kind !== 'node') selected = { kind: 'node', id: id };
+		var mi = selectedMulti.indexOf(id);
+		if (mi >= 0) {
+			selectedMulti.splice(mi, 1);
+			if (selected.id === id && selectedMulti.length) {
+				selected = { kind: 'node', id: selectedMulti[0] };
+				selectedMulti.splice(0, 1);
+			}
+		} else if (id !== selected.id) {
+			selectedMulti.push(id);
+		} else if (selectedMulti.length) {
+			selected = { kind: 'node', id: selectedMulti[0] };
+			selectedMulti.splice(0, 1);
+		}
+	}
+
 	function onNodePointerDown(ev, id) {
+		// Diagnostic trace (debug.log): record EVERY press that reaches a node with
+		// the raw button/modifier codes — if multi-select ever fails again inside a
+		// host environment this shows exactly what the OS delivered.
+		trace('node-pdown ' + id + ' btn=' + ev.button + ' ctrl=' + !!ev.ctrlKey + ' meta=' + !!ev.metaKey + ' tool=' + tool);
+		var modGest = ev.ctrlKey || ev.metaKey;
+		// A modifier press on a node is ALWAYS the multi-select toggle — whatever
+		// button code the OS delivered it with. macOS maps ctrl+click to a secondary
+		// click (button 2) and some touchpad/WM configs map it to middle-click
+		// (button 1); both used to fall through to `return` or startPan, so
+		// multi-select silently failed (and the stray pan gesture read as "the
+		// canvas froze for a moment"). Unmodified middle-click still pans.
+		if (modGest && tool === 'select' && !spaceDown) {
+			if (ev.button !== 0 && ev.preventDefault) ev.preventDefault(); // suppress native context menu / autoscroll
+			ev.stopPropagation();
+			suppressClick = true; // the click after pointerup must not deselect
+			lastNodeDown = { id: id, time: (typeof performance !== 'undefined' ? performance.now() : Date.now()) };
+			toggleMultiSelect(id);
+			dragOp = null;
+			render();
+			return;
+		}
 		if (ev.button === 1 || (ev.button === 0 && spaceDown)) return; // bubble to the pan handler
 		if (isDrawTool(tool) || tool === 'text' || tool === 'equation') return; // bubble: drawing tools draw from anywhere
 		ev.stopPropagation();
 		if (ev.button !== 0) return;
 		var now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-		// Modifier gestures are selection-only: a ctrl/cmd press must never count
-		// toward the double-press rename window, nor feed lastNodeDown — otherwise
-		// rapid ctrl+clicks on the SAME node (the natural way to test or undo a
-		// multi-select) open the label editor instead of toggling.
-		var modGest = ev.ctrlKey || ev.metaKey;
+		// Modifier presses already returned above — the !modGest guard stays as
+		// defense-in-depth: a modifier gesture must never open the double-press
+		// rename window (rapid ctrl+clicks on one node would pop the label editor
+		// instead of toggling).
 		if (tool === 'select' && !modGest && lastNodeDown.id === id && (now - lastNodeDown.time) < DBL_CLICK_MS) {
 			lastNodeDown = { id: null, time: 0 };
 			dragOp = null; // the second press must not start a move gesture
@@ -2874,36 +2933,8 @@
 		}
 		if (tool !== 'select') return;
 		suppressClick = true; // the click after pointerup must not deselect
-		// Ctrl/Cmd+click toggles the node in the multi-selection: the clicked
-		// node stays the primary (the Inspector shows it), and group actions
-		// (move/nudge/delete/align) act on primary + members. Ctrl+clicking the
-		// primary while members exist toggles IT off (the first member is promoted,
-		// so a primary always remains). No drag gesture starts on a toggle click.
-		if (modGest) {
-			// A ctrl+click must always leave a primary: without one nothing
-			// renders (no boxes, "Sel: 0") and the user reads multi-select as
-			// broken. The first ctrl+click promotes the clicked node; removing
-			// the primary promotes the first remaining member.
-			if (!selected || selected.kind !== 'node') selected = { kind: 'node', id: id };
-			var mi = selectedMulti.indexOf(id);
-			if (mi >= 0) {
-				selectedMulti.splice(mi, 1);
-				if (selected.id === id && selectedMulti.length) {
-					selected = { kind: 'node', id: selectedMulti[0] };
-					selectedMulti.splice(0, 1);
-				}
-			} else if (id !== selected.id) {
-				selectedMulti.push(id);
-			} else if (selectedMulti.length) {
-				// Ctrl+click on the primary with members present: drop it and
-				// promote the first member (standard toggle-off).
-				selected = { kind: 'node', id: selectedMulti[0] };
-				selectedMulti.splice(0, 1);
-			}
-			dragOp = null;
-			render();
-			return;
-		}
+		// (Modifier presses were handled at the top of this function — for ANY
+		// button code the OS delivers.)
 		if (selectedMulti.length && selectedMulti.indexOf(id) === -1 && selected && selected.id !== id) {
 			// A plain click on an unselected element collapses the group.
 			selectedMulti = [];
