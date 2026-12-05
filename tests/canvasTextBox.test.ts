@@ -316,3 +316,67 @@ describe('text boxes: inline in-place editing (phase 2.3)', () => {
 		expect(String(ed.style.height)).toContain('px');
 	});
 });
+
+describe('text boxes: alignment + move regressions', () => {
+	// The harness DOM persists across tests in this file — earlier tests can
+	// leave an editor open, so always work against the NEWEST one and start
+	// from a clean slate.
+	function editors(): El[] {
+		return (registry['canvasWrap'] as El).children.filter((c: El) => c._classes.has('label-input'));
+	}
+	function openEd(): El | undefined { const e = editors(); return e[e.length - 1]; }
+	function closeAllEditors(): void {
+		while (editors().length) fire(editors()[editors().length - 1] as El, 'keydown', { key: 'Escape' });
+	}
+	function place(pid: number, label?: string): string {
+		closeAllEditors();
+		fire(toolBtn('text') as El, 'click', {});
+		fire(registry['canvas'] as El, 'pointerdown', { button: 0, pointerId: pid, clientX: 400, clientY: 300 });
+		fire(registry['canvas'] as El, 'pointerup', {});
+		const ed = openEd() as El;
+		if (label !== undefined) { ed.value = label; fire(ed, 'keydown', { key: 'Enter', ctrlKey: true }); }
+		return exportedModel().nodes[exportedModel().nodes.length - 1].id;
+	}
+	function nodeG(id: string): El {
+		return svgEl.children[1].children[1].children.find((c: El) => c.dataset.id === id);
+	}
+
+	it('the in-place editor matches the box exactly (width, centred label)', async () => {
+		await bootView();
+		const id = place(120, 'alpha beta gamma delta');
+		// narrow the box via the Inspector, then edit in place
+		fire(nodeG(id) as El, 'pointerdown', { button: 0, pointerId: 121, clientX: 400, clientY: 300 });
+		fire(registry['canvas'] as El, 'pointerup', {});
+		const minW = registry['inspMinW'] as El;
+		minW.value = '20';
+		fire(minW, 'input', {});
+		fire(minW, 'change', {});
+		fire(nodeG(id) as El, 'dblclick', {});
+		const ed = openEd() as El;
+		expect(ed._classes.has('inline-edit')).toBe(true);
+		expect(ed.style.width).toBe('90px'); // 20 mm = 90 px at zoom 1 — exactly the canvas box
+		// the canvas label block is concentric with the frame (no +4 fudge)
+		const tEl = nodeG(id).children.find((c: El) => String(c.tagName).toUpperCase() === 'TEXT');
+		expect(tEl.getAttribute('y')).toBe('0');
+	});
+
+	it('the box can be moved after committing the editor', async () => {
+		await bootView();
+		const id = place(122, 'move me');
+		const before = exportedModel().nodes.find((n: any) => n.id === id).x;
+		fire(nodeG(id) as El, 'pointerdown', { button: 0, pointerId: 123, clientX: 400, clientY: 300 });
+		fire(svgEl as El, 'pointermove', { clientX: 500, clientY: 300 });
+		fire(svgEl as El, 'pointerup', {});
+		const after = exportedModel().nodes.find((n: any) => n.id === id).x;
+		expect(after).toBeGreaterThan(before); // +100 px ≈ +2.2 cm to the right
+	});
+
+	it('a press outside an open inline editor commits and closes it', async () => {
+		await bootView();
+		const id = place(124, 'sticky?');
+		fire(nodeG(id) as El, 'dblclick', {});
+		expect(openEd()).toBeTruthy();
+		fire(registry['canvasWrap'] as El, 'pointerdown', { button: 0, pointerId: 125 }); // capture-phase closer
+		expect(openEd()).toBeFalsy(); // no longer covering the box → it can be dragged
+	});
+});

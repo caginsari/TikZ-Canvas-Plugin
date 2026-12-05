@@ -953,8 +953,12 @@
 			// it above the line/curve; basic shapes have it centered inside.
 			var ext = nodeExtents(n);
 			var strokeLike = n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve';
+			// Text nodes centre their label block on the node origin (y=0) so it is
+			// concentric with the box frame, the hit area and the in-place editor —
+			// the old +4 fudge made the text sit visibly below the dashed box.
 			var labelY = strokeLike ? -(ext.ry + 6)
 				: ICON_TYPES[n.type] ? ext.ry + 13
+				: n.type === 'text' ? 0
 				: 4;
 			// rect/circle/diamond render their label INSIDE a light paper body
 			// (dark text); every other label sits on the dark canvas (light text).
@@ -2900,6 +2904,17 @@
 	svg.addEventListener('contextmenu', function (ev) {
 		if (ev.ctrlKey || ev.metaKey) ev.preventDefault();
 	});
+	// Any press OUTSIDE an open inline editor commits it first. Blur alone is not
+	// enough: embedded webviews can swallow the focus change, which used to leave
+	// the textarea covering its box — presses then landed on the textarea instead
+	// of the node and the box "couldn't be moved". Capture phase = this runs before
+	// any canvas handler sees the press.
+	canvasWrap.addEventListener('pointerdown', function (ev) {
+		if (!labelEditor || !labelEditor.inline) return;
+		var t = ev.target;
+		if (t && labelEditor.input.contains && labelEditor.input.contains(t)) return; // caret click inside the editor
+		closeLabelEdit(true);
+	}, true);
 
 	document.addEventListener('keydown', function (ev) {
 		var typing = labelEditor || (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA'));
@@ -3348,17 +3363,23 @@
 		if (!n || !le.input) return;
 		var tm = textBoxMetrics(n);
 		var sp = toScreen(n.x, n.y);
-		var w = Math.max(tm.w * zoom, 60), h = Math.max(tm.h * zoom, 24);
-		var sr = svg.getBoundingClientRect(), wr = canvasWrap.getBoundingClientRect();
-		var z = (svg.clientWidth && sr.width) ? sr.width / svg.clientWidth : 1;
 		var st = le.input.style;
+		// Width matches the canvas box EXACTLY (the CSS is border-box with zero
+		// padding, so the dashed editor frame lands on the box edge). Height hugs
+		// the content — measured after the font metrics are applied — and the block
+		// centres on the node origin like the canvas tspans do.
+		var w = tm.w * zoom;
 		st.width = w + 'px';
-		st.minHeight = h + 'px';
 		st.fontSize = Math.max(8, tm.fontPx * zoom) + 'px';
 		st.lineHeight = tm.lineH * zoom + 'px';
+		st.height = 'auto'; // re-measure the natural height first
+		var ch = le.input.scrollHeight ? le.input.scrollHeight + 2 : Math.max(tm.h * zoom, 20);
+		st.height = ch + 'px';
+		var sr = svg.getBoundingClientRect(), wr = canvasWrap.getBoundingClientRect();
+		var z = (svg.clientWidth && sr.width) ? sr.width / svg.clientWidth : 1;
 		// Same rendered-units → local-units correction as the popup positioner.
 		st.left = (sr.left - wr.left + sp[0] - w / 2) / z + 'px';
-		st.top = (sr.top - wr.top + sp[1] - h / 2) / z + 'px';
+		st.top = (sr.top - wr.top + sp[1] - ch / 2) / z + 'px';
 		// TikZ rotation is CCW; screen/CSS rotation is CW → negate.
 		st.transform = n.rotation ? 'rotate(' + (-n.rotation) + 'deg)' : '';
 	}
@@ -3378,10 +3399,12 @@
 		var hiddenText = null;
 		if (multiline) {
 			input.rows = Math.min(14, String(current).split('\n').length + 1);
-			input.title = 'Ctrl+Enter applies · Esc cancels — Enter starts a new line';
+			input.title = 'Ctrl+Enter applies · Esc cancels · click outside, then drag to move';
 			input.addEventListener('input', function () {
-				// Auto-grow while typing; never shrink below the box (minHeight).
-				if (input.scrollHeight) input.style.height = Math.min(480, input.scrollHeight + 6) + 'px';
+				// Auto-grow AND re-centre while typing: the positioner owns the
+				// height (scrollHeight measurement), so the text block stays
+				// concentric with the box as lines are added.
+				if (labelEditor && labelEditor.input === input) positionInlineEditor(labelEditor);
 			});
 			// Hide the canvas copy so the textarea IS the text while editing.
 			var gg = nodeLayer.querySelector('g.node[data-id="' + ref + '"]');

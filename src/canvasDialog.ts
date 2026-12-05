@@ -313,7 +313,8 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 textarea.label-input { resize:none; line-height:1.4; font-family:inherit; white-space:pre; }
 /* In-place text-box editing: transparent over the canvas copy (which is hidden
    while editing), dashed accent frame mirrors the box, centred like the export. */
-.label-input.inline-edit { background:transparent; border:1px dashed var(--accent); color:var(--text); text-align:center; }
+.label-input.inline-edit { background:transparent; border:1px dashed var(--accent); color:var(--text); text-align:center;
+  box-sizing:border-box; padding:0; white-space:pre-wrap; overflow-wrap:break-word; }
 
 /* ---------- inspector ---------- */
 #inspectorBody { flex:1 1 auto; min-height:0; padding:2px 0 12px; overflow:auto; overscroll-behavior:contain; }
