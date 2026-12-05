@@ -942,7 +942,7 @@
 			// no pointer capture retargeted the sequence away from the node).
 			if (ev.ctrlKey || ev.metaKey) return;
 			var sp = toScreen(n.x, n.y);
-			startLabelEdit('node', n.id, sp[0], sp[1] - 24);
+			startLabelEdit('node', n.id, sp[0], sp[1] - 24, true); // double-click edits text boxes in place
 		});
 		return g;
 	}
@@ -2910,7 +2910,7 @@
 	// of the node and the box "couldn't be moved". Capture phase = this runs before
 	// any canvas handler sees the press.
 	canvasWrap.addEventListener('pointerdown', function (ev) {
-		if (!labelEditor || !labelEditor.inline) return;
+		if (!labelEditor) return;
 		var t = ev.target;
 		if (t && labelEditor.input.contains && labelEditor.input.contains(t)) return; // caret click inside the editor
 		closeLabelEdit(true);
@@ -3032,7 +3032,7 @@
 			var dblTarget = nodeById(id);
 			if (dblTarget) {
 				var dblSp = toScreen(dblTarget.x, dblTarget.y);
-				startLabelEdit('node', id, dblSp[0], dblSp[1] - 24);
+				startLabelEdit('node', id, dblSp[0], dblSp[1] - 24, true);
 			}
 			return;
 		}
@@ -3384,7 +3384,7 @@
 		st.transform = n.rotation ? 'rotate(' + (-n.rotation) + 'deg)' : '';
 	}
 
-	function startLabelEdit(kind, ref, px, py) {
+	function startLabelEdit(kind, ref, px, py, inPlace) {
 		closeLabelEdit(false);
 		var nodeRef = kind === 'node' ? nodeById(ref) : null;
 		var current = nodeRef ? (nodeRef.label || '') : (model.edges[ref] || {}).label || '';
@@ -3393,31 +3393,51 @@
 		// including equation labels ($$…, and the $$$$ placement placeholder),
 		// which are one-line TeX by nature.
 		var multiline = !!(nodeRef && nodeRef.type === 'text' && !/^\$\$/.test(String(current).trim()));
+		// In-place editing is for DOUBLE-CLICK only: placement keeps the old popup.
+		// A covering editor over a just-placed box swallowed every drag attempt
+		// ("I can't move the text box") — and Alt+drag moves the node from inside
+		// any multiline editor as an explicit escape hatch while editing.
+		var inlineMode = multiline && !!inPlace;
 		var input = document.createElement(multiline ? 'textarea' : 'input');
-		input.className = multiline ? 'label-input inline-edit' : 'label-input';
+		input.className = inlineMode ? 'label-input inline-edit' : 'label-input';
 		input.value = current;
 		var hiddenText = null;
 		if (multiline) {
 			input.rows = Math.min(14, String(current).split('\n').length + 1);
-			input.title = 'Ctrl+Enter applies · Esc cancels · click outside, then drag to move';
+			input.title = 'Ctrl+Enter applies · Esc cancels · Alt+drag moves the box';
+			if (!inlineMode) input.style.width = Math.max(180, Math.round(textBoxMetrics(nodeRef).w)) + 'px';
 			input.addEventListener('input', function () {
-				// Auto-grow AND re-centre while typing: the positioner owns the
-				// height (scrollHeight measurement), so the text block stays
-				// concentric with the box as lines are added.
-				if (labelEditor && labelEditor.input === input) positionInlineEditor(labelEditor);
+				if (!(labelEditor && labelEditor.input === input)) return;
+				if (labelEditor.inline) positionInlineEditor(labelEditor); // grow + re-centre in one place
+				else if (input.scrollHeight) input.style.height = Math.min(480, input.scrollHeight + 6) + 'px';
 			});
-			// Hide the canvas copy so the textarea IS the text while editing.
-			var gg = nodeLayer.querySelector('g.node[data-id="' + ref + '"]');
-			if (gg) {
-				for (var ci = 0; ci < gg.children.length; ci++) {
-					if (String(gg.children[ci].tagName).toUpperCase() === 'TEXT') { hiddenText = gg.children[ci]; break; }
+			input.addEventListener('pointerdown', function (ev) {
+				// Alt+drag = move the NODE even mid-edit: commit first (the text is
+				// never lost), then hand the gesture to the canvas move path.
+				if (!ev.altKey || ev.button !== 0) return;
+				closeLabelEdit(true);
+				var n2 = nodeById(ref);
+				if (!n2) return;
+				selected = { kind: 'node', id: ref };
+				dragOp = { kind: 'move', id: ref, pushed: false };
+				capturePointer(ev);
+				ev.preventDefault();
+				ev.stopPropagation();
+			});
+			if (inlineMode) {
+				// Hide the canvas copy so the textarea IS the text while editing.
+				var gg = nodeLayer.querySelector('g.node[data-id="' + ref + '"]');
+				if (gg) {
+					for (var ci = 0; ci < gg.children.length; ci++) {
+						if (String(gg.children[ci].tagName).toUpperCase() === 'TEXT') { hiddenText = gg.children[ci]; break; }
+					}
 				}
+				if (hiddenText) hiddenText.setAttribute('visibility', 'hidden');
 			}
-			if (hiddenText) hiddenText.setAttribute('visibility', 'hidden');
 		}
-		labelEditor = { input: input, kind: kind, ref: ref, orig: current, inline: multiline, hiddenText: hiddenText };
+		labelEditor = { input: input, kind: kind, ref: ref, orig: current, inline: inlineMode, hiddenText: hiddenText };
 		canvasWrap.appendChild(input);
-		if (multiline) {
+		if (inlineMode) {
 			positionInlineEditor(labelEditor); // in place over the box; updateView keeps it glued
 		} else {
 			// Position with live layout rects, not offsetLeft/offsetTop: offsets

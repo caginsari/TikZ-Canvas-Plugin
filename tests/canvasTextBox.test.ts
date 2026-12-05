@@ -253,13 +253,12 @@ describe('text boxes: inline in-place editing (phase 2.3)', () => {
 		return exportedModel().nodes[exportedModel().nodes.length - 1].id;
 	}
 
-	it('placement and double-click both open the editor in place over the box', async () => {
+	it('placement opens a popup; double-click edits in place over the box', async () => {
 		await bootView();
 		const id = place(110);
 		const ed = openEd() as El;
 		expect(ed.tagName).toBe('TEXTAREA');
-		expect(ed._classes.has('inline-edit')).toBe(true);
-		expect(ed.style.left).toBeTruthy(); // positioned over the box, not a corner popup
+		expect(ed._classes.has('inline-edit')).toBe(false); // placement stays a popup — the box remains grabbable
 		ed.value = 'in place notes';
 		fire(ed, 'keydown', { key: 'Enter', ctrlKey: true });
 		const layer = svgEl.children[1].children[1];
@@ -267,6 +266,7 @@ describe('text boxes: inline in-place editing (phase 2.3)', () => {
 		fire(g as El, 'dblclick', {});
 		const ed2 = openEd() as El;
 		expect(ed2._classes.has('inline-edit')).toBe(true);
+		expect(ed2.style.left).toBeTruthy(); // positioned over the box
 		expect(textElOf(id).getAttribute('visibility')).toBe('hidden'); // canvas copy yields to the editor
 	});
 
@@ -369,6 +369,21 @@ describe('text boxes: alignment + move regressions', () => {
 		fire(svgEl as El, 'pointerup', {});
 		const after = exportedModel().nodes.find((n: any) => n.id === id).x;
 		expect(after).toBeGreaterThan(before); // +100 px ≈ +2.2 cm to the right
+	});
+
+	it('Alt+drag inside the in-place editor moves the box', async () => {
+		await bootView();
+		const id = place(130, 'drag me'); // popup commit
+		fire(nodeG(id) as El, 'dblclick', {});
+		const ed2 = openEd() as El;
+		expect(ed2._classes.has('inline-edit')).toBe(true);
+		const before = exportedModel().nodes.find((n: any) => n.id === id).x;
+		fire(ed2 as El, 'pointerdown', { button: 0, altKey: true, pointerId: 131 });
+		fire(svgEl as El, 'pointermove', { clientX: 550, clientY: 300 });
+		fire(svgEl as El, 'pointerup', {});
+		const after = exportedModel().nodes.find((n: any) => n.id === id).x;
+		expect(after).toBeGreaterThan(before); // the handoff moved the node
+		expect(openEd()).toBeFalsy();          // editor committed + closed by the handoff
 	});
 
 	it('a press outside an open inline editor commits and closes it', async () => {
