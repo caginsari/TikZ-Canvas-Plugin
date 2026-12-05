@@ -20,7 +20,7 @@ import { CompilerService, RenderSettings, CompileError, sweepStaleTempDirs, plat
 import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRender, hashBlockContent, TikzEdit } from './tikzBlocks';
 import { openTikzCanvas, CanvasEdits, FigureExportResult } from './canvasDialog';
 import { loadSvgsLibrary, importSvgs, renameLibrary, SvgsLibrary } from './svgLibrary';
-import { LibraryItem, CanvasModel, libraryPreviewSource, generateTikz, parseCanvasSource, imagePngName, imagePlaceholderSnippet, imageEmbedSnippet } from './tikzGen';
+import { LibraryItem, CanvasModel, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, imagePlaceholderSnippet, imageEmbedSnippet } from './tikzGen';
 import { convertPdfToPng, svgToPng } from './SvgConverter';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -284,13 +284,25 @@ async function renderNote() {
 			// compiled copy; unresolved icons keep their placeholder box.
 			let content = block.content;
 			let assets: { name: string; data: Buffer }[] | undefined;
-			const model = parseCanvasSource(content);
+			// The JSON model comment is authoritative: it carries imageId, which the
+			// TikZ source cannot express (parseCanvasSource recovers type/size but
+			// NOT imageId — library lookups would silently fail). Fall back to source
+			// parsing only for hand-written blocks without a comment.
+			const model = parseCanvasModel(content) ?? parseCanvasSource(content);
 			if (model && model.nodes.some((n) => n.type === 'image' && !n.snippet)) {
 				const staged = await stageImageAssets(model, await joplin.plugins.dataDir(), compiler.binDir);
 				for (const n of model.nodes) {
-					if (n.type !== 'image' || n.snippet || staged.unresolved.has(n.id)) continue;
-					const ph = imagePlaceholderSnippet(n);
-					if (content.includes(ph)) content = content.replace(ph, imageEmbedSnippet(n));
+					if (n.type !== 'image' || n.snippet) continue;
+					if (staged.unresolved.has(n.id)) {
+						// Downgrade: an unconvertible icon must not reference a missing
+						// PNG — that would fail the whole compile. Show the dashed box.
+						const emb = imageEmbedSnippet(n);
+						if (content.includes(emb)) content = content.replace(emb, imagePlaceholderSnippet(n));
+					} else {
+						// Upgrade: old dashed-placeholder sources get the embedded icon.
+						const ph = imagePlaceholderSnippet(n);
+						if (content.includes(ph)) content = content.replace(ph, imageEmbedSnippet(n));
+					}
 				}
 				assets = staged.files.length > 0 ? staged.files : undefined;
 			}
@@ -467,6 +479,7 @@ async function stageImageAssets(
 		for (const n of imageNodes) {
 			const src = srcById.get(n.imageId ?? '');
 			if (!src) {
+				debugLog(`stageImageAssets(${n.id}): no library item for imageId=${n.imageId ?? '(none)'}`);
 				unresolved.add(n.id);
 				continue;
 			}

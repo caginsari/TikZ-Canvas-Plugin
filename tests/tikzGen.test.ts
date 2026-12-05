@@ -258,6 +258,18 @@ describe('inspector v2 style options (phase 8a)', () => {
 		expect(back!.nodes[0].rotation).toBe(45);
 	});
 
+	it('model comment carries the imageId that source parsing cannot recover', () => {
+		// Regression guard for the renderNote staging bug: parseCanvasSource
+		// recovers type/size from the TikZ snippet but NOT imageId (it is not
+		// expressible in TikZ), so library lookups must go through the JSON
+		// model comment (parseCanvasModel) or every icon stays unresolved.
+		const node: CanvasNode = { id: 'n0', type: 'image', x: 0, y: 0, label: 'I', imageId: 'item-1' };
+		const src = generateTikz({ nodes: [node], edges: [] });
+		expect(parseCanvasSource(src)!.nodes[0].type).toBe('image');
+		expect(parseCanvasSource(src)!.nodes[0].imageId).toBeUndefined();
+		expect(parseCanvasModel(src)!.nodes[0].imageId).toBe('item-1');
+	});
+
 	it('unresolved image nodes fall back to the dashed placeholder box', () => {
 		const node: CanvasNode = { id: 'n0', type: 'image', x: 0, y: 0, label: 'Icon', imageId: 'missing' };
 		const out = generateTikz({ nodes: [node], edges: [] }, ['n0']);
