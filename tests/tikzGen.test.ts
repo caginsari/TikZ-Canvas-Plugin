@@ -1,10 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import {
 	parseCanvasModel,
+	parseCanvasSource,
+	parseElementSnippet,
+	nodeSnippet,
 	generateTikz,
 	escapeLatex,
+	unescapeLatex,
 	CANVAS_MODEL_PREFIX,
+	curveControls,
+	CANVAS_LIBRARY,
+	canvasType,
 	CanvasModel,
+	CanvasNode,
 } from '../src/tikzGen';
 
 const MODEL: CanvasModel = {
@@ -23,13 +31,70 @@ describe('generateTikz', () => {
 	it('emits styles, white background, nodes, edges, and the model comment', () => {
 		const out = generateTikz(MODEL);
 		expect(out).toContain('\\begin{tikzpicture}');
-		expect(out).toContain('\\node[router] (n0) at (2,3) {R1};');
-		expect(out).toContain('\\node[switch] (n1) at (6,3) {SW1};');
+		expect(out).toContain('router/.pic=');
+		expect(out).toContain('\\begin{scope}[shift={(2,3)}]');
+		expect(out).toContain('\\node[transform shape, minimum width=11mm, minimum height=7mm] (n0) at (0,0) {};');
+		expect(out).toContain('\\pic at (0,0) {router};');
+		expect(out).toContain('\\node[font=\\small] at (0,-6mm) {R1};');
+		expect(out).toContain('\\pic at (0,0) {switch};');
 		expect(out).toContain('\\draw[link] (n0) -- (n1) node[midway, above, font=\\scriptsize] {eBGP};');
 		expect(out).toContain('\\draw[link, dashed] (n1) -- (n2);');
 		expect(out).toContain('\\fill[white]');
 		expect(out).toContain(CANVAS_MODEL_PREFIX);
 		expect(out.trim().endsWith('\\end{tikzpicture}')).toBe(true);
+	});
+
+	it('wraps scaled/rotated nodes in transforming scopes', () => {
+		const m: CanvasModel = {
+			nodes: [
+				{ id: 'n0', type: 'router', x: 5, y: 0, label: 'R1', scaleX: 2, scaleY: 2 },
+				{ id: 'n1', type: 'box', x: 0, y: 0, label: 'B1', scaleX: 2, scaleY: 0.5, rotation: 45 },
+			],
+			edges: [],
+		};
+		const out = generateTikz(m);
+		// transform shape is per-node now (labels must stay upright at any scale)
+		expect(out).toContain('\\begin{scope}[shift={(5,0)}, scale={2}]');
+		expect(out).toContain('\\node[transform shape, minimum width=11mm, minimum height=7mm] (n1) at (0,0) {};');
+		// box = icon family: the carrier transforms per-node, the label stays upright
+		expect(out).toContain('\\begin{scope}[shift={(0,0)}, xscale={2}, yscale={0.5}, rotate={45}]');
+		expect(out).toContain('\\node[transform shape, minimum width=11mm, minimum height=7mm] (n1) at (0,0) {};');
+		expect(parseCanvasModel(out)).toEqual(m);
+	});
+
+	it('text nodes (equations) transform with the node — resize scales the equation in the note', () => {
+		const m: CanvasModel = {
+			nodes: [{ id: 't0', type: 'text', x: 0, y: 0, label: '$$\\frac{a}{b}$$', scaleX: 2, scaleY: 2 }],
+			edges: [],
+		};
+		const out = generateTikz(m);
+		// A text node's body IS the text: the scope must carry transform shape
+		// so the exported equation scales with the node (like the canvas).
+		expect(out).toContain('\\begin{scope}[shift={(0,0)}, scale={2}, transform shape]');
+		expect(out).toContain('\\node[font=\\small] (t0) at (0,0) {$$\\frac{a}{b}$$};');
+		// upright text stays upright: an unscaled text node has no transform shape
+		const plain = generateTikz({ nodes: [{ id: 't1', type: 'text', x: 0, y: 0, label: 'hi' }], edges: [] });
+		expect(plain).not.toContain('transform shape');
+		expect(parseCanvasModel(out)).toEqual(m);
+	});
+
+	it('emits basic shape snippets and the tikzlibrary header', () => {
+		const m: CanvasModel = {
+			nodes: [
+				{ id: 'n0', type: 'rect', x: 0, y: 0, label: 'A' },
+				{ id: 'n1', type: 'diamond', x: 2, y: 0, label: 'B' },
+				{ id: 'n2', type: 'arrow', x: 4, y: 0, label: '' },
+				{ id: 'n3', type: 'text', x: 6, y: 0, label: 'hello' },
+			],
+			edges: [],
+		};
+		const out = generateTikz(m);
+		expect(out).toContain('\\usetikzlibrary{shapes.geometric,shapes.symbols}');
+		expect(out).toContain('\\node[brect] (n0) at (0,0) {A};');
+		expect(out).toContain('\\node[bdiamond] (n1) at (0,0) {B};');
+		expect(out).toContain('\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0);');
+		expect(out).toContain('\\node[font=\\small] (n3) at (0,0) {hello};');
+		expect(parseCanvasModel(out)).toEqual(m);
 	});
 
 	it('round-trips through parseCanvasModel', () => {
@@ -77,5 +142,193 @@ describe('escapeLatex', () => {
 	});
 	it('leaves Unicode and plain text alone', () => {
 		expect(escapeLatex('Kurumsal Ağ — 100/30')).toBe('Kurumsal Ağ — 100/30');
+	});
+	it('round-trips through unescapeLatex', () => {
+		for (const s of ['a_b%c&d#e$f', '{x}', 'a\\b', 'tilda~hat^', 'plain text ü']) {
+			expect(unescapeLatex(escapeLatex(s))).toBe(s);
+		}
+	});
+});
+
+describe('parseElementSnippet / snippet override', () => {
+	it('parses known element bodies', () => {
+		expect(parseElementSnippet('\\node[transform shape, minimum width=11mm, minimum height=7mm] (n0) at (0,0) {};\n\\pic at (0,0) {router};\n\\node[font=\\small] at (0,-6mm) {R1};'))
+			.toEqual({ type: 'router', label: 'R1' });
+		expect(parseElementSnippet('\\node[brect] (n0) at (0,0) {A};')).toEqual({ type: 'rect', label: 'A' });
+		expect(parseElementSnippet('\\coordinate (n0) at (0,0);\n\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0);'))
+			.toEqual({ type: 'arrow', label: '' });
+		expect(parseElementSnippet('\\draw (0,0) circle (3mm);')).toBeNull();
+	});
+
+	it('exports a raw snippet override verbatim and parses it back', () => {
+		const custom = '\\coordinate (n0) at (0,0);\n\\draw[thick, red] (0,0) circle (3mm);';
+		const m: CanvasModel = {
+			nodes: [{ id: 'n0', type: 'box', x: 2, y: 1, label: '', snippet: custom }],
+			edges: [],
+		};
+		const out = generateTikz(m);
+		expect(out).toContain(custom.split('\n')[1]);
+		expect(nodeSnippet(m.nodes[0])).toBe(custom);
+		const parsed = parseCanvasSource(out)!;
+		expect(parsed.nodes[0]).toMatchObject({ id: 'n0', type: 'box', snippet: custom });
+	});
+});
+
+describe('parseCanvasSource', () => {
+	it('parses generated code back into the model', () => {
+		const m: CanvasModel = {
+			nodes: [
+				{ id: 'n0', type: 'router', x: 2, y: 3, label: 'R1' },
+				{ id: 'n1', type: 'box', x: 6, y: 3, label: 'B_1', scaleX: 2, scaleY: 0.5, rotation: 45 },
+				{ id: 'n2', type: 'arrow', x: 6, y: 1, label: '' },
+				{ id: 'n3', type: 'text', x: 0, y: 0, label: 'hello' },
+			],
+			edges: [{ from: 'n0', to: 'n1', label: 'eBGP', dashed: true }],
+		};
+		expect(parseCanvasSource(generateTikz(m))).toEqual(m);
+	});
+	it('returns null for hand-written code', () => {
+		expect(parseCanvasSource('\\begin{tikzpicture}\n\\draw (0,0);\n\\end{tikzpicture}')).toBeNull();
+	});
+	it('tolerates user edits to coordinates and labels', () => {
+		const out = generateTikz(MODEL).replace('shift={(2,3)}', 'shift={(5,0)}').replace('{R1}', '{Core}');
+		const parsed = parseCanvasSource(out)!;
+		expect(parsed.nodes[0]).toMatchObject({ id: 'n0', type: 'router', x: 5, y: 0, label: 'Core' });
+		expect(parsed.edges).toHaveLength(2);
+	});
+});
+
+describe('inspector v2 style options (phase 8a)', () => {
+	const styledRect: CanvasNode = { id: 'n0', type: 'rect', x: 1, y: 2, label: 'A', innerSep: 3, minW: 24, minH: 16, align: 'left', fontWeight: 'bold', textColor: 'red' };
+	const styledRouter: CanvasNode = { id: 'n1', type: 'router', x: 5, y: 0, label: 'R1', minW: 15, textColor: 'blue' };
+	const styledArrow: CanvasNode = { id: 'n2', type: 'arrow', x: 8, y: 2, label: 'go', fontWeight: 'italic', align: 'right' };
+	const styledText: CanvasNode = { id: 'n3', type: 'text', x: 0, y: -1, label: 'hi', fontWeight: 'bold', innerSep: 2 };
+
+	it('emits the options as plain node options, in canonical order, per family', () => {
+		expect(nodeSnippet(styledRect)).toBe(
+			'\\node[brect, inner sep=3mm, minimum width=24mm, minimum height=16mm, align=left, font=\\bfseries\\small, text=red] (n0) at (0,0) {A};');
+		expect(nodeSnippet(styledRouter)).toBe(
+			'\\node[transform shape, minimum width=15mm, minimum height=7mm] (n1) at (0,0) {};\n' +
+			'\\pic at (0,0) {router};\n' +
+			'\\node[font=\\small, text=blue] at (0,-6mm) {R1};');
+		expect(nodeSnippet(styledArrow)).toBe(
+			'\\coordinate (n2) at (0,0);\n' +
+			'\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0) node[midway, above, font=\\itshape\\scriptsize, align=right] {go};');
+		expect(nodeSnippet(styledText)).toBe(
+			'\\node[font=\\bfseries\\small, inner sep=2mm] (n3) at (0,0) {hi};');
+	});
+
+	it('leaves unstyled snippets byte-identical to the historical format', () => {
+		expect(nodeSnippet({ id: 'n0', type: 'rect', x: 0, y: 0, label: 'A' })).toBe('\\node[brect] (n0) at (0,0) {A};');
+		expect(nodeSnippet({ id: 'n1', type: 'router', x: 0, y: 0, label: 'R1' })).toBe(
+			'\\node[transform shape, minimum width=11mm, minimum height=7mm] (n1) at (0,0) {};\n\\pic at (0,0) {router};\n\\node[font=\\small] at (0,-6mm) {R1};');
+		expect(nodeSnippet({ id: 'n2', type: 'arrow', x: 0, y: 0, label: 'go' })).toBe(
+			'\\coordinate (n2) at (0,0);\n\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0) node[midway, above, font=\\scriptsize] {go};');
+		expect(nodeSnippet({ id: 'n3', type: 'text', x: 0, y: 0, label: 'hi' })).toBe('\\node[font=\\small] (n3) at (0,0) {hi};');
+	});
+
+	it('emits math labels verbatim and round-trips them', () => {
+		const m: CanvasModel = { nodes: [{ id: 'n0', type: 'text', x: 0, y: 0, label: '$$\\frac{a}{b}$$' }], edges: [] };
+		const out = generateTikz(m);
+		expect(out).toContain('{$$\\frac{a}{b}$$}'); // verbatim, not escaped
+		const back = parseCanvasSource(out);
+		expect(back!.nodes[0].label).toBe('$$\\frac{a}{b}$$');
+	});
+
+	it('composes font family/size/weight into one font switch and round-trips it', () => {
+		const node: CanvasNode = { id: 'n0', type: 'text', x: 0, y: 0, label: 'hi', fontFamily: 'sffamily', fontSize: 'Large', fontWeight: 'bold' };
+		const snippet = nodeSnippet(node);
+		expect(snippet).toContain('font=\\bfseries\\sffamily\\Large'); // weight, family, size
+		const back = parseCanvasSource(generateTikz({ nodes: [node], edges: [] }))!;
+		expect(back!.nodes[0].fontFamily).toBe('sffamily');
+		expect(back!.nodes[0].fontSize).toBe('Large');
+		expect(back!.nodes[0].fontWeight).toBe('bold');
+	});
+
+	it('image nodes keep transform shape on the placeholder box only', () => {
+		const node: CanvasNode = { id: 'n0', type: 'image', x: 1, y: 2, label: 'Icon', imageId: 'x', scaleX: 1.65, rotation: 45 };
+		const out = generateTikz({ nodes: [node], edges: [] });
+		expect(out).toContain('\\begin{scope}[shift={(1,2)}, xscale={1.65}, yscale={1}, rotate={45}]'); // NO transform shape on the scope
+		expect(out).toContain('\\node[draw, dashed, transform shape, minimum width=24mm, minimum height=15mm]'); // per-node on the box
+		expect(out).toContain('imageId'); // the model comment carries it for the note round-trip
+		const back = parseCanvasSource(out)!;
+		expect(back!.nodes[0].type).toBe('image'); // stays an image (not a snippet box)
+		expect(back!.nodes[0].scaleX).toBe(1.65);
+		expect(back!.nodes[0].rotation).toBe(45);
+	});
+
+	it('round-trips style fields through parseCanvasSource for every snippet family', () => {
+		const m: CanvasModel = {
+			nodes: [styledRect, styledRouter, styledArrow, styledText],
+			edges: [{ from: 'n0', to: 'n1', label: '', dashed: false }],
+		};
+		expect(parseCanvasSource(generateTikz(m))).toEqual(m);
+	});
+
+	it('generate → parse → generate is stable with style options', () => {
+		const m: CanvasModel = {
+			nodes: [styledRect, styledRouter, styledArrow, styledText],
+			edges: [{ from: 'n0', to: 'n1', label: '', dashed: false }],
+		};
+		// Compare the diagram itself; the trailing model comment is JSON and
+		// may legitimately reorder keys.
+		const strip = (s: string) => s.replace(/%% tikz-canvas:v1:[^\n]*\n/, '');
+		const once = generateTikz(m);
+		expect(strip(generateTikz(parseCanvasSource(once)!))).toBe(strip(once));
+	});
+
+	it('treats icon min sizes equal to the type default as unset on parse', () => {
+		const defM: CanvasModel = { nodes: [{ id: 'n0', type: 'router', x: 0, y: 0, label: 'R1' }], edges: [] };
+		const setM: CanvasModel = { nodes: [{ id: 'n0', type: 'router', x: 0, y: 0, label: 'R1', minW: 11, minH: 7 }], edges: [] };
+		expect(nodeSnippet(setM.nodes[0])).toBe(nodeSnippet(defM.nodes[0])); // same export…
+		const parsed = parseCanvasSource(generateTikz(setM))!;
+		expect(parsed.nodes[0].minW).toBeUndefined(); // …and no phantom model field
+		expect(parsed.nodes[0].minH).toBeUndefined();
+	});
+});
+
+describe('drawing tools (phase 8b)', () => {
+	const lineNode: CanvasNode = { id: 'n0', type: 'line', x: 1, y: 2, label: '', pts: [[-1, 0], [1, 0]] };
+	const drawnArrow: CanvasNode = { id: 'n1', type: 'arrow', x: 4, y: 0, label: 'go', pts: [[-0.75, 0], [0.75, 0]] };
+	const curveNode: CanvasNode = { id: 'n2', type: 'curve', x: 0, y: 1, label: '', pts: [[-1, 0], [-0.5, 1.2], [0.5, 1.2], [1, 0]] };
+
+	it('emits line / drawn-arrow / curve snippets with free endpoints', () => {
+		expect(nodeSnippet(lineNode)).toBe('\\coordinate (n0) at (0,0);\n\\draw[thick] (-1,0) -- (1,0);');
+		expect(nodeSnippet(drawnArrow)).toBe(
+			'\\coordinate (n1) at (0,0);\n\\draw[-latex, thick] (-0.75,0) -- (0.75,0) node[midway, above, font=\\scriptsize] {go};');
+		expect(nodeSnippet(curveNode)).toBe(
+			'\\coordinate (n2) at (0,0);\n\\draw[thick] (-1,0) .. controls (-0.5,1.2) and (0.5,1.2) .. (1,0);');
+	});
+
+	it('keeps the fixed 15mm arrow byte-identical when pts is absent', () => {
+		expect(nodeSnippet({ id: 'n0', type: 'arrow', x: 0, y: 0, label: '' })).toBe(
+			'\\coordinate (n0) at (0,0);\n\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0);');
+	});
+
+	it('round-trips stroke geometry through parseCanvasSource', () => {
+		const m: CanvasModel = { nodes: [lineNode, drawnArrow, curveNode], edges: [] };
+		expect(parseCanvasSource(generateTikz(m))).toEqual(m);
+	});
+
+	it('generate → parse → generate is stable for strokes', () => {
+		const m: CanvasModel = { nodes: [lineNode, drawnArrow, curveNode], edges: [] };
+		const strip = (s: string) => s.replace(/%% tikz-canvas:v1:[^\n]*\n/, '');
+		const once = generateTikz(m);
+		expect(strip(generateTikz(parseCanvasSource(once)!))).toBe(strip(once));
+	});
+
+	it('curveControls places controls at 1/3 and 2/3 of the chord, offset perpendicular', () => {
+		const [c1, c2] = curveControls([-1.5, 0], [1.5, 0]);
+		expect(c1[0]).toBeCloseTo(-0.5, 10); expect(c1[1]).toBeCloseTo(1.2, 10);
+		expect(c2[0]).toBeCloseTo(0.5, 10); expect(c2[1]).toBeCloseTo(1.2, 10);
+	});
+
+	it('library node items stay consistent with the type registry', () => {
+		CANVAS_LIBRARY.filter((i) => i.kind === 'node').forEach((item) => {
+			const def = canvasType(item.id);
+			expect(def).toBeDefined();
+			expect(def!.label).toBe(item.label);
+			expect(def!.category).toBe(item.category);
+		});
 	});
 });

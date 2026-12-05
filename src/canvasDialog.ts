@@ -10,8 +10,40 @@
 import joplin from 'api';
 import type { ViewHandle } from 'api/types';
 import * as path from 'path';
-import { generateTikz, parseCanvasModel, CANVAS_NODE_TYPES, CanvasModel } from './tikzGen';
+import * as fs from 'fs';
+import { generateTikz, parseCanvasModel, CANVAS_LIBRARY, LibraryItem, CanvasModel } from './tikzGen';
+import type { SvgsLibrary } from './svgLibrary';
 import { CompileError } from './CompilerService';
+
+// Injected into the status bar so the running build is identifiable at a glance.
+const BUILD_TAG: string = 'v' + require('./manifest.json').version;
+
+/**
+ * The dialog webview has no console access; it posts trace lines over
+ * webviewApi.postMessage (see canvasView.js) and we append them to the same
+ * debug.log index.ts uses. Never throws.
+ */
+let debugLogPath: string | null = null;
+let debugLogInit: Promise<void> | null = null;
+function initDebugLog(): Promise<void> {
+	if (!debugLogInit) {
+		debugLogInit = (async () => {
+			try {
+				debugLogPath = path.join(await joplin.plugins.dataDir(), 'debug.log');
+			} catch {
+				// leave disabled
+			}
+		})();
+	}
+	return debugLogInit;
+}
+function debugLog(msg: string): void {
+	try {
+		if (debugLogPath) fs.appendFileSync(debugLogPath, `${new Date().toISOString()} ${msg}\n`, 'utf8');
+	} catch {
+		// logging must never break the dialog
+	}
+}
 
 /**
  * The dialog handle is created ONCE per plugin session and reused for every
@@ -37,97 +69,605 @@ async function ensureCanvasDialog(): Promise<ViewHandle> {
 }
 
 const CSS = `
-:root { color-scheme: light dark; }
-html, body { margin:0; padding:0; height:100%; font-family: var(--joplin-font-family, sans-serif); font-size:13px; color: var(--joplin-color, #333); }
-#banner { background: var(--joplin-background-color-hover2, #ececec); padding: 4px 10px; color: var(--joplin-color2, #666); font-size:12px; }
-#banner.warn { background:#fdecea; color:#c0392b; }
-#toolbar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:6px 10px; border-bottom:1px solid var(--joplin-divider-color, #ccc); }
-#toolbar button { border:1px solid var(--joplin-divider-color, #aaa); background:var(--joplin-background-color, #fff); color:var(--joplin-color, #333); border-radius:4px; padding:3px 8px; cursor:pointer; font-size:12px; }
-#toolbar button.active { background: var(--joplin-color, #444); color: var(--joplin-background-color, #fff); }
-#toolbar button svg { margin-right:5px; display:inline-block; vertical-align:middle; }
-#toolbar .sep { width:1px; height:22px; background:var(--joplin-divider-color, #ccc); }
-#wrap { height: calc(100% - 92px); overflow:auto; background: var(--joplin-background-color, #fff); cursor:default; }
-#canvas { display:block; }
-#hint { padding:3px 10px; font-size:11px; color:var(--joplin-color2, #777); }
-.edge-line { stroke:var(--joplin-color2, #666); stroke-width:1.6; fill:none; pointer-events:none; }
+/* ---------------------------------------------------------------------------
+   Writer-style dark UI (mockup-faithful). The dialog carries its OWN palette
+   (self-contained dark theme) instead of Joplin theme variables, so it looks
+   identical in every Joplin theme. Canvas glyphs keep their "paper" palette
+   (they mirror the compiled TikZ output, which stays light); labels/edges that
+   sit directly on the dark canvas are light. Chrome-only — the exported TikZ
+   and the compiled note render are untouched.
+--------------------------------------------------------------------------- */
+:root {
+  color-scheme: dark;
+  --bg:#1f2227; --panel:#24272d; --toolbar:#212429;
+  --border:#34383f; --border-soft:#2e3239;
+  --text:#e8eaed; --muted:#9aa0a6; --faint:#6b7078;
+  --accent:#7aa2ff; --accent-dim:#3d5a94;
+  --hover:#2c3037; --code-bg:#1e2126;
+  --btn-bg:#2b2f36; --btn-border:#3a3f47; --btn-text:#dfe3e8;
+  --canvas-bg:#191b1f; --ruler-bg:#202329;
+}
+* { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:rgba(148,155,163,.45) transparent; }
+html, body { margin:0; padding:0; width:100%; height:100vh; min-height:0; overflow:hidden; }
+/* CRITICAL (real-dialog scroll fix): Joplin injects this HTML via innerHTML
+   into #joplin-plugin-content > #joplin-plugin-content-root wrapper divs of
+   its UserWebviewIndex host page, whose html is overflow:hidden and whose
+   wrappers have AUTO height. Without bounding them, the layout grows past
+   the viewport and is silently clipped — panels never overflow internally
+   (no scrollbars, no wheel scroll, focus jumps scroll the clipped host with
+   no way back). This <style> applies document-wide, so bound the wrappers
+   here. Do NOT remove. Inert in standalone/harness contexts (ids absent). */
+#joplin-plugin-content-root, #joplin-plugin-content { height:100% !important; min-height:0 !important; }
+body { display:flex; flex-direction:column; font-family:"Segoe UI", system-ui, -apple-system, sans-serif; font-size:13px; color:var(--text); background:var(--bg); }
+button { font-family:inherit; color:inherit; background:none; border:none; cursor:pointer; }
+.icon { width:15px; height:15px; flex:0 0 auto; display:inline-block; vertical-align:-2px; }
+
+/* Visible neutral scrollbars (both themes) */
+::-webkit-scrollbar { width:12px; height:12px; }
+::-webkit-scrollbar-track { background:rgba(128,128,128,0.12); border-radius:6px; }
+::-webkit-scrollbar-thumb { background:rgba(148,155,163,0.45); border-radius:6px; border:2px solid transparent; background-clip:content-box; }
+::-webkit-scrollbar-thumb:hover { background:rgba(148,155,163,0.75); background-clip:content-box; border:2px solid transparent; }
+::-webkit-scrollbar-thumb:active { background:rgba(148,155,163,0.95); background-clip:content-box; }
+
+/* ---------- menubar (decorative, per mockup) ---------- */
+.menubar { height:32px; flex:0 0 auto; background:#1b1e22; border-bottom:1px solid var(--border); display:flex; align-items:center; padding:0 10px; gap:2px; }
+.menubar .app { display:flex; align-items:center; gap:7px; font-weight:600; font-size:12.5px; margin-right:14px; color:#dfe3e8; }
+.menubar .app .dot { width:10px; height:10px; border-radius:3px; background:linear-gradient(135deg,#7aa2ff,#4a6fd6); }
+.menu-item { padding:5px 9px; border-radius:5px; color:#c9cdd3; font-size:12.5px; cursor:default; }
+.menu-item:hover { background:var(--hover); color:#fff; }
+
+/* ---------- banner ---------- */
+#banner { flex:0 0 auto; background:var(--toolbar); padding:6px 10px; color:var(--muted); font-size:12px; border-bottom:1px solid var(--border-soft); }
+#banner:empty { display:none; }
+#banner.warn { background:#4a2c2a; color:#ffb4ab; }
+#banner button { margin-left:6px; border:1px solid var(--btn-border); background:var(--btn-bg); color:var(--accent); border-radius:4px; padding:1px 8px; cursor:pointer; font-size:12px; }
+
+/* ---------- toolbars (two rows) ---------- */
+.toolbar { display:flex; align-items:center; gap:6px; padding:6px 10px; background:var(--toolbar); border-bottom:1px solid var(--border); flex:0 0 auto; }
+.toolbar .sep, .sep { width:1px; height:24px; background:var(--border); margin:0 5px; flex:0 0 auto; }
+.toolbar .spacer, .spacer { flex:1 1 auto; }
+.tbtn { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border-radius:6px; background:var(--btn-bg); border:1px solid var(--btn-border); color:var(--btn-text); font-size:12.5px; white-space:nowrap; cursor:pointer; transition:background .1s ease,border-color .1s ease; }
+.tbtn:hover:not(.active):not(.primary):not(:disabled) { background:#343943; border-color:#454b55; }
+.tbtn.active { background:var(--accent-dim); border-color:#5a7cc0; color:#eaf1ff; }
+.tbtn.ghost { background:transparent; border-color:transparent; color:#c9cdd3; }
+.tbtn.ghost:hover:not(.active):not(:disabled) { background:var(--hover); border-color:var(--border); }
+.tbtn.primary { background:var(--accent); border-color:#8fb0ff; color:#10141c; font-weight:600; }
+.tbtn.primary:hover { filter:brightness(1.08); }
+.tbtn:disabled { opacity:.38; cursor:not-allowed; }
+.tbtn.icon-only { padding:6px; }
+.zoom-readout { min-width:52px; text-align:center; color:#c9cdd3; font-variant-numeric:tabular-nums; font-size:12.5px; }
+.dd { position:relative; display:inline-flex; }
+.dd select { appearance:none; -webkit-appearance:none; background:var(--btn-bg); border:1px solid var(--btn-border); color:var(--text); border-radius:6px; padding:6px 26px 6px 10px; font-size:12.5px; cursor:pointer; outline:none; max-width:190px; }
+.dd select:hover:not(:disabled) { border-color:#4a515c; }
+.dd select:disabled { opacity:.38; cursor:not-allowed; }
+.dd::after { content:"▾"; position:absolute; right:9px; top:50%; transform:translateY(-54%); font-size:10px; color:var(--muted); pointer-events:none; }
+.color-btn { display:inline-flex; align-items:center; gap:7px; padding:5px 8px; border-radius:6px; background:var(--btn-bg); border:1px solid var(--btn-border); }
+.color-btn.inert { opacity:.55; }
+.color-btn .swatch { width:16px; height:16px; border-radius:4px; border:1px solid rgba(255,255,255,.25); flex:0 0 auto; }
+.color-btn .hex { font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.color-btn select { appearance:none; -webkit-appearance:none; background:transparent; border:none; color:var(--text); font-size:11.5px; cursor:pointer; outline:none; max-width:96px; padding:0 2px; }
+
+/* ---------- figure tabs (phase 8c — kept ABOVE the toolbars) ---------- */
+#figureTabs { flex:0 0 auto; display:flex; align-items:center; gap:4px; padding:4px 10px 0; background:var(--bg); overflow-x:auto; overscroll-behavior:contain; }
+#figureTabs:empty { display:none; }
+.fig-tab, .fig-add { border:1px solid var(--btn-border); background:var(--btn-bg); color:var(--btn-text); border-radius:6px 6px 0 0; padding:3px 10px; cursor:pointer; font-size:12px; }
+.fig-tab:hover:not(.active) { background:#343943; }
+.fig-tab.active { background:var(--accent-dim); border-color:#5a7cc0; color:#eaf1ff; font-weight:600; }
+.fig-add { min-width:26px; }
+
+/* ---------- main layout ---------- */
+#main { flex:1 1 auto; min-height:0; display:flex; }
+.panel { flex:0 0 auto; display:flex; flex-direction:column; min-height:0; background:var(--panel); }
+#leftPanel { width:360px; border-right:1px solid var(--border); }
+#rightPanel { width:300px; border-left:1px solid var(--border); }
+.panel.collapsed { width:30px; }
+/* ID selectors (#leftPanel/#rightPanel width) outrank .panel.collapsed —
+   the collapsed width must be re-declared at ID specificity (a plain
+   .panel.collapsed{width} silently loses and the strip never shrinks). */
+#leftPanel.collapsed, #rightPanel.collapsed { width:30px; }
+.panel.collapsed .panel-body { display:none; }
+.panel-header { flex:0 0 auto; height:38px; display:flex; align-items:center; justify-content:space-between; padding:0 12px; border-bottom:1px solid var(--border-soft); font-size:12.5px; font-weight:600; }
+.panel.collapsed .panel-header { justify-content:center; padding:5px 0; border-bottom:none; height:auto; }
+.panel.collapsed .panel-title { display:none; }
+.panel.collapsed .rp-tabs { display:none; }
+.panel.collapsed .lib-head-tools #libImportBtn { display:none; }
+.panel-toggle { border:none; background:transparent; color:var(--muted); cursor:pointer; font-size:12px; padding:2px 4px; border-radius:4px; }
+.panel-toggle:hover { color:#fff; background:var(--hover); }
+.panel-body { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+.lib-head-tools { display:flex; align-items:center; gap:2px; }
+#libImportBtn { border:none; background:transparent; color:var(--accent); cursor:pointer; font-size:10.5px; padding:2px 6px; border-radius:4px; }
+#libImportBtn:hover { color:#eaf1ff; background:var(--hover); }
+
+/* ---------- right panel tabs ---------- */
+.rp-tabs { display:flex; }
+.rp-tab { border:none; background:transparent; color:var(--muted); cursor:pointer; font-size:12.5px; font-weight:600; padding:2px 2px 8px; margin-right:16px; border-bottom:2px solid transparent; }
+.rp-tab:hover { color:#fff; }
+.rp-tab.active { color:#fff; border-bottom-color:var(--accent); }
+
+/* ---------- library ---------- */
+.section-title { padding:8px 12px 4px; font-size:10.5px; text-transform:uppercase; letter-spacing:.14em; color:var(--faint); }
+#libraryWrap { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding-bottom:14px; }
+/* minmax(0,1fr): plain 1fr inflates a column to a long label's min-content
+   (imported icon names are long) — cards then effectively stack one per row. */
+.lib-grid { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:9px; padding:6px 12px; }
+.lib-grid[hidden] { display:none; }
+.lib-card { background:#2a2e35; border:1px solid #363b43; border-radius:8px; padding:8px 6px 7px; cursor:grab; transition:border-color .12s ease, background .12s ease; }
+.lib-card:hover { border-color:#4a5160; background:#2f343d; }
+.lib-card:active { cursor:grabbing; }
+.lib-head { display:flex; align-items:center; gap:5px; font-size:11.5px; color:#b9bec6; }
+/* Mini glyphs are drawn with dark ink (#222) for light surfaces — invert them
+   for the dark card (hue-rotate keeps the pastel shape fills recognizable). */
+.lib-head svg { filter:invert(1) hue-rotate(180deg); opacity:.9; }
+.lib-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lib-preview { margin-top:5px; height:44px; display:flex; align-items:center; justify-content:center; overflow:hidden; border-radius:6px; background:#eef0f3; }
+.lib-preview svg, .lib-preview img { max-width:100%; max-height:40px; width:auto; height:auto; display:block; }
+/* Imported SVGs are usually light-on-dark art (user icon sets) — no light chip. */
+.lib-imported-section .lib-preview { background:transparent; }
+.lib-noprev { font-size:10px; color:#8a8f98; font-style:italic; }
+.lib-sub { font-size:8.5px; color:var(--faint); letter-spacing:.06em; text-transform:uppercase; text-align:center; margin-top:2px; }
+
+/* Imported-section title = collapse toggle; ✎ = rename */
+.lib-imported-section .section-title.lib-section-title { display:flex; align-items:center; justify-content:space-between; gap:6px; padding-right:12px; }
+.lib-section-title { cursor:pointer; user-select:none; }
+.lib-section-title:hover .lib-section-name { color:var(--text); }
+.lib-section-title-left { display:flex; align-items:center; gap:6px; min-width:0; }
+.lib-caret { flex:0 0 auto; font-size:8px; color:var(--muted); }
+.lib-section-name { font-weight:600; color:var(--muted); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lib-rename { border:none; background:transparent; cursor:pointer; color:var(--muted); font-size:10px; padding:1px 5px; border-radius:4px; }
+.lib-rename:hover { color:#fff; background:var(--hover); }
+.lib-rename[hidden] { display:none; }
+.lib-rename-input { flex:1 1 auto; min-width:60px; border:1px solid var(--btn-border); border-radius:4px; padding:1px 6px; font-size:11px; background:var(--btn-bg); color:var(--text); }
+.lib-rename-input:focus { outline:1px solid var(--accent); }
+
+/* ---------- import bar (phase 9) ---------- */
+#libImportBar { padding:8px 10px; border-bottom:1px solid var(--border-soft); display:flex; flex-direction:column; gap:6px; background:var(--toolbar); }
+#libImportBar[hidden] { display:none; }
+.import-hint { font-size:11px; color:var(--muted); min-height:14px; }
+.import-hint.err { color:#ff8f85; }
+.import-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+#importNameInput { flex:1 1 130px; min-width:100px; border:1px solid var(--btn-border); border-radius:6px; padding:5px 8px; font-size:12px; background:var(--btn-bg); color:var(--text); }
+#importNameInput:focus { outline:1px solid var(--accent); }
+.import-row .mini-btn { border:1px solid var(--btn-border); background:var(--btn-bg); color:var(--btn-text); border-radius:6px; padding:5px 9px; cursor:pointer; font-size:11.5px; white-space:nowrap; }
+.import-row .mini-btn:hover:not(:disabled) { background:#343943; border-color:#454b55; }
+.import-row .mini-btn:disabled { opacity:.38; cursor:default; }
+
+/* ---------- source panel ---------- */
+#sourceView { flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; background:var(--code-bg); padding:10px 0 12px; font-family:"Cascadia Code", Consolas, "SF Mono", monospace; font-size:12.5px; line-height:1.65; user-select:text; }
+.srcline { display:flex; white-space:pre; }
+.srcline .ln { flex:0 0 38px; padding-right:12px; text-align:right; color:#4b5058; user-select:none; }
+.srcline .lc { flex:1 1 auto; padding-right:10px; white-space:pre-wrap; overflow-wrap:anywhere; color:#c9cdd3; }
+.tk-cmd { color:#6cb6ff; }
+.tk-num { color:#d19a66; }
+.tk-com { color:#6a737d; font-style:italic; }
+.source-empty { flex:1 1 auto; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--faint); font-size:12px; font-style:italic; padding:0 20px; user-select:none; }
+#srcEditBtn, #srcCopyBtn { border:none; background:transparent; color:var(--muted); cursor:pointer; font-size:12px; padding:2px 6px; border-radius:4px; }
+#srcCopyBtn:hover, #srcEditBtn:hover { color:#fff; background:var(--hover); }
+#sourceEdit { flex:1 1 auto; min-height:0; resize:none; border:none; outline:none; padding:10px 12px; background:var(--code-bg); color:var(--text); font-family:"Cascadia Code", Consolas, "SF Mono", monospace; font-size:12.5px; line-height:1.65; }
+
+/* ---------- canvas ---------- */
+#canvasWrap { flex:1 1 auto; min-width:0; position:relative; overflow:hidden; background:var(--canvas-bg); }
+#canvas { display:block; width:100%; height:100%; background:var(--canvas-bg); }
+#canvas.crosshair { cursor:crosshair; }
+#canvas.pan-ready { cursor:grab; }
+#canvas.panning { cursor:grabbing; }
+#rulerTop { position:absolute; top:0; left:24px; right:0; height:24px; pointer-events:none; z-index:5; background:var(--ruler-bg); border-bottom:1px solid var(--border); }
+#rulerLeft { position:absolute; top:24px; left:0; bottom:0; width:24px; pointer-events:none; z-index:5; background:var(--ruler-bg); border-right:1px solid var(--border); }
+#rulerCorner { position:absolute; top:0; left:0; width:24px; height:24px; z-index:6; pointer-events:none; background:var(--ruler-bg); border-right:1px solid var(--border); border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:center; font-size:8px; color:var(--muted); }
+.ruler-tick { stroke:#5c636e; stroke-width:0.7; }
+.ruler-num { font-size:8.5px; fill:#9aa0a6; font-family:"Segoe UI", system-ui, sans-serif; stroke:none; }
+.grid { stroke:rgba(255,255,255,.07); stroke-width:1; pointer-events:none; }
+.grid-axis { stroke:rgba(255,255,255,.22); stroke-width:1; pointer-events:none; }
+#emptyState { position:absolute; left:24px; top:24px; right:0; bottom:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; pointer-events:none; z-index:4; color:var(--faint); font-size:14px; text-align:center; }
+#emptyState .sub { font-size:12px; opacity:.85; }
+
+/* Canvas glyphs: "paper" palette (mirrors the compiled TikZ output — the
+   note render stays light). Details that sit ON the dark canvas are light. */
+.glyph-arrowhead { fill:#e8eaed; stroke:none; pointer-events:none; }
+.glyph-arrowhead-w { fill:#fff; stroke:none; pointer-events:none; }
+.connect-preview { stroke:var(--accent) !important; stroke-dasharray:5 4; pointer-events:none; }
+.edge-line { stroke:#e8eaed; stroke-width:1.6; fill:none; pointer-events:none; }
 .edge-hit { stroke:transparent; stroke-width:10; fill:none; cursor:pointer; }
 .edge-dashed .edge-line { stroke-dasharray:6 4; }
 .edge.selected .edge-line { stroke:#e67e22; stroke-width:2.4; }
-.edge-label { fill:var(--joplin-color, #333); font-size:9px; pointer-events:none; text-anchor:middle; }
-.node .glyph-body { pointer-events:none; }
-.node .glyph-fg, .node .glyph-fg-thin, .node .glyph-dot, .node .glyph-thin { stroke:var(--joplin-color, #333); }
+.edge-label { fill:#9aa0a6; font-size:9px; pointer-events:none; text-anchor:middle; }
+.node .glyph-fg, .node .glyph-fg-thin, .node .glyph-dot, .node .glyph-thin { stroke:#333; }
 .node .glyph-fg { stroke-width:1.6; pointer-events:none; }
 .node .glyph-fg-thin { stroke-width:1.2; pointer-events:none; }
 .node .glyph-thin { stroke-width:0.8; pointer-events:none; }
-.node .glyph-dot { fill:var(--joplin-color, #333); stroke:none; pointer-events:none; }
+.node .glyph-dot { fill:#333; stroke:none; pointer-events:none; }
 .node .glyph-dashed { stroke-dasharray:5 3; }
-.node-label { fill:var(--joplin-color, #333); font-size:11px; text-anchor:middle; stroke:none; }
-.fill-router { fill:#d6eaff; stroke:#222; stroke-width:1.4; }
-.fill-switch { fill:#dff5df; stroke:#222; stroke-width:1.4; }
-.fill-fw { fill:#fae3e0; stroke:#222; stroke-width:1.4; }
-.fill-server { fill:#ffe9cf; stroke:#222; stroke-width:1.4; }
-.fill-host { fill:#e8e8ff; stroke:#222; stroke-width:1.4; }
-.fill-cloud { fill:#eee; stroke:#222; stroke-width:1.4; }
-.fill-box { fill:#efe9fa; stroke:#222; stroke-width:1.4; }
+.node-label { fill:#e8eaed; font-size:11px; text-anchor:middle; stroke:none; }
+.node-label.node-math { fill:#e8c46a; font-family:Consolas, "Cascadia Code", monospace; }
+.node-label.label-sans { font-family:"Segoe UI", system-ui, sans-serif; }
+.node-label.label-serif { font-family:Georgia, "Times New Roman", serif; }
+.node-label.label-mono { font-family:Consolas, "Cascadia Code", monospace; }
+.math-overlay { position:absolute; color:#e8eaed; font-size:14px; transform:translate(-50%,-50%); white-space:nowrap; text-shadow:0 1px 2px rgba(0,0,0,.6); }
+.math-hit { fill:transparent; pointer-events:all; }
+.node-label.on-paper { fill:#2b2f36; }
+.fill-router { fill:#e0e0ff; stroke:#222; stroke-width:1.4; }
+.fill-switch { fill:#e0ffe0; stroke:#222; stroke-width:1.4; }
+.fill-fw { fill:#ffe6e6; stroke:#222; stroke-width:1.4; }
+.fill-server { fill:#ffecd9; stroke:#222; stroke-width:1.4; }
+.fill-host { fill:#ebebff; stroke:#222; stroke-width:1.4; }
+.fill-cloud { fill:#f0f0f0; stroke:#222; stroke-width:1.4; }
+.fill-box { fill:#f6ebfb; stroke:#222; stroke-width:1.4; }
+.fill-basic { fill:#f5f5f5; stroke:#222; stroke-width:1.4; }
+.glyph-hitline { stroke:transparent; stroke-width:8; fill:none; }
+.glyph-hitbox { fill:transparent; stroke:none; }
+.glyph-text-empty { fill:none; stroke:var(--faint); stroke-width:1; stroke-dasharray:3 3; pointer-events:none; }
+.glyph-silhouette { fill:#3a3f47; stroke:none; }
+.glyph-fg-w { stroke:#fff; stroke-width:1.1; fill:none; pointer-events:none; }
+.glyph-brick { stroke:#222; stroke-width:0.8; fill:none; pointer-events:none; }
+.glyph-whitebody { fill:#fff; stroke:#222; stroke-width:1.4; }
+.image-missing { fill:#ff8f85; font-size:10px; text-anchor:middle; }
 .node.selected .glyph-body { stroke:#e67e22 !important; stroke-width:2.4 !important; }
 .node.edge-source .glyph-body { stroke:#27ae60; stroke-width:2.2; }
-.grid { stroke:var(--joplin-divider-color, #e0e0e0); stroke-width:0.6; }
-.label-input { position:absolute; border:1px solid #ccc; border-radius:3px; font-size:12px; padding:2px 4px; z-index:10; }
+.sel-box { fill:none; stroke:var(--accent); stroke-width:1.2; stroke-dasharray:4 3; pointer-events:none; }
+.sel-handle { fill:#fff; stroke:var(--accent); stroke-width:1.2; }
+.sel-rot-line { stroke:var(--accent); stroke-width:1; pointer-events:none; }
+.sel-rot { fill:#fff; stroke:var(--accent); stroke-width:1.2; cursor:grab; }
+.sel-rot-arrow { fill:var(--accent); stroke:none; font-size:7px; pointer-events:none; }
+.label-input { position:absolute; border:1px solid var(--btn-border); border-radius:4px; font-size:12px; padding:2px 5px; z-index:10; background:var(--btn-bg); color:var(--text); outline:none; }
+.label-input:focus { border-color:var(--accent); }
+
+/* ---------- inspector ---------- */
+#inspectorBody { flex:1 1 auto; min-height:0; padding:2px 0 12px; overflow:auto; overscroll-behavior:contain; }
+#inspectorBody[hidden] { display:none; }
+.insp-row { display:flex; justify-content:space-between; gap:10px; padding:5px 12px; border-bottom:1px dotted var(--border-soft); font-size:12px; }
+.insp-k { color:var(--muted); }
+.insp-v { text-align:right; word-break:break-all; }
+.insp-empty { color:var(--faint); font-style:italic; padding:8px 12px; }
+.insp-section { padding:9px 12px 3px; font-size:10.5px; text-transform:uppercase; letter-spacing:.14em; color:var(--faint); }
+.insp-form { display:grid; grid-template-columns:auto 1fr; gap:8px; padding:5px 10px; align-items:center; }
+.insp-form label { font-size:11px; color:var(--muted); }
+.insp-form input, .insp-form select { width:100%; box-sizing:border-box; font-size:12px; padding:3px 6px; border:1px solid var(--btn-border); border-radius:5px; background:var(--btn-bg); color:var(--text); }
+.insp-form input:focus, .insp-form select:focus { outline:1px solid var(--accent); }
+.insp-form select { cursor:pointer; }
+#inspSnippet { width:calc(100% - 20px); margin:4px 10px; min-height:110px; resize:vertical; box-sizing:border-box; font-family:"Cascadia Code", Consolas, monospace; font-size:11px; line-height:1.45; padding:5px 7px; border:1px solid var(--btn-border); border-radius:5px; background:var(--code-bg); color:var(--text); }
+.insp-note { padding:0 12px; font-size:10px; color:var(--faint); font-style:italic; }
+.insp-actions { display:flex; gap:8px; padding:9px 10px; }
+.insp-actions button { border:1px solid var(--btn-border); background:var(--btn-bg); color:var(--btn-text); border-radius:6px; padding:4px 11px; cursor:pointer; font-size:12px; }
+.insp-actions button:hover { border-color:var(--accent); }
+#inspDelete:hover { border-color:#ff8f85; color:#ff8f85; }
+
+/* ---------- library search (phase 10) ---------- */
+#libSearchRow { flex:0 0 auto; padding:7px 10px; border-bottom:1px solid var(--border-soft); }
+#libSearch { width:100%; box-sizing:border-box; background:var(--btn-bg); border:1px solid var(--btn-border); border-radius:6px; padding:5px 10px; color:var(--text); font-size:12px; outline:none; }
+#libSearch:focus { border-color:var(--accent); }
+#libSearch::placeholder { color:var(--faint); }
+/* Filter results: cards/sections that don't match the search */
+.filtered-out { display:none !important; }
+
+/* ---------- menubar dropdown menus (phase 10) ---------- */
+.menubar .spacer { flex:1 1 auto; }
+.menu-item.open { background:var(--accent-dim); color:#fff; }
+#menuLayer { position:absolute; z-index:60; min-width:240px; background:var(--panel); border:1px solid var(--btn-border); border-radius:8px; box-shadow:0 10px 26px rgba(0,0,0,.55); padding:5px; }
+#menuLayer[hidden] { display:none; }
+.menu-entry { display:flex; width:100%; text-align:left; align-items:center; gap:8px; padding:7px 10px; border-radius:5px; color:var(--text); font-size:12.5px; cursor:pointer; border:none; background:none; white-space:nowrap; }
+.menu-entry:hover { background:var(--accent-dim); color:#eaf1ff; }
+.menu-entry .mk { margin-left:auto; padding-left:14px; color:var(--faint); font-size:11px; }
+.menu-entry:hover .mk { color:#c9d8ff; }
+.menu-entry.sub { padding-left:24px; }
+.menu-entry .arrow { margin-left:auto; color:var(--faint); font-size:10px; }
+.menu-sep { height:1px; background:var(--border-soft); margin:5px 6px; }
+.menu-sub[hidden] { display:none; }
+
+/* ---------- help overlay (phase 10) ---------- */
+#helpOverlay { position:absolute; inset:0; z-index:70; background:rgba(10,12,15,.66); display:flex; align-items:center; justify-content:center; }
+#helpOverlay[hidden] { display:none; }
+.help-panel { width:min(720px, 92%); max-height:84%; display:flex; flex-direction:column; background:var(--panel); border:1px solid var(--btn-border); border-radius:10px; box-shadow:0 12px 30px rgba(0,0,0,.55); }
+.help-head { display:flex; align-items:center; justify-content:space-between; padding:10px 14px; border-bottom:1px solid var(--border-soft); font-weight:600; font-size:13px; }
+#helpCloseBtn { color:var(--muted); font-size:13px; padding:2px 8px; border-radius:4px; }
+#helpCloseBtn:hover { color:#fff; background:var(--hover); }
+.help-body { overflow:auto; overscroll-behavior:contain; padding:2px 18px 16px; font-size:12.5px; line-height:1.55; }
+.help-article h3 { font-size:13px; color:var(--accent); margin:16px 0 6px; }
+.help-article p, .help-article li { color:#c9cdd3; margin:4px 0; }
+.help-article ul { padding-left:18px; margin:6px 0; }
+.help-article b { color:var(--text); }
+.help-article kbd { background:var(--btn-bg); border:1px solid var(--btn-border); border-radius:4px; padding:0 5px; font-family:Consolas, monospace; font-size:11px; color:var(--text); }
+
+.tbtn[hidden] { display:none; }
+
+/* ---------- footer (mockup status strip; Joplin renders Apply/Cancel below) ---------- */
+#footer { flex:0 0 auto; min-height:36px; display:flex; align-items:center; justify-content:space-between; gap:14px; padding:0 14px; background:var(--panel); border-top:1px solid var(--border); font-size:11.5px; color:var(--faint); }
+#footer .status { display:flex; gap:16px; align-items:center; min-width:0; }
+#footer .status b { color:var(--muted); font-weight:500; }
+#footer .fsep { width:1px; height:14px; background:var(--border); flex:0 0 auto; }
+#lnCol, #footerZoom { font-variant-numeric:tabular-nums; }
+#stMode, #stSel, #stEl, #stPerf { white-space:nowrap; }
+#stHint { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
+#stOk { color:#7ee2a8; font-weight:600; white-space:nowrap; }
+#stOk.err { color:#ff8f85; }
+#stBuild { color:var(--faint); font-size:10px; white-space:nowrap; }
+
 `;
 
+const LIB_COLORS: Record<string, string> = {
+	router: '#e0e0ff', switch: '#e0ffe0', firewall: '#ffe6e6', server: '#ffecd9',
+	host: '#ebebff', cloud: '#f0f0f0', box: '#f6ebfb',
+};
+
+/** One library card: mini icon + label + live-rendered preview thumbnail. */
+function libraryCard(item: LibraryItem, preview: string | null): string {
+	const color = LIB_COLORS[item.id] || '#f4f4f4';
+	const prev = preview || '<span class="lib-noprev">preview unavailable</span>';
+	const title = item.kind === 'edge'
+		? 'Click to activate the connect tool'
+		: 'Click to add at the canvas center · drag onto the canvas to place';
+	return `<div class="lib-card" data-lib="${item.id}" data-kind="${item.kind}" data-dashed="${item.dashed ? 1 : 0}" draggable="${item.kind === 'node'}" title="${item.label} — ${title}">` +
+		`<div class="lib-head">${miniGlyph(item.id, color)}<span>${item.label}</span></div>` +
+		`<div class="lib-preview">${prev}</div>` +
+		'</div>';
+}
+
 // Build the dialog HTML. initJson is embedded as a JS literal the webview reads.
-function buildHtml(initJson: string): string {
-	const paletteButtons = CANVAS_NODE_TYPES.map((nt) => {
-		const color = { router: '#d6eaff', switch: '#dff5df', firewall: '#fae3e0', server: '#ffe9cf', host: '#e8e8ff', cloud: '#eee', box: '#efe9fa' }[nt.type] || '#eee';
-		return `<button data-tool="add:${nt.type}" title="Add ${nt.label}">${miniGlyph(nt.type, color)}<span>${nt.label}</span></button>`;
-	}).join('');
+function buildHtml(initJson: string, previews: Record<string, string | null>): string {
+	const networkCards = CANVAS_LIBRARY.filter((i) => i.category === 'network').map((i) => libraryCard(i, previews[i.id])).join('');
+	const basicCards = CANVAS_LIBRARY.filter((i) => i.category === 'basic').map((i) => libraryCard(i, previews[i.id])).join('');
 
 	return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${CSS}</style></head>
 <body>
   <div id="banner"></div>
-  <div id="toolbar">
-    ${paletteButtons}
-    <span class="sep"></span>
-    <button data-tool="edge" title="Connect (solid edge)">🔗 Link</button>
-    <button data-tool="edgeDashed" title="Connect (dashed edge)">〰 eBGP</button>
-    <button data-tool="delete" title="Delete a node or edge">🗑 Delete</button>
-    <button data-tool="select" title="Move / select">✋ Move</button>
+  <div id="menubar" class="menubar">
+    <span class="app"><span class="dot"></span>TikZ Canvas</span>
+    <button id="menuFile" class="menu-item" type="button" data-menu="file">File</button><button id="menuEdit" class="menu-item" type="button" data-menu="edit">Edit</button><button id="menuView" class="menu-item" type="button" data-menu="view">View</button><button id="menuInsert" class="menu-item" type="button" data-menu="insert">Insert</button><button id="menuFormat" class="menu-item" type="button" data-menu="format">Format</button><button id="menuTools" class="menu-item" type="button" data-menu="tools">Tools</button><button id="menuHelp" class="menu-item" type="button" data-menu="help">Help</button>
+    <span class="spacer"></span>
+    <button id="applyBtn" class="tbtn primary" title="Apply & insert — writes the diagrams back as tikz code blocks (same as Joplin's Apply)">✓ Apply &amp; insert</button>
+    <button id="cancelBtn" class="tbtn ghost" title="Cancel — discard changes and close the canvas">Cancel</button>
   </div>
-  <div id="wrap"><svg id="canvas" width="1000" height="640"><g id="gridLayer"></g><g id="edges"></g><g id="nodes"></g></svg></div>
-  <div id="hint"></div>
-  <form name="tikzcanvas"><input type="hidden" name="canvasState" id="canvasState" /></form>
+  <div id="menuLayer" hidden></div>
+  <div id="figureTabs"></div>
+  <div id="toolbar" class="toolbar">
+    <!-- Tool buttons are built by canvasView.js from its TOOLS registry -->
+    <span id="toolButtons"></span>
+    <span class="sep"></span>
+    <button id="zoomFit" class="tbtn" title="Fit to window — or double-click the canvas background">⛶ Fit</button>
+    <button id="zoom100" class="tbtn ghost" title="Zoom to 100%">100%</button>
+    <button id="zoomOut" class="tbtn icon-only" title="Zoom out — or mouse wheel over the canvas">−</button>
+    <span id="zoomPct" class="zoom-readout">100%</span>
+    <button id="zoomIn" class="tbtn icon-only" title="Zoom in — or mouse wheel over the canvas">+</button>
+    <span class="sep"></span>
+    <button id="undoBtn" class="tbtn" disabled title="Undo — Ctrl+Z">↶ Undo</button>
+    <button id="redoBtn" class="tbtn" disabled title="Redo — Ctrl+Shift+Z (or Ctrl+Y)">↷ Redo</button>
+    <span class="sep"></span>
+    <!-- Exports moved into File ▸ Export (phase 10); the buttons stay in the
+         DOM (hidden) so the menu entries and tests drive the same handlers. -->
+    <button id="exportTikzBtn" class="tbtn" hidden title="Copy the generated TikZ source to the clipboard — paste it into any TikZ renderer">↓ TikZ</button>
+    <button id="exportSvgBtn" class="tbtn" hidden title="Export this figure as a vector .svg file (pick a folder)">↓ SVG</button>
+    <button id="exportPngBtn" class="tbtn" hidden title="Export this figure as a raster .png file (pick a folder)">↓ PNG</button>
+    <span class="spacer"></span>
+    <button id="insertBtn" class="tbtn primary" hidden title="Insert the diagram as a tikz code block at the cursor (same as Apply & insert)">✓ Insert into note</button>
+  </div>
+  <div id="formatBar" class="toolbar">
+    <button id="styleToggleBtn" class="tbtn ghost icon-only" title="Show the style panel — switches the right panel to the Inspector tab">▤</button>
+    <span class="dd" title="Object style — not wired yet (mockup placeholder)"><select id="objStyleDd" disabled><option>Default Shape</option><option>Network Device</option><option>Basic Shape</option><option>Label</option></select></span>
+    <span class="sep"></span>
+    <span class="dd" title="Label font family — applies to the selected element"><select id="labelFontDd" style="max-width:130px"><option value="">Default font</option><option value="sffamily">Sans (sffamily)</option><option value="rmfamily">Serif (rmfamily)</option><option value="ttfamily">Mono (ttfamily)</option></select></span>
+    <span class="dd" title="Label size — applies to the selected element"><select id="labelSizeDd" style="max-width:64px"><option value="">Default</option><option value="large">Large</option><option value="Large">Larger</option><option value="huge">Huge</option></select></span>
+    <button id="boldBtn" class="tbtn icon-only" title="Bold — applies to the selected element (same as Inspector → Font weight)"><b style="font-size:13px">B</b></button>
+    <button id="italicBtn" class="tbtn icon-only" title="Italic — applies to the selected element (same as Inspector → Font weight)"><i>I</i></button>
+    <button id="underlineBtn" class="tbtn icon-only" disabled title="Underline — not supported by the TikZ export model (mockup placeholder)"><u>U</u></button>
+    <span class="sep"></span>
+    <span class="color-btn" id="textColorBtn" title="Text color of the selected element (same as Inspector → Text color)"><span class="swatch" id="textColorSwatch" style="background:#e8eaed"></span><select id="fmtTextColor"></select></span>
+    <span class="color-btn inert" title="Fill color — not wired yet (mockup placeholder)"><span class="swatch" style="background:#2f6fed"></span><span class="hex">#2F6FED</span></span>
+    <span class="color-btn inert" title="Stroke color — not wired yet (mockup placeholder)"><span class="swatch" style="background:#f0b429"></span><span class="hex">#F0B429</span></span>
+    <span class="dd" title="Stroke width — not wired yet (mockup placeholder)"><select id="strokeWidthDd" disabled style="max-width:70px"><option>2 pt</option><option>1 pt</option><option>3 pt</option><option>4 pt</option></select></span>
+    <span class="sep"></span>
+    <button id="alignLeftBtn" class="tbtn icon-only" title="Align the selected element to the left edge of the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3v10M5 4h9M5 8h6M5 12h8"/></svg></button>
+    <button id="alignCenterHBtn" class="tbtn icon-only" title="Center the selected element horizontally on the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3v10M2 4h12M4 8h8M3 12h10"/></svg></button>
+    <button id="alignRightBtn" class="tbtn icon-only" title="Align the selected element to the right edge of the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 3v10M2 4h9M5 8h6M3 12h8"/></svg></button>
+    <button id="alignTopBtn" class="tbtn icon-only" title="Align the selected element to the top edge of the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 2h10M4 5v9M8 5v6M12 5v8"/></svg></button>
+    <button id="alignMiddleVBtn" class="tbtn icon-only" title="Center the selected element vertically on the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8h10M4 2v12M8 4v8M12 3v10"/></svg></button>
+    <span class="sep"></span>
+    <button id="bringFwdBtn" class="tbtn icon-only" title="Bring the selected element one step forward (draw on top)">↑</button>
+    <button id="sendBwdBtn" class="tbtn icon-only" title="Send the selected element one step backward">↓</button>
+    <span class="sep"></span>
+    <span class="color-btn inert" title="Canvas background — not wired yet (mockup placeholder)"><span class="swatch" style="background:#191b1f"></span><span class="hex">Canvas</span></span>
+    <span class="spacer"></span>
+    <button id="snapBtn" class="tbtn ghost active" title="Snap placements and drawn endpoints to the 0.25 cm grid — click to toggle">⊞ Snap</button>
+    <button id="gridBtn" class="tbtn ghost active" title="Show or hide the canvas grid">▦ Grid</button>
+  </div>
+  <div id="main">
+    <div id="leftPanel" class="panel">
+      <div class="panel-header"><span class="panel-title">Source</span><span><button id="srcCopyBtn" title="Copy the generated TikZ to the clipboard">⧉</button><button id="srcEditBtn" title="Edit the TikZ source — Ctrl+Enter applies, Esc cancels">✎ Edit</button><button class="panel-toggle" data-panel="leftPanel" title="Collapse / expand the Source panel">«</button></span></div>
+      <div class="panel-body">
+        <div id="sourceView"></div>
+      </div>
+    </div>
+    <div id="canvasWrap">
+      <svg id="canvas">
+        <g id="gridLayer"></g>
+        <g id="viewport">
+          <g id="edges"></g>
+          <g id="nodes"></g>
+        </g>
+        <g id="overlay"></g>
+      </svg>
+      <svg id="rulerTop"></svg>
+      <svg id="rulerLeft"></svg>
+      <div id="rulerCorner">cm</div>
+      <div id="mathLayer" style="position:absolute;inset:24px 0 0 24px;overflow:hidden;pointer-events:none;z-index:3"></div>
+      <div id="emptyState"><div>Pick an element from the library to start</div><div class="sub">Click a card to add it at the canvas center, or drag it onto the canvas. Double-click an element to rename it.</div></div>
+    </div>
+    <div id="rightPanel" class="panel">
+      <div class="panel-header">
+        <div class="rp-tabs">
+          <button class="rp-tab active" data-tab="library">Library</button>
+          <button class="rp-tab" data-tab="inspector">Inspector</button>
+        </div>
+        <span class="lib-head-tools">
+          <button id="libImportBtn" title="Import SVG files or a folder of SVGs into a library — they stay here between canvas opens">＋ Import</button>
+          <button class="panel-toggle" data-panel="rightPanel" title="Collapse / expand the Library/Inspector panel">»</button>
+        </span>
+      </div>
+      <div class="panel-body">
+        <div id="libSearchRow"><input id="libSearch" type="text" placeholder="Search library…" spellcheck="false" autocomplete="off"></div>
+        <div id="libImportBar" hidden>
+          <div class="import-hint" id="importHint"></div>
+          <div class="import-row">
+            <input id="importNameInput" type="text" placeholder="Library name — leave empty to use “Ungrouped”" maxlength="120" spellcheck="false" autocomplete="off">
+            <button id="importFolderBtn" class="mini-btn" title="Pick a folder and import every SVG inside it">📁 Import folder…</button>
+            <button id="importFilesBtn" class="mini-btn" title="Pick individual SVG files">📄 Import files…</button>
+            <button id="importCancelBtn" class="mini-btn" title="Close the import bar">Cancel</button>
+          </div>
+        </div>
+        <div id="libraryWrap">
+          <div class="lib-section"><div class="section-title">Network</div><div class="lib-grid">${networkCards}</div></div>
+          <div class="lib-section"><div class="section-title">Basic</div><div class="lib-grid">${basicCards}</div></div>
+        </div>
+        <div id="inspectorBody" hidden></div>
+      </div>
+    </div>
+  </div>
+  <div id="footer">
+    <div class="status">
+      <span id="lnCol">Ln 1, Col 1</span>
+      <span>UTF-8</span>
+      <span>TikZ source</span>
+      <span id="footerZoom">100%</span>
+      <span class="fsep"></span>
+      <span id="stMode"></span>
+      <span id="stSel"></span>
+      <span id="stEl"></span>
+      <span id="stPerf"></span>
+      <span id="stHint"></span>
+    </div>
+    <div class="status">
+      <span id="stBuild">${BUILD_TAG}</span>
+      <span id="stOk">✓ OK</span>
+    </div>
+  </div>
+  <div id="helpOverlay" hidden>
+    <div class="help-panel">
+      <div class="help-head"><span>TikZ Canvas — Help</span><button id="helpCloseBtn" title="Close help (Esc)">✕</button></div>
+      <div class="help-body">
+        <div class="help-article" id="help-getting-started">
+          <h3>Getting started</h3>
+          <p>Pick an element from the <b>Library</b> (right panel) — click a card to place it at the canvas center, or drag it onto the canvas. Draw connectors and strokes with the toolbar tools. When you are done, press <b>✓ Apply &amp; insert</b> (top right) to write the diagram back into your note as a <b>tikz</b> code block.</p>
+        </div>
+        <div class="help-article" id="help-canvas">
+          <h3>Canvas</h3>
+          <ul>
+            <li><b>Select</b> — click an element to select it; drag to move; drag the handles to resize, the round handle to rotate.</li>
+            <li><b>Rename</b> — <b>double-click an element</b> and type a new name; <kbd>Enter</kbd> applies, <kbd>Esc</kbd> cancels.</li>
+            <li><b>Duplicate</b> — <kbd>Ctrl</kbd>+<kbd>D</kbd>. <b>Delete</b> — <kbd>Del</kbd>/<kbd>Backspace</kbd>. Nudge with arrow keys (<kbd>Shift</kbd> = 10 px).</li>
+            <li><b>Zoom</b> — mouse wheel over the canvas, or the −/+/Fit/100% buttons. <b>Pan</b> — hold <kbd>Space</kbd> and drag, or drag with the middle mouse button.</li>
+            <li><b>Draw</b> — Line/Arrow/Curve: drag on the canvas; endpoints snap to element boundaries. Text: click, then type. Links: drag from a source element to a target.</li>
+            <li><b>⊞ Snap</b> — placements and drawn endpoints align to the 0.25 cm grid. <b>▦ Grid</b> — shows/hides the grid.</li>
+          </ul>
+        </div>
+        <div class="help-article" id="help-source">
+          <h3>Source code panel</h3>
+          <p>The left panel shows the exact TikZ source that Apply will insert. It is <b>read-only</b> until you press the <b>✎</b> button in its header — then you can edit the code directly. <kbd>Ctrl</kbd>+<kbd>Enter</kbd> applies your edit back onto the canvas, <kbd>Esc</kbd> discards it. Hand-written TikZ must parse as canvas elements (shapes, links, text); anything the canvas cannot represent is kept verbatim on that element.</p>
+        </div>
+        <div class="help-article" id="help-library">
+          <h3>Library &amp; import</h3>
+          <ul>
+            <li><b>Search</b> — the box above the cards filters both built-in and imported elements.</li>
+            <li><b>＋ Import</b> — import SVG files or a whole folder as a reusable library. Leave the name empty to file them under <b>Ungrouped</b>.</li>
+            <li><b>Sections</b> — click a section title to collapse/expand it. Imported libraries can be renamed with the <b>✎</b> next to their title (the Ungrouped bucket keeps its name).</li>
+            <li>Imported SVGs are placed as borderless icons on the canvas; the exported TikZ shows a labelled placeholder box for them (SVG cannot be embedded in TikZ).</li>
+          </ul>
+        </div>
+        <div class="help-article" id="help-export">
+          <h3>Export (File menu)</h3>
+          <ul>
+            <li><b>TikZ</b> — copies the generated source to the clipboard; paste it into any TikZ renderer.</li>
+            <li><b>SVG / PNG</b> — compiles the current figure and saves a vector .svg or a 300 dpi .png into a folder you pick.</li>
+          </ul>
+        </div>
+        <div class="help-article" id="help-format">
+          <h3>Formatting row</h3>
+          <p><b>B</b>/<b>I</b> toggle bold/italic on the selected element (mutually exclusive — the TikZ model stores one font weight). The <b>text color</b> chip sets the label color of the selection (named TikZ colors, same list as the Inspector). <b>▤</b> opens the Inspector tab; <b>▦ Grid</b> toggles the grid. The remaining controls (object style, font/size, underline, fill/stroke, alignment, layer order, canvas background) are placeholders for a future version.</p>
+        </div>
+        <div class="help-article" id="help-shortcuts">
+          <h3>Keyboard shortcuts</h3>
+          <ul>
+            <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> — undo / redo</li>
+            <li><kbd>Ctrl</kbd>+<kbd>D</kbd> — duplicate · <kbd>Del</kbd> — delete · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> — apply source edit</li>
+            <li><kbd>Esc</kbd> — cancel the current gesture / close menus &amp; dialogs</li>
+            <li><kbd>Space</kbd> + drag — pan · mouse wheel — zoom · arrows — nudge</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+  <form name="tikzcanvas"><input type="hidden" name="canvasState" id="canvasState" /><input type="hidden" name="canvasCancel" id="canvasCancel" value="" /></form>
   <script>window.__TIKZ_INIT__=${initJson};</script>
-  <script>${inlineSvgDefs()}</script>
 </body></html>`;
 }
 
-function inlineSvgDefs(): string {
-	// arrow marker + grid helper injected fresh per open
-	return `(function(){var svg=document.getElementById('canvas');var defs=document.createElementNS('http://www.w3.org/2000/svg','defs');
-var m=document.createElementNS('http://www.w3.org/2000/svg','marker');m.setAttribute('id','arrow');m.setAttribute('markerWidth','8');m.setAttribute('markerHeight','8');m.setAttribute('refX','6');m.setAttribute('refY','3');m.setAttribute('orient','auto');m.setAttribute('class','glyph-fg');
-var p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d','M0,0 L6,3 L0,6 z');var c=getComputedStyle(document.body).getPropertyValue('--joplin-color')||'#333';p.setAttribute('fill',c.trim()||'#333');m.appendChild(p);defs.appendChild(m);svg.appendChild(defs);
-drawGrid();
-function drawGrid(){var g=document.getElementById('gridLayer')||svg;for(var x=45;x<1000;x+=45){var l=document.createElementNS('http://www.w3.org/2000/svg','line');l.setAttribute('x1',x);l.setAttribute('y1',0);l.setAttribute('x2',x);l.setAttribute('y2',640);g.appendChild(l);}for(var y=45;y<640;y+=45){var l2=document.createElementNS('http://www.w3.org/2000/svg','line');l2.setAttribute('x1',0);l2.setAttribute('y1',y);l2.setAttribute('x2',1000);l2.setAttribute('y2',y);g.appendChild(l2);}}
-})();`;
+function miniGlyph(type: string, color: string): string {
+	let inner: string;
+	switch (type) {
+		case 'router': inner = `<ellipse cx="6" cy="4" rx="5" ry="2" fill="#222"/><rect x="1" y="4" width="10" height="4" fill="#222"/><ellipse cx="6" cy="8" rx="5" ry="2" fill="#222"/>`; break;
+		case 'switch': inner = `<rect x="1" y="3" width="10" height="6" fill="#222"/>`; break;
+		case 'firewall': inner = `<rect x="3" y="1" width="6" height="10" fill="none" stroke="#222"/><path d="M3,4.3 H9 M3,7.6 H9 M6,1 V4.3 M4.5,4.3 V7.6 M7.5,4.3 V7.6 M6,7.6 V11" stroke="#222" stroke-width="0.7" fill="none"/>`; break;
+		case 'server': inner = `<rect x="3" y="1" width="6" height="10" fill="#222"/>`; break;
+		case 'host': inner = `<rect x="1" y="4" width="8" height="5" fill="#222"/><polygon points="1,4 3,2 11,2 9,4" fill="#222"/><polygon points="9,4 11,2 11,7 9,9" fill="#222"/>`; break;
+		case 'cloud': inner = `<ellipse cx="6" cy="6" rx="6" ry="4" fill="none" stroke="#222"/>`; break;
+		case 'box': inner = `<rect x="1" y="2" width="10" height="8" fill="none" stroke="#222"/>`; break;
+		case 'circle': inner = `<circle cx="6" cy="6" r="5" fill="${color}" stroke="#333"/>`; break;
+		case 'diamond': inner = `<polygon points="6,1 11,6 6,11 1,6" fill="${color}" stroke="#333"/>`; break;
+		case 'arrow': inner = `<path d="M1,6 H10 M7,3 L10,6 L7,9" fill="none" stroke="#333"/>`; break;
+		case 'bentarrow': inner = `<path d="M2,10 V4 H9 M7,2 L10,4 L7,6" fill="none" stroke="#333"/>`; break;
+		case 'text': inner = `<text x="3" y="10" font-size="10" fill="#333" stroke="none">T</text>`; break;
+		case 'link': inner = `<line x1="1" y1="6" x2="11" y2="6" stroke="#333" stroke-width="1.4"/>`; break;
+		case 'bgp': inner = `<line x1="1" y1="6" x2="11" y2="6" stroke="#333" stroke-width="1.4" stroke-dasharray="3 2"/>`; break;
+		default: inner = `<rect x="1" y="2" width="10" height="8" fill="${color}" stroke="#333"/>`;
+	}
+	return `<svg width="14" height="14" viewBox="0 0 12 12">${inner}</svg>`;
 }
 
-function miniGlyph(type: string, color: string): string {
-	const rect = `<circle cx="6" cy="6" r="5" fill="${color}" stroke="#333"/>`;
-	const switchGlyph = `<rect x="1" y="1" width="10" height="10" fill="${color}" stroke="#333"/>`;
-	const cloudGlyph = `<ellipse cx="6" cy="6" rx="6" ry="4" fill="${color}" stroke="#333"/>`;
-	const rectGlyph = `<rect x="1" y="2" width="10" height="8" fill="${color}" stroke="#333"/>`;
-	switch (type) {
-		case 'router': return `<svg width="14" height="14" viewBox="0 0 12 12">${rect}</svg>`;
-		case 'switch': return `<svg width="14" height="14" viewBox="0 0 12 12">${switchGlyph}</svg>`;
-		case 'cloud': return `<svg width="14" height="14" viewBox="0 0 12 12">${cloudGlyph}</svg>`;
-		default: return `<svg width="14" height="14" viewBox="0 0 12 12">${rectGlyph}</svg>`;
-	}
+/** Legacy single-figure state the webview hands back. */
+interface CanvasReturnState {
+	model: CanvasModel;
+	editingBlock: boolean;
+}
+
+/** Phase 8c multi-figure state: one entry per tab, in tab order. */
+interface FigureState {
+	model: CanvasModel;
+	dirty: boolean;
+}
+interface CanvasReturnV2 {
+	v: 2;
+	active: number;
+	figures: FigureState[];
 }
 
 // Base64/UTF-8 round-trip helpers (the webview uses the same).
-function decodeModel(b64: string): CanvasModel {
+function decodeState(b64: string): { v2?: CanvasReturnV2; legacy?: CanvasReturnState } {
 	const json = decodeURIComponent(escape(atob(b64)));
-	return JSON.parse(json);
+	const parsed = JSON.parse(json);
+	if (parsed && parsed.v === 2 && Array.isArray(parsed.figures)) return { v2: parsed as CanvasReturnV2 };
+	// Back-compat: the old single-model wrapper (or a bare model).
+	const legacy: CanvasReturnState = (parsed && Array.isArray(parsed.nodes) && Array.isArray(parsed.edges))
+		? { model: parsed as CanvasModel, editingBlock: false }
+		: (parsed as CanvasReturnState);
+	return { legacy };
+}
+
+/**
+ * Edit that replaces a block's TikZ interior with `code`, or null when the
+ * interior is already exactly `code` (nothing to change).
+ */
+function replaceBlockInterior(
+	doc: string,
+	b: import('./tikzBlocks').TikzBlock,
+	code: string,
+): { from: number; to: number; insert: string } | null {
+	// interior of the block: after the opening fence line, before the closing fence line
+	const openEnd = doc.indexOf('\n', b.start);
+	const interiorStart = openEnd >= 0 ? openEnd + 1 : b.start;
+	const closingLineEnd = b.end - 1; // closing fence line minus trailing newline
+	let closeStart = closingLineEnd;
+	while (closeStart > interiorStart && doc[closeStart - 1] !== '\n') closeStart--;
+	if (closeStart > interiorStart) {
+		if (doc.slice(interiorStart, closeStart - 1) === code) return null; // unchanged — no edit
+		return { from: interiorStart, to: closeStart - 1, insert: code };
+	}
+	return { from: b.end, to: b.end, insert: `\n${code.replace(/\\begin\{tikzpicture\}/, '')}\n` };
 }
 
 async function getEditorStateForCanvas(): Promise<{ doc: string; cursor: number; blocks: import('./tikzBlocks').TikzBlock[] }> {
@@ -139,59 +679,214 @@ async function getEditorStateForCanvas(): Promise<{ doc: string; cursor: number;
 	return { doc: state.doc, cursor: state.cursor, blocks: findTikzBlocks(state.doc) };
 }
 
-export async function openTikzCanvas(): Promise<CanvasEdits | null> {
+/**
+ * Reply to a `tikzCanvas:exportImage` request from the view (phase 8d).
+ */
+export type FigureExportResult =
+	| { ok: true; filePath: string }
+	| { ok: false; cancelled?: boolean; error?: string };
+
+/** Supplied by index.ts (owns the shared CompilerService). */
+export type ExportFigure = (
+	label: string,
+	model: CanvasModel,
+	format: 'svg' | 'png',
+) => Promise<FigureExportResult>;
+
+/** One import attempt in the dialog — the plugin owns the file picker. */
+export interface ImportSvgsResponse {
+	ok: boolean;
+	cancelled?: boolean;
+	error?: string;
+	libraries?: SvgsLibrary['libraries'];
+	added?: number;
+	skipped?: number;
+	/** The library the items were added to (for the toast). */
+	library?: { id: string; name: string } | null;
+}
+
+export type ImportSvgs = (mode: 'file' | 'folder', libraryName: string | null) => Promise<ImportSvgsResponse>;
+
+export interface RenameLibraryResponse {
+	ok: boolean;
+	error?: string;
+	libraries?: SvgsLibrary['libraries'];
+}
+
+export type RenameLibrary = (id: string, name: string) => Promise<RenameLibraryResponse>;
+
+/**
+ * Opens the visual editor. `renderPreview` and `exportFigure` are supplied by
+ * index.ts, which owns the shared CompilerService.
+ */
+export async function openTikzCanvas(
+	renderPreview?: (item: LibraryItem) => Promise<string | null>,
+	exportFigure?: ExportFigure,
+	libraries?: SvgsLibrary['libraries'],
+	importSvgs?: ImportSvgs,
+	renameLibrary?: RenameLibrary,
+): Promise<CanvasEdits | null> {
 	if (canvasBusy) {
 		throw new CompileError('TikZ Canvas: already opening — wait for the dialog to close and try again.');
 	}
 	canvasBusy = true;
 	try {
-		return await openTikzCanvasInner();
+		return await openTikzCanvasInner(renderPreview, exportFigure, libraries, importSvgs, renameLibrary);
 	} finally {
 		canvasBusy = false;
 	}
 }
 
-async function openTikzCanvasInner(): Promise<CanvasEdits | null> {
+async function openTikzCanvasInner(
+	renderPreview?: (item: LibraryItem) => Promise<string | null>,
+	exportFigure?: ExportFigure,
+	libraries?: SvgsLibrary['libraries'],
+	importSvgs?: ImportSvgs,
+	renameLibrary?: RenameLibrary,
+): Promise<CanvasEdits | null> {
 	const { doc, cursor, blocks } = await getEditorStateForCanvas();
 
-	// The block under the cursor, if any; otherwise we'll insert a new one.
-	let targetIndex = -1;
-	for (let i = 0; i < blocks.length; i++) {
-		const b = blocks[i];
-		if (cursor >= b.start && cursor <= b.end) { targetIndex = i; break; }
-	}
+	// The block under the cursor, if any. It is OFFERED to the user (via a
+	// "Load it" banner in the dialog) but never forced: the canvas always
+	// opens as a new, empty diagram, and only loads the block when the user
+	// explicitly asks. Applying then replaces that block; otherwise a new
+	// block is inserted.
+	// Figure tabs (phase 8c): every tikz block WITH a canvas model becomes a
+	// tab. A hand-written block under the cursor also opens as a (warned) tab
+	// so it can be taken over — but untouched figures are never rewritten.
+	const figures: Array<{ label: string; model: CanvasModel; hadModel: boolean; targetBlock: number }> = [];
+	let initialTab = 0;
+	blocks.forEach((b, i) => {
+		const inCursor = cursor >= b.start && cursor <= b.end;
+		const m = parseCanvasModel(b.content);
+		if (m || inCursor) {
+			figures.push({
+				label: 'Fig ' + (i + 1),
+				model: m || { nodes: [], edges: [] },
+				hadModel: !!m,
+				targetBlock: i,
+			});
+			if (inCursor) initialTab = figures.length - 1;
+		}
+	});
 
-	let model: CanvasModel | null = null;
-	let hadModel = false;
-	let isNew = false;
-
-	if (targetIndex >= 0) {
-		model = parseCanvasModel(blocks[targetIndex].content);
-		hadModel = !!model;
-		if (!model) model = { nodes: [], edges: [] };
-	} else {
-		isNew = true;
-		model = { nodes: [], edges: [] };
+	// Live library previews, compiled through the shared renderer (disk-cached
+	// by the caller, so this is only slow the first time). Serialized through
+	// the renderer's single-flight queue; failures degrade to placeholders.
+	const previews: Record<string, string | null> = {};
+	if (renderPreview) {
+		for (const item of CANVAS_LIBRARY) {
+			previews[item.id] = await renderPreview(item);
+		}
 	}
 
 	// Reuse the session dialog (see ensureCanvasDialog). The content is
 	// re-set on every open, so a stale page from a previous session can never
 	// be shown.
 	const handle = await ensureCanvasDialog();
-	const initJson = JSON.stringify({ model, isNew, hadModel });
-	await joplin.views.dialogs.setHtml(handle, buildHtml(initJson));
+	// isNew: the note has no figure tabs at all — the dialog is "a new diagram
+	// at the cursor" (the view then shows its single auto-created tab as such).
+	const initJson = JSON.stringify({ figures, initialTab, isNew: figures.length === 0, libraries: libraries || [] });
+	await joplin.views.dialogs.setHtml(handle, buildHtml(initJson, previews));
+
+	// Reliable init + trace channel. The inline __TIKZ_INIT__ <script> in the
+	// HTML never executes (Joplin injects the dialog HTML via innerHTML,
+	// which inert-scripts it), so the webview ASKS for its init payload over
+	// webviewApi.postMessage instead, and posts trace lines back the same way.
+	await initDebugLog();
+	try {
+		await (joplin.views.panels as any).onMessage(handle, async (message: any) => {
+			if (!message || typeof message !== 'object') return undefined;
+			if (message.type === 'tikzCanvas:getInit') {
+				return { figures, initialTab, isNew: figures.length === 0, build: BUILD_TAG, libraries: libraries || [] };
+			}
+			if (message.type === 'tikzCanvas:hideDialogButtons') {
+				// The native bar is empty while the user edits: no button, no
+				// margin strip. The close mechanism is restored on demand
+				// (see restoreDialogButtons) because Joplin can only close a
+				// dialog through a submit-id button in this list.
+				await joplin.views.dialogs.setButtons(handle, []);
+				return { ok: true };
+			}
+			if (message.type === 'tikzCanvas:restoreDialogButtons') {
+				await joplin.views.dialogs.setButtons(handle, [{ id: 'submit', title: ' ' }]);
+				return { ok: true };
+			}
+			if (message.type === 'tikzCanvas:exportImage') {
+				if (typeof exportFigure !== 'function') return { ok: false, error: 'export is unavailable' };
+				try {
+					const format = message.format === 'png' ? 'png' : 'svg';
+					return await exportFigure(String(message.label || 'figure'), message.model as CanvasModel, format);
+				} catch (err) {
+					return { ok: false, error: (err as Error).message };
+				}
+			}
+			if (message.type === 'tikzCanvas:import') {
+				if (typeof importSvgs !== 'function') return { ok: false, error: 'import is unavailable' };
+				try {
+					const mode = message.mode === 'folder' ? 'folder' : 'file';
+					const name = typeof message.libraryName === 'string' && message.libraryName.trim() ? message.libraryName.trim() : null;
+					return await importSvgs(mode, name);
+				} catch (err) {
+					return { ok: false, error: (err as Error).message };
+				}
+			}
+			if (message.type === 'tikzCanvas:renameLibrary') {
+				if (typeof renameLibrary !== 'function') return { ok: false, error: 'library rename is unavailable' };
+				try {
+					return await renameLibrary(String(message.id || ''), String(message.name || ''));
+				} catch (err) {
+					return { ok: false, error: (err as Error).message };
+				}
+			}
+			if (message.type === 'tikzCanvas:log') {
+				debugLog(`[view] ${String(message.msg)}`);
+				return undefined;
+			}
+			return undefined;
+		});
+		debugLog(`openTikzCanvas: onMessage registered (${BUILD_TAG}, ${figures.length} figure tab(s))`);
+	} catch (err) {
+		debugLog(`openTikzCanvas: onMessage registration failed: ${(err as Error).message}`);
+	}
+	// The id must be one of Joplin's submit ids (ok/yes/confirm/submit) so the
+	// in-canvas "Insert into note" button can trigger the same flow via a form
+	// submit (UserWebviewIndex forwards it to the submit button).
+	// Apply & Cancel moved into the dialog's own top bar (phase 10). Joplin's
+	// native button bar still hosts invisible one-space-titled buttons: the
+	// in-canvas Apply/Cancel submit the form, which Joplin forwards to the
+	// submit button (findSubmitButton needs the id present), and a bare-id
+	// button would otherwise render its raw id as the label. Escape still
+	// cancels (the cancel entry keeps the Dialog's onCancel wired).
+	// The in-canvas Apply/Cancel buttons (top bar) submit the form, which
+	// Joplin forwards to the submit button — the dialog API has no close
+	// method, so a submit-id button MUST exist in the list or the dialog can
+	// never close. One blank-titled forwarder is the least visible form that
+	// keeps that mechanism alive (a bare id would render as the label).
+	// Boot-time forwarder: the form-forwarding close mechanism needs a
+	// submit-id button in this list. The view hides it (live setButtons([])
+	// right after boot) and restores it only for the Apply/Cancel handshake.
 	await joplin.views.dialogs.setButtons(handle, [
-		{ id: 'apply', title: 'Apply & insert' },
-		{ id: 'cancel', title: 'Cancel' },
+		{ id: 'submit', title: ' ' },
 	]);
+	// KaTeX renders $$…$$ math labels on the canvas (js + css + the woff/woff2/
+	// ttf fonts it references, all shipped as plugin assets).
+	await joplin.views.dialogs.addScript(handle, './katex.min.css');
+	await joplin.views.dialogs.addScript(handle, './katex.min.js');
 	await joplin.views.dialogs.addScript(handle, './canvasView.js');
-	await joplin.views.dialogs.setFitToContent(handle, true);
+	// fitToContent=false gives the editor the full-size dialog (90vw × 90vh in
+	// current Joplin — see user-webview-dialog.scss), instead of a dialog
+	// shrunk to the content size.
+	await joplin.views.dialogs.setFitToContent(handle, false);
 
 	const result = await joplin.views.dialogs.open(handle);
 	if (!result || result.id === 'cancel') return null;
 
 	// Extract the hidden model from formData (defensive against shape variations).
 	const fd = result.formData || {};
+	// The in-canvas Cancel button (top bar) submits the form with this flag set;
+	// treat it exactly like Joplin's native Cancel button.
+	if (String(deepFindFormValue(fd, 'canvasCancel') || '') === '1') return null;
 	let b64 = fd?.canvasState ?? fd?.tikzcanvas?.canvasState;
 	if (typeof b64 !== 'string' || !b64) {
 		// fallback: search any nested value
@@ -199,27 +894,39 @@ async function openTikzCanvasInner(): Promise<CanvasEdits | null> {
 	}
 	if (!b64) throw new CompileError('TikZ Renderer: the canvas returned no model. Please retry.');
 
-	const edited = decodeModel(b64);
-	const code = generateTikz(edited);
-
-	// Compute the edit that replaces (or inserts) the block's content.
+	const state = decodeState(b64);
 	let edits: Array<{ from: number; to: number; insert: string }> = [];
-	if (targetIndex >= 0) {
-		const b = blocks[targetIndex];
-		// interior of the block: after the opening fence line, before the closing fence line
-		const openEnd = doc.indexOf('\n', b.start);
-		const interiorStart = openEnd >= 0 ? openEnd + 1 : b.start;
-		const closingLineEnd = b.end - 1; // closing fence line minus trailing newline
-		let closeStart = closingLineEnd;
-		while (closeStart > interiorStart && doc[closeStart - 1] !== '\n') closeStart--;
-		if (closeStart > interiorStart) {
-			edits.push({ from: interiorStart, to: closeStart - 1, insert: code });
-		} else {
-			edits.push({ from: b.end, to: b.end, insert: `\n${code.replace(/\\begin\{tikzpicture\}/, '')}\n` });
+
+	if (state.v2) {
+		// Phase 8c multi-figure: existing tabs replace their block ONLY when
+		// changed (dirty); "+" tabs insert a fresh fenced block after the last
+		// tikz block in the note (or at the cursor if there is none).
+		for (let i = 0; i < state.v2.figures.length; i++) {
+			const fig = state.v2.figures[i];
+			if (i < figures.length) {
+				if (!fig.dirty) continue;
+				const e = replaceBlockInterior(doc, blocks[figures[i].targetBlock], generateTikz(fig.model));
+				if (e) edits.push(e);
+			} else if (fig.model.nodes.length || fig.model.edges.length) {
+				const at = blocks.length ? blocks[blocks.length - 1].end : cursor;
+				edits.push({ from: at, to: at, insert: `\n\n\`\`\`tikz\n${generateTikz(fig.model)}\n\`\`\`\n` });
+			}
 		}
 	} else {
-		// insert a fresh fenced block at the cursor
-		edits.push({ from: cursor, to: cursor, insert: `\n\n\`\`\`tikz\n${code}\n\`\`\`\n` });
+		// Legacy single-figure state (older dialog pages / harness fallbacks).
+		const edited = state.legacy!;
+		let targetIndex = -1;
+		for (let i = 0; i < blocks.length; i++) {
+			if (cursor >= blocks[i].start && cursor <= blocks[i].end) { targetIndex = i; break; }
+		}
+		const code = generateTikz(edited.model);
+		if (edited.editingBlock && targetIndex >= 0) {
+			const e = replaceBlockInterior(doc, blocks[targetIndex], code);
+			if (e) edits.push(e);
+		} else {
+			const at = targetIndex >= 0 ? blocks[targetIndex].end : cursor;
+			edits.push({ from: at, to: at, insert: `\n\n\`\`\`tikz\n${code}\n\`\`\`\n` });
+		}
 	}
 
 	// Return the edits to the caller (index.ts), which applies them and

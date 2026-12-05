@@ -1,77 +1,401 @@
 // TikZ Canvas — visual diagram editor running inside the plugin's Joplin
-// dialog webview. Plain JS + SVG, no dependencies.
+// dialog webview. Plain JS + SVG; the shared TikZ generator comes from
+// tikzGen.ts (bundled in by webpack), so the Source panel always shows
+// exactly the code that Apply will insert.
 //
 // The plugin embeds initial state in the page as window.__TIKZ_INIT__ =
 //   { model: {nodes, edges}, isNew: bool, hadModel: bool }
 // and reads the edited model back from a hidden form field (name
 // "canvasState", base64-encoded JSON) via the dialog's formData mechanism.
+//
+// View model: all diagram content is drawn in WORLD pixels
+// (1 cm = PX_PER_CM world px, y flipped vs TikZ) inside one #viewport <g>.
+// Pan and zoom only change that group's transform (translate + scale), so
+// the rendering stays fully vector and crisp at any zoom. The selection
+// overlay (bounding box, handles) lives OUTSIDE the viewport in screen
+// space so handles keep a constant pixel size at every zoom.
+//
+// Element transform convention (matches the TikZ export): a node is drawn
+// at the glyph origin, then scaled, then rotated, then shifted — i.e.
+// screen = view · shift · rotate(-θ) · scale · glyph. TikZ rotation θ is
+// counterclockwise in y-up coordinates, which is -θ in y-down screen
+// coordinates (SVG rotate(-θ)).
+//
+// Drag performance rule: while an element is being moved/resized/rotated we
+// only patch its transform attribute plus the dependent layers (edges,
+// overlay, source, inspector) — a full re-render happens on pointer-up.
 
 (function () {
 	'use strict';
 
-	var init = window.__TIKZ_INIT__ || { model: { nodes: [], edges: [] }, isNew: true, hadModel: false };
-	var model = {
-		nodes: (init.model.nodes || []).map(function (n) { return { id: n.id, type: n.type, x: n.x, y: n.y, label: n.label || '' }; }),
-		edges: (init.model.edges || []).map(function (e) { return { from: e.from, to: e.to, label: e.label || '', dashed: !!e.dashed }; }),
-	};
+	// Explicit .ts extension: webpack resolves it fine, and it keeps the view
+	// loadable from Node-based test harnesses (plain './tikzGen' is not).
+	var tikzGen = require('./tikzGen.ts');
+	var canvasHistory = require('./canvasHistory');
 
-	var SCALE = 45; // px per cm
+	var DEFAULT_INIT = { model: { nodes: [], edges: [] }, isNew: true, hadModel: false };
+
+	// Trace lines go to the plugin's debug.log via webviewApi.postMessage.
+	// Must NEVER break the view (e.g. in the standalone test harness).
+	function trace(msg) {
+		try {
+			if (window.webviewApi && typeof window.webviewApi.postMessage === 'function') {
+				var p = window.webviewApi.postMessage({ type: 'tikzCanvas:log', msg: String(msg) });
+				if (p && typeof p.catch === 'function') p.catch(function () {});
+			}
+		} catch (e) { /* ignore */ }
+	}
+
+	function start(init) {
+	var first = (init.figures && init.figures[0] && init.figures[0].model) || init.model;
+	trace('boot: init nodes=' + ((first && first.nodes) || []).length + ' edges=' + ((first && first.edges) || []).length +
+		' figures=' + ((init.figures && init.figures.length) || (init.model ? 1 : 0)) +
+		' isNew=' + init.isNew + ' hadModel=' + init.hadModel + ' build=' + (init.build || 'unknown'));
+
+	function mapNode(n) {
+		var m = {
+			id: n.id, type: n.type, x: n.x, y: n.y, label: n.label || '',
+			scaleX: n.scaleX || 1, scaleY: n.scaleY || 1, rotation: n.rotation || 0,
+			snippet: n.snippet || undefined,
+		};
+		passStyle(m, n); // Inspector v2 style fields (phase 8a)
+		if (n.pts) m.pts = n.pts.map(function (p) { return [p[0], p[1]]; }); // stroke geometry (phase 8b)
+		if (n.imageId) m.imageId = n.imageId; // imported SVG asset (phase 9)
+		return m;
+	}
+
+	function passStyle(dst, src) {
+		for (var i = 0; i < tikzGen.STYLE_KEYS.length; i++) {
+			var k = tikzGen.STYLE_KEYS[i];
+			if (src[k] !== undefined) dst[k] = src[k];
+		}
+	}
+
+	// The node's style fields as a plain object (stable key order — used for
+	// change detection in the snippet editor).
+	function styleFields(n) {
+		var o = {};
+		for (var i = 0; i < tikzGen.STYLE_KEYS.length; i++) {
+			var k = tikzGen.STYLE_KEYS[i];
+			if (n[k] !== undefined) o[k] = n[k];
+		}
+		return o;
+	}
+
+	// ---------- figures (phase 8c): one tab per diagram in the note ----------
+	// Each figure owns its model, undo/redo history and view state (pan/zoom/
+	// selection). The closure vars `model` and `history` below always alias
+	// the ACTIVE figure's slot, so no other code needs to know about tabs.
+	function makeFigure(label, hadModel, m) {
+		return {
+			label: label,
+			hadModel: !!hadModel,
+			model: {
+				nodes: ((m && m.nodes) || []).map(mapNode),
+				edges: ((m && m.edges) || []).map(function (e) { return { from: e.from, to: e.to, label: e.label || '', dashed: !!e.dashed }; }),
+			},
+			history: canvasHistory.createHistory(200),
+			panX: 0, panY: 0, zoom: 1, selected: null,
+			dirty: false, fitted: false,
+		};
+	}
+
+	// Imported SVG libraries (phase 9) — plain data, resolved by id on render.
+	function normalizeLibraries(raw) {
+		if (!Array.isArray(raw)) return [];
+		return raw.map(function (l) {
+			if (!l || typeof l !== 'object') return null;
+			var items = Array.isArray(l.items) ? l.items.filter(function (i) { return i && typeof i.id === 'string' && typeof i.src === 'string'; }).map(function (i) {
+				return { id: i.id, label: typeof i.label === 'string' && i.label ? i.label : i.id, src: i.src };
+			}) : [];
+			return {
+				id: typeof l.id === 'string' && l.id ? l.id : ('lib-' + items.length + '-' + String(items[0] && items[0].id || Math.random().toString(36).slice(2, 8))),
+				name: typeof l.name === 'string' && l.name ? l.name : 'Ungrouped',
+				items: items,
+			};
+		}).filter(Boolean);
+	}
+	var importedLibraries = normalizeLibraries(init.libraries);
+
+	var figures = (init.figures && init.figures.length)
+		? init.figures.map(function (f) { return makeFigure(f.label || 'Figure', f.hadModel, f.model); })
+		: [makeFigure('Figure', init.hadModel, init.model)]; // legacy single-figure init
+	if (!figures.length) figures.push(makeFigure('New', false, null));
+	var initialFigCount = figures.length;
+	var activeFig = Math.max(0, Math.min(init.initialTab || 0, figures.length - 1));
+
+	// ---------- undo / redo (phase 7) ----------
+	// One history entry per user operation: add, move, resize, rotate, nudge,
+	// delete, duplicate, label edit, snippet edit, source commit, edge create.
+	// Each snapshot is a deep copy of {nodes, edges, selected} taken BEFORE the
+	// mutation it describes. Undo/redo restore a whole snapshot and re-render,
+	// so canvas, Inspector and Source (all derived from `model` on every
+	// render) can never desync. History is per-figure (phase 8c).
+	var model = figures[activeFig].model;
+	var history = figures[activeFig].history;
+
+	function snapshot() {
+		return JSON.parse(JSON.stringify({
+			nodes: model.nodes, edges: model.edges, selected: selected,
+			selectedMulti: selectedMulti.slice(),
+		}));
+	}
+
+	// Record one undo step. `preSnap` is the state captured before the
+	// mutation; when omitted the current (not-yet-mutated) state is used.
+	function recordStep(preSnap) {
+		history.push(preSnap || snapshot());
+		figures[activeFig].dirty = true; // phase 8c: Apply only writes changed figures
+		updateHistoryButtons();
+	}
+
+	function applySnapshot(snap) {
+		model.nodes = snap.nodes || [];
+		model.edges = snap.edges || [];
+		selected = null;
+		if (snap.selected && snap.selected.kind === 'node' && nodeById(snap.selected.id)) {
+			selected = { kind: 'node', id: snap.selected.id };
+		} else if (snap.selected && snap.selected.kind === 'edge' && model.edges[snap.selected.index]) {
+			selected = { kind: 'edge', index: snap.selected.index };
+		}
+		selectedMulti = (snap.selectedMulti || []).filter(function (id) {
+			return nodeById(id);
+		});
+		edgeSource = null; connectDrag = null; dragOp = null;
+		render();
+	}
+
+	function closeTransientEditors() {
+		if (snippetTimer) { clearTimeout(snippetTimer); snippetTimer = null; }
+		closeLabelEdit(false);
+		endSourceEdit();
+	}
+
+	function doUndo() {
+		if (!history.canUndo()) return;
+		if (dragOp || connectDrag || panning) return; // never undo mid-gesture
+		closeTransientEditors();
+		var prev = history.popUndo();
+		history.stashRedo(snapshot());
+		applySnapshot(prev);
+	}
+
+	function doRedo() {
+		if (!history.canRedo()) return;
+		if (dragOp || connectDrag || panning) return;
+		closeTransientEditors();
+		var next = history.popRedo();
+		history.pushNoClear(snapshot());
+		applySnapshot(next);
+	}
+
+	function updateHistoryButtons() {
+		var u = document.getElementById('undoBtn');
+		var r = document.getElementById('redoBtn');
+		if (u) u.disabled = !history.canUndo();
+		if (r) r.disabled = !history.canRedo();
+	}
+
+	// THE canvas↔TikZ constant: 1 cm = PX_PER_CM px at 100% zoom. Rulers,
+	// drag math and exported coordinates all derive from it.
+	var PX_PER_CM = 45;
 	var SNAP = 0.25; // cm
+	// Phase 8e: grid snapping is a toggleable work mode (toolbar button). All
+	// placement/drag/commit conversions funnel through toCm() or snapCmPt(),
+	// which both read this flag — no other code knows about the toggle.
+	var snapEnabled = true;
+	function gridSnap(v) { return snapEnabled ? Math.round(v / SNAP) * SNAP : v; }
+	var RULER = 24; // px, ruler width/height
+	var ZOOM_MIN = 0.5, ZOOM_MAX = 4;
+	var SCALE_MIN = 0.2, SCALE_MAX = 10;
 
-	// Fixed view transform chosen once from the initial model (avoids jumps).
-	var viewOrigin = { x: 0, y: 10 };
-	if (model.nodes.length) {
-		viewOrigin.x = Math.min.apply(null, model.nodes.map(function (n) { return n.x; })) - 1.2;
-		viewOrigin.y = Math.max.apply(null, model.nodes.map(function (n) { return n.y; })) + 1.2;
+	// View state: screen_px = world_px * zoom + pan.
+	var zoom = 1;
+	var panX = 0, panY = 0;
+
+	// Glyph half-extents in world px, matching the TikZ icons 1:1
+	// (mm × PX_PER_CM / 10) so the canvas looks like the compiled output.
+	// Per-type metadata is derived from the shared registry (tikzGen.CANVAS_TYPES)
+	// — that table is the single place to add/rename a node type. See README →
+	// "Extending the canvas".
+	var NODE_DEFS = {};
+	tikzGen.CANVAS_TYPES.forEach(function (t) {
+		NODE_DEFS[t.type] = { rx: t.rx, ry: t.ry, label: t.label };
+	});
+	// Imported SVG assets are not a built-in type: fixed-size box + the SVG
+	// drawn inside, rendered from the library registry by id.
+	NODE_DEFS.image = { rx: 40, ry: 25, label: 'Image' };
+	var ICON_TYPES = { router: 1, switch: 1, firewall: 1, server: 1, host: 1, cloud: 1, box: 1, image: 1 };
+	var AUTO_LABEL_PREFIX = {};
+	tikzGen.CANVAS_TYPES.forEach(function (t) { AUTO_LABEL_PREFIX[t.type] = t.autoPrefix; });
+
+	// ---------- coordinate helpers ----------
+	function toWorld(x, y) { return [x * PX_PER_CM, -y * PX_PER_CM]; }
+	function toScreen(x, y) {
+		var w = toWorld(x, y);
+		return [w[0] * zoom + panX, w[1] * zoom + panY];
+	}
+	function toCm(sx, sy) {
+		var x = (sx - panX) / (zoom * PX_PER_CM);
+		var y = -(sy - panY) / (zoom * PX_PER_CM);
+		// 2 decimals always (export precision); snap conditional on the work mode.
+		return [r2(gridSnap(x)), r2(gridSnap(y))];
+	}
+	function worldToScreen(wx, wy) { return [wx * zoom + panX, wy * zoom + panY]; }
+
+	// Pointer capture is the only gesture state Electron/Chromium can refuse
+	// (synthetic events, released pointers) — a throw here would kill the
+	// whole selection/drag path, so it is always best-effort.
+	function capturePointer(ev) {
+		// Capturing routes every later pointermove to the svg even when the
+		// cursor leaves the canvas — without it a drag freezes as soon as the
+		// pointer crosses the toolbar/inspector.
+		try { svg.setPointerCapture(ev.pointerId); } catch (e) { }
 	}
 
-	function toPx(x, y) { return [(x - viewOrigin.x) * SCALE, (viewOrigin.y - y) * SCALE]; }
-	function toCm(px, py) {
-		var x = px / SCALE + viewOrigin.x;
-		var y = viewOrigin.y - py / SCALE;
-		return [Math.round(x / SNAP) * SNAP, Math.round(y / SNAP) * SNAP];
+	function nodeTransformAttr(n) {
+		var p = toWorld(n.x, n.y);
+		return 'translate(' + p[0] + ',' + p[1] + ') rotate(' + (-(n.rotation || 0)) + ') scale(' + (n.scaleX || 1) + ',' + (n.scaleY || 1) + ')';
 	}
 
-	var NODE_DEFS = {
-		router:   { rx: 14, ry: 14, label: 'Router' },
-		switch:   { rx: 12, ry: 12, label: 'Switch' },
-		firewall: { rx: 14, ry: 11, label: 'Firewall' },
-		server:   { rx: 13, ry: 10, label: 'Server' },
-		host:     { rx: 9,  ry: 7,  label: 'Host' },
-		cloud:    { rx: 22, ry: 13, label: 'Cloud' },
-		box:      { rx: 14, ry: 10, label: 'Box' },
-	};
-	var AUTO_LABEL_PREFIX = { router: 'R', switch: 'SW', firewall: 'FW', server: 'SRV', host: 'PC', cloud: 'NET', box: 'BOX' };
+	// Glyph-local point (unscaled, glyph at origin) → world px.
+	function nodeLocalToWorld(n, lx, ly) {
+		var x = lx * (n.scaleX || 1), y = ly * (n.scaleY || 1);
+		var a = -(n.rotation || 0) * Math.PI / 180; // screen-space rotation
+		var ca = Math.cos(a), sa = Math.sin(a);
+		var c = toWorld(n.x, n.y);
+		return [c[0] + x * ca - y * sa, c[1] + x * sa + y * ca];
+	}
+	function nodeLocalToScreen(n, lx, ly) {
+		var w = nodeLocalToWorld(n, lx, ly);
+		return worldToScreen(w[0], w[1]);
+	}
+	// Screen point → the node's rotated local frame (still scaled: divide by
+	// the handle's unscaled local coords to get scale ratios).
+	function screenToNodeLocal(n, sx, sy) {
+		var wx = (sx - panX) / zoom, wy = (sy - panY) / zoom;
+		var c = toWorld(n.x, n.y);
+		var dx = wx - c[0], dy = wy - c[1];
+		var a = (n.rotation || 0) * Math.PI / 180; // inverse of rotate(-θ)
+		var ca = Math.cos(a), sa = Math.sin(a);
+		return [dx * ca - dy * sa, dx * sa + dy * ca];
+	}
+
+	// ---------- stroke geometry (phase 8b) ----------
+	// Strokes carry `pts` in cm (y up) relative to the element origin (chord
+	// midpoint): line/drawn-arrow = [start, end], curve = [start, c1, c2, end].
+	// They live in the same local frame as glyph coordinates, so the existing
+	// scale/rotation transform (nodeLocalToWorld) applies to them unchanged.
+	function strokePtsLocalPx(n) {
+		var pts = n.pts; if (!pts) return null;
+		function P(q) { return [q[0] * PX_PER_CM, -q[1] * PX_PER_CM]; } // cm → glyph px (y down)
+		if (n.type === 'curve' && pts.length >= 4) {
+			var out = [];
+			for (var t = 0; t <= 24; t++) {
+				var u = t / 24, w = 1 - u;
+				var a = P(pts[0]), b = P(pts[1]), c = P(pts[2]), d = P(pts[3]);
+				out.push([
+					w * w * w * a[0] + 3 * w * w * u * b[0] + 3 * w * u * u * c[0] + u * u * u * d[0],
+					w * w * w * a[1] + 3 * w * w * u * b[1] + 3 * w * u * u * c[1] + u * u * u * d[1],
+				]);
+			}
+			return out;
+		}
+		return [P(pts[0]), P(pts[pts.length - 1])];
+	}
+
+	function strokeSamplesWorld(n) {
+		var local = strokePtsLocalPx(n);
+		if (!local) return null;
+		return local.map(function (p) { return nodeLocalToWorld(n, p[0], p[1]); });
+	}
+
+	// The SVG path d for a curve in glyph px (y down).
+	function cubicPathD(n) {
+		var pts = n.pts; if (!pts || pts.length < 4) return '';
+		function P(q) { return q[0] * PX_PER_CM + ',' + (-q[1] * PX_PER_CM); }
+		return 'M' + P(pts[0]) + ' C' + P(pts[1]) + ' ' + P(pts[2]) + ' ' + P(pts[3]);
+	}
+
+	// Half-extents of a node in glyph px: fixed per type, or the (padded) bbox
+	// of the stroke for drawn elements.
+	// Math nodes ($$…$$) render at 14px via KaTeX — their visible size comes
+	// from the equation, not the raw-TeX text, so estimate it from the TeX
+	// (commands → one glyph each, braces dropped). This drives the selection
+	// box, resize handles, hit rect and edge clipping for equations.
+	function mathExtents(n) {
+		var tex = mathLabelInner(n.label);
+		if (tex === null) return null;
+		var vis = tex.replace(/\\[a-zA-Z]+/g, 'X').replace(/[{}]/g, '');
+		return { rx: Math.max(13, Math.min(95, vis.length * 3.2 + 8)), ry: 17 };
+	}
+
+	function nodeExtents(n) {
+		var m = mathExtents(n);
+		if (m) return m;
+		var d = NODE_DEFS[n.type] || NODE_DEFS.box;
+		if (!n.pts) return d;
+		var s = strokeSamplesWorld(n);
+		var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+		s.forEach(function (p) {
+			minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+			minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+		});
+		return { rx: Math.max((maxX - minX) / 2, 4), ry: Math.max((maxY - minY) / 2, 4) };
+	}
 
 	// ---------- DOM shell ----------
 	var banner = document.getElementById('banner');
-	if (init.isNew) {
-		banner.textContent = 'New diagram — it will be inserted as a new ```tikz block at the cursor position.';
-	} else if (!init.hadModel) {
-		banner.textContent = '⚠ This block has no canvas model (hand-written code). Applying will REPLACE its TikZ content.';
+	if (figures.length > 1) {
+		banner.textContent = figures.length + ' figures in this note — use the tabs to switch between them; Apply updates only the ones you change.';
+	} else if (!figures[0].hadModel && !init.isNew) {
+		banner.textContent = '⚠ This figure has no canvas model (hand-written code). If you change it, Apply will REPLACE its TikZ content.';
 		banner.className = 'warn';
+	} else if (init.isNew) {
+		banner.textContent = 'New diagram — it will be inserted as a new ```tikz block at the cursor position.';
 	} else {
 		banner.style.display = 'none';
 	}
 
 	var svg = document.getElementById('canvas');
 
+	function el(tag, attrs) {
+		var e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+		if (attrs) for (var k in attrs) e.setAttribute(k, attrs[k]);
+		return e;
+	}
+
 	// Layers are created in the dialog HTML; create any missing ones here so
 	// an HTML/JS mismatch can never crash the view (a crash before syncState()
 	// would leave the hidden form field empty and Apply would report
 	// "the canvas returned no model").
-	function ensureLayer(id, index) {
+	function ensureLayer(id, parent, index) {
 		var g = document.getElementById(id);
 		if (!g) {
 			g = el('g', { id: id });
-			svg.insertBefore(g, svg.children[index] || null);
+			parent.insertBefore(g, parent.children[index] || null);
 		}
 		return g;
 	}
 
-	var edgeLayer = ensureLayer('edges', 1);
-	var nodeLayer = ensureLayer('nodes', 2);
-	var hint = document.getElementById('hint');
+	var gridLayer = ensureLayer('gridLayer', svg, 0);
+	var viewport = ensureLayer('viewport', svg, 1);
+	var edgeLayer = ensureLayer('edges', viewport, 0);
+	var nodeLayer = ensureLayer('nodes', viewport, 1);
+	var overlayLayer = ensureLayer('overlay', svg, 2);
+	var rulerTop = document.getElementById('rulerTop');
+	var rulerLeft = document.getElementById('rulerLeft');
+	var sourceView = document.getElementById('sourceView');
+	var inspectorBody = document.getElementById('inspectorBody');
+	var canvasWrap = document.getElementById('canvasWrap');
+	var stMode = document.getElementById('stMode');
+	var stSel = document.getElementById('stSel');
+	var stEl = document.getElementById('stEl');
+	var stPerf = document.getElementById('stPerf');
+	var stHint = document.getElementById('stHint');
+	var zoomPct = document.getElementById('zoomPct');
+	var emptyState = document.getElementById('emptyState');
+	var snippetTimer = null; // pending debounced snippet-edit commit (inspector)
 	var stateInput = document.getElementById('canvasState');
 	if (!stateInput) {
 		var form = document.createElement('form');
@@ -84,7 +408,7 @@
 		document.body.appendChild(form);
 	}
 
-	var tool = 'select'; // select | add:<type> | edge | edgeDashed | delete
+	var tool = 'select'; // select | edge | edgeDashed | line | arrow | curve | text | delete
 	var edgeSource = null;
 	var selected = null; // {kind:'node'|'edge', id|index}
 	var labelCounter = 1;
@@ -101,47 +425,147 @@
 		return 'n' + i;
 	}
 
-	function el(tag, attrs) {
-		var e = document.createElementNS('http://www.w3.org/2000/svg', tag);
-		if (attrs) for (var k in attrs) e.setAttribute(k, attrs[k]);
-		return e;
-	}
-
 	function line(x1, y1, x2, y2, attrs) {
 		return el('line', Object.assign({ x1: x1, y1: y1, x2: x2, y2: y2 }, attrs || {}));
 	}
 
 	// ---------- glyph drawing ----------
-	function drawGlyph(g, type) {
+	// Glyphs replicate the TikZ style definitions (same mm geometry, y-flipped)
+	// so the canvas matches the compiled preview/output. Arrowheads are drawn
+	// as explicit polygons — SVG markers scale with stroke width × zoom and
+	// render inconsistently across environments.
+
+	// Filled arrow tip at (x2,y2), pointing away from (x1,y1).
+	function arrowHead(g, x2, y2, x1, y1, cls, L, W) {
+		var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx * dx + dy * dy) || 1;
+		var ux = dx / len, uy = dy / len;
+		var bx = x2 - ux * L, by = y2 - uy * L;
+		g.appendChild(el('polygon', {
+			points: x2 + ',' + y2 + ' ' + (bx - uy * W) + ',' + (by + ux * W) + ' ' + (bx + uy * W) + ',' + (by - ux * W),
+			'class': cls,
+		}));
+	}
+
+	function arrowLine(g, x1, y1, x2, y2, bothEnds) {
+		g.appendChild(line(x1, y1, x2, y2, { 'class': 'glyph-fg' }));
+		arrowHead(g, x2, y2, x1, y1, 'glyph-arrowhead', 6, 3);
+		if (bothEnds) arrowHead(g, x1, y1, x2, y2, 'glyph-arrowhead', 6, 3);
+	}
+
+	// Small white arrow for the black silhouette icons.
+	function arrowLineW(g, x1, y1, x2, y2) {
+		g.appendChild(line(x1, y1, x2, y2, { 'class': 'glyph-fg-w' }));
+		arrowHead(g, x2, y2, x1, y1, 'glyph-arrowhead-w', 4.5, 2.2);
+	}
+
+	function drawGlyph(g, n) {
+		var type = n.type;
 		var d = NODE_DEFS[type] || NODE_DEFS.box;
 		if (type === 'router') {
-			g.appendChild(el('circle', { cx: 0, cy: 0, r: d.rx, 'class': 'glyph-body fill-router' }));
-			g.appendChild(line(-5.5, -3, 5.5, -3, { 'class': 'glyph-fg', 'marker-end': 'url(#arrow)' }));
-			g.appendChild(line(5.5, 3, -5.5, 3, { 'class': 'glyph-fg', 'marker-end': 'url(#arrow)' }));
+			g.appendChild(el('path', {
+				d: 'M-22.5,-4.5 L-22.5,4.5 A22.5,9 0 0 0 22.5,4.5 L22.5,-4.5 A22.5,9 0 0 0 -22.5,-4.5 Z',
+				'class': 'glyph-body glyph-silhouette',
+			}));
+			arrowLineW(g, -3.6, -9.45, -16.2, -9.45);
+			arrowLineW(g, 3.6, -9.45, 16.2, -9.45);
+			arrowLineW(g, -16.2, -2.7, -3.6, -2.7);
+			arrowLineW(g, 16.2, -2.7, 3.6, -2.7);
 		} else if (type === 'switch') {
-			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body fill-switch' }));
-			g.appendChild(line(-d.rx + 2, -d.ry + 2, d.rx - 2, d.ry - 2, { 'class': 'glyph-fg', 'marker-start': 'url(#arrow)', 'marker-end': 'url(#arrow)' }));
-			g.appendChild(line(-d.rx + 2, d.ry - 2, d.rx - 2, -d.ry + 2, { 'class': 'glyph-fg', 'marker-start': 'url(#arrow)', 'marker-end': 'url(#arrow)' }));
+			g.appendChild(el('rect', { x: -22.5, y: -11.25, width: 45, height: 22.5, 'class': 'glyph-body glyph-silhouette' }));
+			arrowLineW(g, -18, -5.4, -3.6, -5.4);
+			arrowLineW(g, 3.6, -5.4, 18, -5.4);
+			arrowLineW(g, 18, 5.4, 3.6, 5.4);
+			arrowLineW(g, -3.6, 5.4, -18, 5.4);
 		} else if (type === 'firewall') {
-			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body fill-fw' }));
-			for (var i = -1; i <= 1; i++) g.appendChild(line(-d.rx, i * d.ry / 2, d.rx, i * d.ry / 2, { 'class': 'glyph-thin' }));
-			g.appendChild(line(0, -d.ry, 0, -d.ry / 2, { 'class': 'glyph-thin' }));
-			g.appendChild(line(-d.rx / 2, -d.ry / 2, -d.rx / 2, 0, { 'class': 'glyph-thin' }));
-			g.appendChild(line(d.rx / 2, -d.ry / 2, d.rx / 2, 0, { 'class': 'glyph-thin' }));
-			g.appendChild(line(-d.rx / 4, 0, -d.rx / 4, d.ry / 2, { 'class': 'glyph-thin' }));
-			g.appendChild(line(d.rx / 4, 0, d.rx / 4, d.ry / 2, { 'class': 'glyph-thin' }));
+			g.appendChild(el('rect', { x: -15.75, y: -22.5, width: 31.5, height: 45, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-15.75, -11.25, 15.75, -11.25, { 'class': 'glyph-brick' }));
+			g.appendChild(line(-15.75, 0, 15.75, 0, { 'class': 'glyph-brick' }));
+			g.appendChild(line(-15.75, 11.25, 15.75, 11.25, { 'class': 'glyph-brick' }));
+			g.appendChild(line(0, -22.5, 0, -11.25, { 'class': 'glyph-brick' }));
+			g.appendChild(line(-7.875, -11.25, -7.875, 0, { 'class': 'glyph-brick' }));
+			g.appendChild(line(7.875, -11.25, 7.875, 0, { 'class': 'glyph-brick' }));
+			g.appendChild(line(0, 0, 0, 11.25, { 'class': 'glyph-brick' }));
+			g.appendChild(line(-7.875, 11.25, -7.875, 22.5, { 'class': 'glyph-brick' }));
+			g.appendChild(line(7.875, 11.25, 7.875, 22.5, { 'class': 'glyph-brick' }));
 		} else if (type === 'server') {
-			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body fill-server' }));
-			g.appendChild(line(-d.rx + 2, -d.ry / 3, d.rx - 2, -d.ry / 3, { 'class': 'glyph-fg-thin' }));
-			g.appendChild(line(-d.rx + 2, d.ry / 3, d.rx - 2, d.ry / 3, { 'class': 'glyph-fg-thin' }));
-			g.appendChild(el('circle', { cx: -d.rx + 4, cy: -2 * d.ry / 3, r: 1, 'class': 'glyph-dot' }));
-			g.appendChild(el('circle', { cx: -d.rx + 4, cy: 2 * d.ry / 3, r: 1, 'class': 'glyph-dot' }));
-		} else if (type === 'cloud') {
-			g.appendChild(el('ellipse', { cx: 0, cy: 0, rx: d.rx, ry: d.ry, 'class': 'glyph-body fill-cloud glyph-dashed' }));
+			g.appendChild(el('rect', { x: -11.25, y: -22.5, width: 22.5, height: 45, 'class': 'glyph-body glyph-silhouette' }));
+			g.appendChild(el('polygon', { points: '-11.25,-22.5 -5.4,-29.7 17.1,-29.7 11.25,-22.5', 'class': 'glyph-silhouette' }));
+			g.appendChild(el('polygon', { points: '11.25,-22.5 17.1,-29.7 17.1,15.3 11.25,22.5', 'class': 'glyph-silhouette' }));
+			g.appendChild(line(-6.75, -11.25, 6.75, -11.25, { 'class': 'glyph-fg-w' }));
+			g.appendChild(line(-6.75, -4.5, 6.75, -4.5, { 'class': 'glyph-fg-w' }));
+			g.appendChild(line(-6.75, 2.25, 6.75, 2.25, { 'class': 'glyph-fg-w' }));
+			g.appendChild(el('circle', { cx: 0, cy: 11.25, r: 1.8, 'class': 'glyph-arrowhead-w' }));
 		} else if (type === 'host') {
-			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body fill-host' }));
+			g.appendChild(el('rect', { x: -18, y: -11.25, width: 36, height: 22.5, 'class': 'glyph-body glyph-silhouette' }));
+			g.appendChild(el('polygon', { points: '-18,-11.25 -9,-20.25 27,-20.25 18,-11.25', 'class': 'glyph-silhouette' }));
+			g.appendChild(el('polygon', { points: '18,-11.25 27,-20.25 27,2.25 18,11.25', 'class': 'glyph-silhouette' }));
+			g.appendChild(line(-13.5, -5.4, 13.5, -5.4, { 'class': 'glyph-fg-w' }));
+			g.appendChild(line(-13.5, 0.9, 13.5, 0.9, { 'class': 'glyph-fg-w' }));
+		} else if (type === 'cloud') {
+			g.appendChild(el('path', {
+				d: 'M-42,8 A13,13 0 0 1 -32,-14 A16,16 0 0 1 -2,-26 A13,13 0 0 1 22,-20 A14,14 0 0 1 40,-2 A12,12 0 0 1 30,18 A14,14 0 0 1 2,24 A13,13 0 0 1 -26,20 A12,12 0 0 1 -42,8 Z',
+				'class': 'glyph-body glyph-whitebody',
+			}));
+		} else if (type === 'box') {
+			g.appendChild(el('rect', { x: -22.5, y: -13.5, width: 45, height: 27, 'class': 'glyph-body glyph-whitebody' }));
+		} else if (type === 'rect') {
+			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body fill-basic' }));
+		} else if (type === 'circle') {
+			g.appendChild(el('circle', { cx: 0, cy: 0, r: d.rx, 'class': 'glyph-body fill-basic' }));
+		} else if (type === 'diamond') {
+			g.appendChild(el('polygon', { points: '0,' + (-d.ry) + ' ' + d.rx + ',0 0,' + d.ry + ' ' + (-d.rx) + ',0', 'class': 'glyph-body fill-basic' }));
+		} else if (type === 'arrow') {
+			if (n.pts) { // drawn arrow (phase 8b): free endpoints from pts
+				var ep = strokePtsLocalPx(n);
+				g.appendChild(line(ep[0][0], ep[0][1], ep[1][0], ep[1][1], { 'class': 'glyph-hitline' }));
+				arrowLine(g, ep[0][0], ep[0][1], ep[1][0], ep[1][1], false);
+			} else {
+				g.appendChild(line(-d.rx, 0, d.rx, 0, { 'class': 'glyph-hitline' }));
+				arrowLine(g, -d.rx, 0, d.rx, 0, false);
+			}
+		} else if (type === 'line') {
+			var ep2 = strokePtsLocalPx(n);
+			g.appendChild(line(ep2[0][0], ep2[0][1], ep2[1][0], ep2[1][1], { 'class': 'glyph-hitline' }));
+			g.appendChild(line(ep2[0][0], ep2[0][1], ep2[1][0], ep2[1][1], { 'class': 'glyph-fg' }));
+		} else if (type === 'curve') {
+			var cd = cubicPathD(n);
+			g.appendChild(el('path', { d: cd, 'class': 'glyph-hitline' }));
+			g.appendChild(el('path', { d: cd, 'class': 'glyph-fg', fill: 'none' }));
+		} else if (type === 'bentarrow') {
+			var bend = 'M' + (-d.rx) + ',' + d.ry + ' V' + (-d.ry + 4.5) + ' Q' + (-d.rx) + ',' + (-d.ry) + ' ' + (-d.rx + 4.5) + ',' + (-d.ry) + ' H' + d.rx;
+			g.appendChild(el('path', { d: bend, 'class': 'glyph-hitline' }));
+			g.appendChild(el('path', { d: bend, 'class': 'glyph-fg', fill: 'none' }));
+			arrowHead(g, d.rx, -d.ry, d.rx - 6, -d.ry, 'glyph-arrowhead', 6, 3);
+		} else if (type === 'image') {
+			// Imported SVG asset (phase 9) — drawn borderless from the library
+			// registry by id (no white backing frame: the icon renders exactly
+			// as authored). A transparent hit rect keeps the whole element box
+			// grabbable even where the SVG itself is transparent. The <image>
+			// tag with a data URI is scriptless in the dialog, so arbitrary
+			// user SVGs can't run anything.
+			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-hitbox' }));
+			var item = findImportedItem(n.imageId);
+			if (item && item.src) {
+				var im = el('image', {
+					x: -d.rx, y: -d.ry,
+					width: 2 * d.rx, height: 2 * d.ry,
+					preserveAspectRatio: 'xMidYMid meet',
+				});
+				im.setAttribute('href', svgDataUri(item.src));
+				im.setAttribute('xlink:href', svgDataUri(item.src));
+				g.appendChild(im);
+			} else {
+				var hint = el('text', { y: 4, 'class': 'image-missing' });
+				hint.textContent = 'missing';
+				g.appendChild(hint);
+			}
+		} else if (type === 'text') {
+			// No body: an invisible hit rectangle keeps the element grabbable; a
+			// dashed placeholder marks empty text so placement is visible.
+			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-hitbox' }));
+			if (!n.label) g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, rx: 3, 'class': 'glyph-text-empty' }));
 		} else {
-			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body fill-box' }));
+			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body glyph-whitebody' }));
 		}
 	}
 
@@ -150,31 +574,272 @@
 		return null;
 	}
 
-	// Boundary point of a node along the direction to another point.
+	// Boundary point of a node along the direction to another point (world px).
+	// Accounts for the node's scale; rotation is approximated away (the
+	// unrotated ellipse is close enough for edge attachment).
 	function clipToBoundary(node, tx, ty) {
-		var d = NODE_DEFS[node.type] || NODE_DEFS.box;
-		var p = toPx(node.x, node.y);
+		var d = nodeExtents(node);
+		var rx = d.rx * (node.scaleX || 1), ry = d.ry * (node.scaleY || 1);
+		var p = toWorld(node.x, node.y);
 		var dx = tx - p[0], dy = ty - p[1];
 		if (!dx && !dy) return p;
-		var t = 1 / Math.sqrt((dx * dx) / (d.rx * d.rx) + (dy * dy) / (d.ry * d.ry));
+		var t = 1 / Math.sqrt((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry));
 		return [p[0] + dx * Math.min(t, 1), p[1] + dy * Math.min(t, 1)];
 	}
 
-	// ---------- rendering ----------
-	function render() {
-		while (edgeLayer.firstChild) edgeLayer.removeChild(edgeLayer.firstChild);
-		while (nodeLayer.firstChild) nodeLayer.removeChild(nodeLayer.firstChild);
+	// ---------- grid & rulers (view-dependent) ----------
+	function clearEl(e) { while (e.firstChild) e.removeChild(e.firstChild); }
 
+	// The grid lives in SCREEN space (outside the viewport transform) with
+	// lines snapped to device pixels — otherwise fractional positions at
+	// odd zoom levels render as blurry, unevenly-spaced doubled lines.
+	function drawGrid() {
+		clearEl(gridLayer);
+		var w = svg.clientWidth || 1200, h = svg.clientHeight || 700;
+		var s = PX_PER_CM * zoom;
+		for (var k = Math.ceil(-panX / s), k1 = Math.floor((w - panX) / s); k <= k1; k++) {
+			var x = Math.round(k * s + panX) + 0.5;
+			gridLayer.appendChild(line(x, 0, x, h, { 'class': k === 0 ? 'grid-axis' : 'grid' }));
+		}
+		for (var j = Math.ceil(-panY / s), j1 = Math.floor((h - panY) / s); j <= j1; j++) {
+			var y = Math.round(j * s + panY) + 0.5;
+			gridLayer.appendChild(line(0, y, w, y, { 'class': j === 0 ? 'grid-axis' : 'grid' }));
+		}
+	}
+
+	function fmtCm(cm) {
+		var r = Math.round(cm * 10) / 10;
+		if (Object.is(r, -0)) r = 0;
+		return r % 1 === 0 ? String(r) : r.toFixed(1);
+	}
+
+	function drawRulerTop() {
+		var w = rulerTop.clientWidth, h = rulerTop.clientHeight;
+		if (!w || !h) return;
+		rulerTop.setAttribute('width', w);
+		rulerTop.setAttribute('height', h);
+		clearEl(rulerTop);
+		var pxCm = PX_PER_CM * zoom;   // screen px per cm
+		var offX = panX - RULER;       // cm=0 sits at this ruler-x
+		var k0 = Math.ceil(-offX / pxCm / 0.5), k1 = Math.floor((w - offX) / pxCm / 0.5);
+		for (var k = k0; k <= k1; k++) {
+			var cm = k * 0.5;
+			var sx = cm * pxCm + offX;
+			var major = k % 5 === 0;   // every 2.5 cm
+			rulerTop.appendChild(line(sx, major ? h - 9 : h - 5, sx, h, { 'class': 'ruler-tick' }));
+			if (major) {
+				var t = el('text', { x: sx + 3, y: h - 12, 'class': 'ruler-num' });
+				t.textContent = fmtCm(cm);
+				rulerTop.appendChild(t);
+			}
+		}
+	}
+
+	function drawRulerLeft() {
+		var w = rulerLeft.clientWidth, h = rulerLeft.clientHeight;
+		if (!w || !h) return;
+		rulerLeft.setAttribute('width', w);
+		rulerLeft.setAttribute('height', h);
+		clearEl(rulerLeft);
+		var pxCm = PX_PER_CM * zoom;
+		var offY = panY - RULER;       // cm=0 sits at this ruler-y (cm grows upward)
+		var k0 = Math.ceil((offY - h) / pxCm / 0.5), k1 = Math.floor(offY / pxCm / 0.5);
+		for (var k = k0; k <= k1; k++) {
+			var cm = k * 0.5;
+			var sy = offY - cm * pxCm;
+			var major = k % 5 === 0;
+			rulerLeft.appendChild(line(major ? w - 9 : w - 5, sy, w, sy, { 'class': 'ruler-tick' }));
+			if (major) {
+				var t = el('text', { x: w - 10, y: sy - 2, 'class': 'ruler-num', 'text-anchor': 'end' });
+				t.textContent = fmtCm(cm);
+				rulerLeft.appendChild(t);
+			}
+		}
+	}
+
+	function drawRulers() {
+		drawRulerTop();
+		drawRulerLeft();
+	}
+
+	// Applies the view state: viewport transform + grid + rulers + zoom label
+	// + the screen-space selection overlay. Diagram content is NOT
+	// re-rendered, so it stays crisp vector at every zoom level.
+	function updateView() {
+		viewport.setAttribute('transform', 'translate(' + panX + ',' + panY + ') scale(' + zoom + ')');
+		zoomPct.textContent = Math.round(zoom * 100) + '%';
+		if (footerZoom) footerZoom.textContent = zoomPct.textContent; // footer mirror (UI re-design)
+		drawGrid();
+		drawRulers();
+		renderOverlay();
+		renderMathOverlays(); // pan/zoom move the HTML math overlays with the model
+	}
+
+	// ---------- $$…$$ math overlays (KaTeX) ----------
+	// SVG <text> can't render LaTeX, so math labels are HTML overlays over the
+	// canvas, positioned from the element's screen anchor (label below icons,
+	// centered on free text). KaTeX ships with the plugin; without it the
+	// canvas falls back to the raw-TeX label inside the SVG.
+	var mathLayer = null;
+	var mathAnchor = null; // per-node screen offset { dx, dy } in px, from renderMathOverlays
+	var mathRetry = null;  // KaTeX-async self-heal timer
+	var mathHintShown = false;
+	var mathRetries = 0;
+
+	function mathLabelInner(label) {
+		var t = String(label || '').trim();
+		if (/^\$\$[\s\S]+\$\$$/.test(t) && t.length > 4) return t.slice(2, -2);
+		return null;
+	}
+
+	function mathLabelY(n, labelY) {
+		// Same anchor the SVG label uses: below icons/images, above strokes,
+		// on the element for free text.
+		if (n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve') return -labelY;
+		if (ICON_TYPES[n.type]) return labelY;
+		return 0; // text/equation nodes: centered on the element
+	}
+
+	function renderMathOverlays() {
+		if (!mathLayer) mathLayer = document.getElementById('mathLayer');
+		if (!mathLayer) return;
+		clearEl(mathLayer);
+		var hasMathNodes = model.nodes.some(function (n2) { return mathLabelInner(n2.label) !== null; });
+		if (!hasMathNodes) {
+			if (mathRetry) { clearTimeout(mathRetry); mathRetry = null; }
+			return;
+		}
+		var hasKatex = typeof window.katex !== 'undefined' && typeof window.katex.render === 'function';
+		mathAnchor = {};
+		if (!hasKatex) {
+			// KaTeX may still be downloading — retry a few times so the raw-TeX
+			// label flips to a rendered equation without a user action, then stop.
+			if (!mathRetry && mathRetries < 20) {
+				if (!mathHintShown) {
+					mathHintShown = true;
+					stHint.textContent = 'Rendering math — waiting for the math engine…';
+				}
+				mathRetries++;
+				mathRetry = setTimeout(renderMathOverlays, 250);
+			}
+			return; // fallback: the SVG keeps the raw-TeX label
+		}
+		if (mathRetry) { clearTimeout(mathRetry); mathRetry = null; }
+		mathRetries = 0;
+		for (var i = 0; i < model.nodes.length; i++) {
+			(function (n) {
+				var tex = mathLabelInner(n.label);
+				if (tex === null) return;
+				var d = nodeExtents(n);
+				var labelY = (n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve')
+					? -(d.ry + 6)
+					: ICON_TYPES[n.type] ? d.ry + 13
+					: 0;
+				var dy = mathLabelY(n, labelY);
+				// Position in screen px, computed inline: the composed helper call
+				// (worldToScreen(toWorld(...))) returns NaN for these nodes in the
+				// built bundle, while the equivalent arithmetic is correct.
+				var spx = n.x * PX_PER_CM * zoom + panX;
+				var spy = -n.y * PX_PER_CM * zoom + panY;
+				var sp = [spx, spy];
+
+				// NOTE: katex.render() clears/clobbers the element's inline style,
+				// so the position must be applied AFTER rendering.
+				var div = document.createElement('div');
+				div.className = 'math-overlay';
+				try {
+					window.katex.render(tex, div, { throwOnError: false, displayMode: false });
+				} catch (e) {
+					div.textContent = tex;
+				}
+				div.style.left = Math.round(sp[0]) + 'px';
+				div.style.top = Math.round(sp[1] + dy * zoom) + 'px';
+				// The equation scales with the node (resize handles) and with the
+				// zoom, and rotates with the node — matching the export, which
+				// keeps transform shape on scaled/rotated text nodes.
+				div.style.fontSize = Math.round(14 * zoom * (n.scaleX || 1)) + 'px';
+				div.style.transform = 'translate(-50%,-50%) rotate(' + (-(n.rotation || 0)) + 'deg)';
+				mathLayer.appendChild(div);
+				mathAnchor[n.id] = { div: div, dy: dy };
+			})(model.nodes[i]);
+		}
+		// The KaTeX overlay replaces the raw-TeX label VISUALLY, but that SVG
+		// text is also the node's only pointer target (select / drag / rename /
+		// link endpoints). So instead of hiding it (which makes the node
+		// unclickable), make it transparent — the overlay (pointer-events:none)
+		// covers it visually while clicks fall through to this text → the node g.
+		if (hasKatex && nodeLayer.querySelectorAll) {
+			var labels = nodeLayer.querySelectorAll('text.node-math');
+			for (var k = 0; k < labels.length; k++) {
+				labels[k].style.fill = 'transparent';
+				labels[k].style.pointerEvents = 'all';
+			}
+		}
+	}
+
+	function setZoom(z) {
+		zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+		updateView();
+	}
+
+	// Zoom to `z`, keeping the world point under screen (sx,sy) stationary.
+	function zoomAt(z, sx, sy) {
+		var wx = (sx - panX) / zoom, wy = (sy - panY) / zoom;
+		zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+		panX = sx - wx * zoom;
+		panY = sy - wy * zoom;
+		updateView();
+	}
+
+	function zoomTo100() {
+		var w = svg.clientWidth || 1200, h = svg.clientHeight || 700;
+		zoomAt(1, w / 2, h / 2);
+	}
+
+	function fitToContent() {
+		var w = svg.clientWidth || 1200, h = svg.clientHeight || 700;
+		if (!model.nodes.length) {
+			zoom = 1;
+			panX = w / 2;
+			panY = h / 2;
+			updateView();
+			return;
+		}
+		// Content bbox in world px, with the same 1.2 cm margin the TikZ
+		// generator uses around diagrams.
+		var m = 1.2 * PX_PER_CM;
+		var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+		model.nodes.forEach(function (n) {
+			var p = toWorld(n.x, n.y);
+			minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+			minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+		});
+		minX -= m; maxX += m; minY -= m; maxY += m;
+		var bw = maxX - minX, bh = maxY - minY;
+		var pad = 2 * RULER; // keeps the bbox clear of the rulers
+		zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.min((w - pad) / bw, (h - pad) / bh)));
+		panX = (w - bw * zoom) / 2 - minX * zoom;
+		panY = (h - bh * zoom) / 2 - minY * zoom;
+		updateView();
+	}
+
+	// ---------- rendering ----------
+	function renderEdges() {
+		clearEl(edgeLayer);
 		model.edges.forEach(function (e, idx) {
 			var a = nodeById(e.from), b = nodeById(e.to);
 			if (!a || !b) return;
-			var pa = toPx(a.x, a.y), pb = toPx(b.x, b.y);
+			var pa = toWorld(a.x, a.y), pb = toWorld(b.x, b.y);
 			var c1 = clipToBoundary(a, pb[0], pb[1]);
 			var c2 = clipToBoundary(b, pa[0], pa[1]);
 			var g = el('g', { 'class': 'edge' + (e.dashed ? ' edge-dashed' : '') + (selected && selected.kind === 'edge' && selected.index === idx ? ' selected' : '') });
 			var hit = line(c1[0], c1[1], c2[0], c2[1], { 'class': 'edge-hit' });
 			hit.addEventListener('click', function (ev) { onEdgeClick(ev, idx); });
-			hit.addEventListener('dblclick', function (ev) { startLabelEdit('edge', idx, (c1[0] + c2[0]) / 2, (c1[1] + c2[1]) / 2 - 14); });
+			hit.addEventListener('dblclick', function (ev) {
+				var mx = ((c1[0] + c2[0]) / 2) * zoom + panX;
+				var my = ((c1[1] + c2[1]) / 2) * zoom + panY;
+				startLabelEdit('edge', idx, mx, my - 14);
+			});
 			g.appendChild(hit);
 			g.appendChild(line(c1[0], c1[1], c2[0], c2[1], { 'class': 'edge-line' }));
 			if (e.label) {
@@ -184,56 +849,1991 @@
 			}
 			edgeLayer.appendChild(g);
 		});
+	}
 
+	function findImportedItem(itemId) {
+		for (var i = 0; i < importedLibraries.length; i++) {
+			var lib = importedLibraries[i];
+			for (var j = 0; j < lib.items.length; j++) {
+				if (lib.items[j].id === itemId) return lib.items[j];
+			}
+		}
+		return null;
+	}
+	function svgDataUri(src) {
+		return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src);
+	}
+
+	function renderNodes() {
+		clearEl(nodeLayer);
 		model.nodes.forEach(function (n) {
-			var p = toPx(n.x, n.y);
 			var g = el('g', {
-				transform: 'translate(' + p[0] + ',' + p[1] + ')',
+				transform: nodeTransformAttr(n),
 				'class': 'node' + (selected && selected.kind === 'node' && selected.id === n.id ? ' selected' : '') + (edgeSource === n.id ? ' edge-source' : ''),
 			});
 			g.dataset.id = n.id;
-			drawGlyph(g, n.type);
-			var t = el('text', { y: (NODE_DEFS[n.type] || NODE_DEFS.box).ry + 14, 'class': 'node-label' });
-			t.textContent = n.label;
+			drawGlyph(g, n);
+			// Icon elements carry their label below (Cisco style); strokes get
+			// it above the line/curve; basic shapes have it centered inside.
+			var ext = nodeExtents(n);
+			var strokeLike = n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve';
+			var labelY = strokeLike ? -(ext.ry + 6)
+				: ICON_TYPES[n.type] ? ext.ry + 13
+				: 4;
+			// rect/circle/diamond render their label INSIDE a light paper body
+			// (dark text); every other label sits on the dark canvas (light text).
+			var onPaper = n.type === 'rect' || n.type === 'circle' || n.type === 'diamond';
+			var t = el('text', { y: labelY, 'class': onPaper ? 'node-label on-paper' : 'node-label' });
+			// Icon/image labels never transform: resize/rotate moves the anchor
+			// point but the glyphs stay upright at their set font size — the
+			// inverse of the parent transform, exactly like the TikZ export
+			// (which keeps transform shape off the label node).
+			if (ICON_TYPES[n.type] || n.type === 'image') {
+				var isx = 1 / (n.scaleX || 1), isy = 1 / (n.scaleY || 1);
+				t.setAttribute('transform', 'translate(0,' + labelY + ') scale(' + isx + ',' + isy + ') rotate(' + (n.rotation || 0) + ')');
+				t.setAttribute('y', '0');
+			}
+			// Label typography (font family / size) mirrors the TikZ font switch.
+			var famCls = n.fontFamily === 'sffamily' ? ' label-sans' : n.fontFamily === 'rmfamily' ? ' label-serif' : n.fontFamily === 'ttfamily' ? ' label-mono' : '';
+			if (famCls) t.setAttribute('class', t.getAttribute('class') + famCls);
+			var sizePx = { small: 10, large: 13, Large: 15, huge: 18 }[n.fontSize];
+			if (sizePx) t.setAttribute('style', 'font-size:' + sizePx + 'px');
+			// `$$…$$` labels are LaTeX math: the canvas shows the TeX source
+			// (the compiled note renders the real equation).
+			var lbl = n.label || '';
+			if (/^\$\$[\s\S]+\$\$$/.test(lbl.trim()) && lbl.trim().length > 4) {
+				t.textContent = lbl.trim().slice(2, -2);
+				if (lbl.trim().slice(2, -2).length === 0) t.textContent = '\u2211 equation';
+				else t.setAttribute('class', t.getAttribute('class') + ' node-math');
+				// The raw-TeX <text> bbox is a thin strip that does not match
+				// the rendered fraction — pressing the equation body would miss
+				// it. An invisible rect behind the label gives the whole
+				// equation area a hit target (it scales/rotates with the node).
+				var mh = nodeExtents(n);
+				g.appendChild(el('rect', {
+					x: -mh.rx, y: -mh.ry, width: 2 * mh.rx, height: 2 * mh.ry,
+					'class': 'math-hit',
+				}));
+			} else {
+				t.textContent = lbl;
+			}
 			g.appendChild(t);
 			g.addEventListener('pointerdown', function (ev) { onNodePointerDown(ev, n.id); });
-			g.addEventListener('dblclick', function (ev) { ev.stopPropagation(); startLabelEdit('node', n.id, p[0], p[1] - 24); });
+			g.addEventListener('dblclick', function (ev) {
+				ev.stopPropagation();
+				var sp = toScreen(n.x, n.y);
+				startLabelEdit('node', n.id, sp[0], sp[1] - 24);
+			});
 			nodeLayer.appendChild(g);
 		});
+	}
 
+	// Selection overlay: dashed bounding box (in the element's rotated frame),
+	// 8 square handles (corners = proportional resize, edges = single-axis)
+	// and a rotation handle above top-center. Screen space → constant sizes.
+	function renderOverlay() {
+		clearEl(overlayLayer);
+		// Multi-selection members get a lighter dashed box (the primary keeps
+		// the full handle set below).
+		if (selectedMulti.length && selected && selected.kind === 'node') {
+			for (var mi = 0; mi < selectedMulti.length; mi++) {
+				var mn = nodeById(selectedMulti[mi]);
+				if (!mn || (selected.id === mn.id)) continue;
+				var md = nodeExtents(mn);
+				var mh = el('rect', {
+					x: -md.rx - 4, y: -md.ry - 4, width: 2 * md.rx + 8, height: 2 * md.ry + 8,
+					'class': 'sel-box', opacity: '0.85',
+				});
+				mh.setAttribute('transform', nodeTransformAttr(mn));
+				overlayLayer.appendChild(mh);
+			}
+		}
+		if (!selected || selected.kind !== 'node') return;
+		var n = nodeById(selected.id);
+		if (!n) return;
+		var d = nodeExtents(n);
+		var hw = d.rx;
+		// Strokes extend the box to cover their label above the line/curve;
+		// icon elements include their label below.
+		var strokeLike = n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve';
+		var top = -d.ry - (strokeLike && n.label ? 14 : 0);
+		var bot = d.ry + (ICON_TYPES[n.type] ? 14 : 0);
+		var mid = (top + bot) / 2;
+
+		var corners = [[-hw, top], [hw, top], [hw, bot], [-hw, bot]];
+		var pts = corners.map(function (c) { return nodeLocalToScreen(n, c[0], c[1]); });
+		overlayLayer.appendChild(el('polygon', {
+			points: pts.map(function (p) { return p[0] + ',' + p[1]; }).join(' '),
+			'class': 'sel-box',
+		}));
+
+		var handles = [
+			{ lx: -hw, ly: top, ax: 'xy', cursor: 'nwse-resize' },
+			{ lx: 0,   ly: top, ax: 'y',  cursor: 'ns-resize' },
+			{ lx: hw,  ly: top, ax: 'xy', cursor: 'nesw-resize' },
+			{ lx: hw,  ly: mid, ax: 'x',  cursor: 'ew-resize' },
+			{ lx: hw,  ly: bot, ax: 'xy', cursor: 'nwse-resize' },
+			{ lx: 0,   ly: bot, ax: 'y',  cursor: 'ns-resize' },
+			{ lx: -hw, ly: bot, ax: 'xy', cursor: 'nesw-resize' },
+			{ lx: -hw, ly: mid, ax: 'x',  cursor: 'ew-resize' },
+		];
+		handles.forEach(function (hd) {
+			var p = nodeLocalToScreen(n, hd.lx, hd.ly);
+			var h = el('rect', { x: p[0] - 3.5, y: p[1] - 3.5, width: 7, height: 7, 'class': 'sel-handle' });
+			h.style.cursor = hd.cursor;
+			h.addEventListener('pointerdown', function (ev) {
+				if (ev.button !== 0) return;
+				ev.stopPropagation();
+				suppressClick = true;
+				dragOp = { kind: 'resize', id: n.id, handle: hd, pushed: false };
+				capturePointer(ev);
+			});
+			overlayLayer.appendChild(h);
+		});
+
+		// Rotation handle: on the ray from the bbox center through top-center.
+		var tc = nodeLocalToScreen(n, 0, top);
+		var ce = nodeLocalToScreen(n, 0, mid);
+		var dx = tc[0] - ce[0], dy = tc[1] - ce[1];
+		var len = Math.sqrt(dx * dx + dy * dy) || 1;
+		var rp = [tc[0] + (dx / len) * 22, tc[1] + (dy / len) * 22];
+		overlayLayer.appendChild(line(tc[0], tc[1], rp[0], rp[1], { 'class': 'sel-rot-line' }));
+		var rot = el('circle', { cx: rp[0], cy: rp[1], r: 5, 'class': 'sel-rot' });
+		rot.addEventListener('pointerdown', function (ev) {
+			if (ev.button !== 0) return;
+			ev.stopPropagation();
+			suppressClick = true;
+			dragOp = { kind: 'rotate', id: n.id, pushed: false };
+			capturePointer(ev);
+		});
+		overlayLayer.appendChild(rot);
+		var arrow = el('text', { x: rp[0], y: rp[1] + 2.5, 'text-anchor': 'middle', 'class': 'sel-rot-arrow' });
+		arrow.textContent = '↻';
+		overlayLayer.appendChild(arrow);
+	}
+
+	// Structural validation of the model — the "✗ error" condition for the
+	// status bar. (Canvas elements are drawn as glyphs, so a per-element
+	// render failure surfaces here: anything that would break the export or
+	// leave an element unplaceable.)
+	function validateModel() {
+		var problems = [];
+		var seen = {};
+		model.nodes.forEach(function (n) {
+			if (seen[n.id]) problems.push('duplicate element id "' + n.id + '"');
+			seen[n.id] = true;
+			if (!isFinite(n.x) || !isFinite(n.y)) problems.push('element ' + n.id + ' has a non-numeric position');
+			if (n.pts) {
+				for (var pi = 0; pi < n.pts.length; pi++) {
+					if (!isFinite(n.pts[pi][0]) || !isFinite(n.pts[pi][1])) {
+						problems.push('element ' + n.id + ' has a non-numeric stroke point');
+						break;
+					}
+				}
+			}
+		});
+		model.edges.forEach(function (e, i) {
+			if (!seen[e.from]) problems.push('edge ' + (i + 1) + ' references missing node "' + e.from + '"');
+			else if (!seen[e.to]) problems.push('edge ' + (i + 1) + ' references missing node "' + e.to + '"');
+		});
+		return problems;
+	}
+
+	function syncPanels(t0) {
 		syncState();
+		renderSource();
+		renderInspector();
+		syncFormatRow();
+		renderStatus(performance.now() - t0);
+		var problems = validateModel();
+		setStatus(problems.length === 0, problems[0] || 'OK');
+	}
+
+	// Full re-render: model edits, tool changes, pointer-up after a drag.
+	function render() {
+		var t0 = performance.now();
+		renderEdges();
+		renderNodes();
+		renderOverlay();
+		renderMathOverlays();
+		syncPanels(t0);
+		if (emptyState) emptyState.style.display = model.nodes.length ? 'none' : '';
+		updateHistoryButtons();
+	}
+
+	// Drag-time update: patch only the dragged node's transform plus the
+	// dependent layers (edges follow the node; overlay/source/inspector show
+	// live values). No node-layer rebuild, so drags stay at 60fps.
+	function lightRender(n) {
+		var t0 = performance.now();
+		var g = nodeLayer.querySelector('g.node[data-id="' + n.id + '"]');
+		if (g) g.setAttribute('transform', nodeTransformAttr(n));
+		renderEdges();
+		renderOverlay();
+		// Live math overlay follow: the dragged/resized node's fraction moves
+		// and scales with it (multi-selection moves the whole group).
+		if (mathAnchor) {
+			var ids = selectionIds();
+			if (ids.indexOf(n.id) === -1) ids = [n.id];
+			for (var qi = 0; qi < ids.length; qi++) {
+				var ma = mathAnchor[ids[qi]];
+				if (!ma || !ma.div) continue;
+				var qn = nodeById(ids[qi]);
+				if (!qn) continue;
+				ma.div.style.left = Math.round(qn.x * PX_PER_CM * zoom + panX) + 'px';
+				ma.div.style.top = Math.round(-qn.y * PX_PER_CM * zoom + panY + ma.dy * zoom) + 'px';
+				ma.div.style.fontSize = Math.round(14 * zoom * (qn.scaleX || 1)) + 'px';
+				ma.div.style.transform = 'translate(-50%,-50%) rotate(' + (-(qn.rotation || 0)) + 'deg)';
+			}
+		}
+		syncPanels(t0);
 	}
 
 	function syncState() {
-		var json = JSON.stringify(model);
+		// v2 (phase 8c): all figures with per-figure dirty flags; the plugin
+		// writes back only changed existing figures and inserts new ones.
+		var json = JSON.stringify({
+			v: 2, active: activeFig,
+			figures: figures.map(function (f) { return { model: f.model, dirty: f.dirty }; }),
+		});
 		stateInput.value = btoa(unescape(encodeURIComponent(json)));
 	}
 
-	// ---------- tools & interaction ----------
-	function setTool(t) {
-		tool = t;
-		edgeSource = null;
-		selected = null;
-		document.querySelectorAll('#toolbar button').forEach(function (b) {
-			b.classList.toggle('active', b.dataset.tool === t);
+	// ---------- source panel ----------
+	function escapeHtml(s) {
+		return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+	}
+
+	// Basic TikZ highlighting: \commands, numbers, and % comments (an escaped
+	// \% does not start a comment).
+	function highlightLine(lineText) {
+		var cut = lineText.length;
+		for (var i = 0; i < lineText.length; i++) {
+			if (lineText.charAt(i) === '%' && lineText.charAt(i - 1) !== '\\') { cut = i; break; }
+		}
+		var head = escapeHtml(lineText.slice(0, cut))
+			.replace(/\\[a-zA-Z@]+|\\./g, '<span class="tk-cmd">$&</span>')
+			.replace(/(^|[^\w.-])(-?\d+(?:\.\d+)?)/g, '$1<span class="tk-num">$2</span>');
+		if (cut < lineText.length) return head + '<span class="tk-com">' + escapeHtml(lineText.slice(cut)) + '</span>';
+		return head.length ? head : '&nbsp;';
+	}
+
+	// The `%% tikz-canvas:v1:` model comment is plugin plumbing (it carries the
+	// model through note round-trips). It is noise for humans — and editing IT
+	// does nothing, which read as "source edits don't work" — so it is hidden
+	// from the panel and the editor. It is regenerated automatically on Apply
+	// / export; the panel always shows the code that matters.
+	function stripModelComment(text) {
+		var lines = text.split('\n');
+		var out = [];
+		for (var i = 0; i < lines.length; i++) {
+			if (lines[i].trim().indexOf('%% tikz-canvas:v1:') === 0) continue;
+			out.push(lines[i]);
+		}
+		return out.join('\n');
+	}
+
+	function renderSource() {
+		// Empty canvas: show a plain hint instead of the full (~150 line)
+		// generated preamble, so first-start doesn't look like an error.
+		if (!model.nodes.length && !model.edges.length) {
+			sourceView.innerHTML = '<div class="source-empty">No diagram yet — pick an element from the Library, then the source appears here.</div>';
+			return;
+		}
+		var lines = stripModelComment(tikzGen.generateTikz(model)).split('\n');
+		var html = '';
+		for (var i = 0; i < lines.length; i++) {
+			html += '<div class="srcline"><span class="ln">' + (i + 1) + '</span><span class="lc">' + highlightLine(lines[i]) + '</span></div>';
+		}
+		sourceView.innerHTML = html;
+	}
+
+	// ---------- source editing ----------
+	// The Source panel is read-only until the ✎ button opens it as a text
+	// area. Ctrl+Enter (or leaving the field) parses the code back into the
+	// model via tikzGen.parseCanvasSource; Esc cancels. Parse failures keep
+	// the model untouched and show the red status indicator.
+	var sourceEditor = null;
+	var stOk = document.getElementById('stOk');
+
+	function setStatus(ok, msg) {
+		stOk.textContent = ok ? '✓ OK' : '✗ ' + msg;
+		stOk.classList.toggle('err', !ok);
+	}
+
+	// Footer "Ln x, Col y" — tracks the source editor caret while editing;
+	// resets to 1/1 when the read-only view is showing (UI re-design footer).
+	function updateLnCol() {
+		if (!lnCol) return;
+		if (!sourceEditor) { lnCol.textContent = 'Ln 1, Col 1'; return; }
+		var pos = sourceEditor.selectionStart || 0;
+		var upto = sourceEditor.value.slice(0, pos);
+		var nl = upto.lastIndexOf('\n');
+		lnCol.textContent = 'Ln ' + upto.split('\n').length + ', Col ' + (pos - nl);
+	}
+
+	function startSourceEdit() {
+		if (sourceEditor) return;
+		var ta = document.createElement('textarea');
+		ta.id = 'sourceEdit';
+		ta.value = stripModelComment(tikzGen.generateTikz(model));
+		ta.spellcheck = false;
+		sourceView.style.display = 'none';
+		sourceView.parentNode.insertBefore(ta, sourceView.nextSibling);
+		sourceEditor = ta;
+		stHint.textContent = 'Editing source — Ctrl+Enter to apply · Esc to cancel';
+		// Focus places the caret at the END of the source, which would auto-scroll
+		// the textarea to the bottom — put the caret at the start and reset the
+		// scroll position instead.
+		setTimeout(function () {
+			ta.focus();
+			try { ta.setSelectionRange(0, 0); } catch (e) { }
+			ta.scrollTop = 0;
+			updateLnCol();
+		}, 0);
+		ta.addEventListener('keydown', function (ev) {
+			ev.stopPropagation();
+			if (ev.key === 'Escape') cancelSourceEdit();
+			if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); commitSourceEdit(); }
+			updateLnCol();
 		});
-		svg.classList.toggle('crosshair', t !== 'select');
-		hint.textContent =
-			t === 'select' ? 'Drag to move · double-click to rename · click to select, Del to remove' :
-			t === 'delete' ? 'Click a node or edge to delete it' :
-			t.indexOf('add:') === 0 ? 'Click on the canvas to place the ' + t.slice(4) :
-			'Click a source node, then a target node';
+		ta.addEventListener('keyup', updateLnCol);
+		ta.addEventListener('click', updateLnCol);
+		ta.addEventListener('input', updateLnCol);
+		ta.addEventListener('blur', function () { commitSourceEdit(); });
+	}
+
+	function endSourceEdit() {
+		if (!sourceEditor) return;
+		sourceEditor.remove();
+		sourceEditor = null;
+		sourceView.style.display = '';
+		updateLnCol(); // back to the read-only view: reset the footer caret
+		setTool(tool); // restores the hint text
+	}
+
+	function cancelSourceEdit() {
+		endSourceEdit();
 		render();
 	}
 
-	document.querySelectorAll('#toolbar button').forEach(function (b) {
+	function commitSourceEdit() {
+		if (!sourceEditor) return;
+		var parsed = tikzGen.parseCanvasSource(sourceEditor.value);
+		trace('source commit: ' + (parsed ? 'ok (' + parsed.nodes.length + ' nodes, ' + parsed.edges.length + ' edges)' : 'parse failed'));
+		if (parsed) {
+			// The scopes cannot express every model field — the imported-SVG
+			// back-reference (imageId) lives only in the model. Re-attach it by
+			// node id so a source round-trip never turns icons into "missing".
+			var prevById = {};
+			for (var pi = 0; pi < model.nodes.length; pi++) prevById[model.nodes[pi].id] = model.nodes[pi];
+			for (var pj = 0; pj < parsed.nodes.length; pj++) {
+				var pn = parsed.nodes[pj], prev = prevById[pn.id];
+				if (prev && prev.imageId && pn.type === 'image') pn.imageId = prev.imageId;
+			}
+		}
+		if (!parsed) {
+			// Untouched generated empty document — a no-op, the canvas stays empty.
+			if (sourceEditor.value.trim() === stripModelComment(tikzGen.generateTikz({ nodes: [], edges: [] })).trim()) {
+				endSourceEdit();
+				setStatus(true, 'OK');
+				stHint.textContent = 'Nothing to apply yet — the canvas is empty.';
+				return;
+			}
+			setStatus(false, 'source is not a canvas diagram — fix the markup or press Esc to discard');
+			sourceEditor.focus();
+			return;
+		}
+		recordStep();
+		model.nodes = parsed.nodes;
+		model.edges = parsed.edges;
+		selected = null;
+		endSourceEdit();
+		setStatus(true, 'OK');
+		render();
+	}
+
+	document.getElementById('srcEditBtn').addEventListener('click', function () {
+		if (sourceEditor) commitSourceEdit();
+		else startSourceEdit();
+	});
+	// The panel is read-only until ✎ — say so when users try to type in it.
+	sourceView.addEventListener('click', function () {
+		if (sourceEditor) return;
+		stHint.textContent = 'Read-only — press ✎ Edit (top of this panel) to modify the code.';
+	});
+
+	// ---------- copy & export & insert ----------
+	function copySource() {
+		var text = tikzGen.generateTikz(model);
+		function done(ok) {
+			stHint.textContent = ok ? 'TikZ copied to the clipboard ✓' : 'Copy failed — select the source text and copy it manually';
+			trace('copy source: ' + (ok ? 'ok' : 'failed'));
+		}
+		function legacy() {
+			try {
+				var ta = document.createElement('textarea');
+				ta.value = text;
+				ta.style.position = 'fixed';
+				ta.style.opacity = '0';
+				document.body.appendChild(ta);
+				ta.select();
+				var ok = document.execCommand('copy');
+				ta.remove();
+				done(!!ok);
+			} catch (e2) { done(false); }
+		}
+		try {
+			if (navigator.clipboard && navigator.clipboard.writeText) {
+				navigator.clipboard.writeText(text).then(function () { done(true); }, legacy);
+			} else legacy();
+		} catch (e) { legacy(); }
+	}
+	document.getElementById('srcCopyBtn').addEventListener('click', copySource);
+	// One-click "export as TikZ": the generated source is copied to the clipboard
+	// so it can be pasted into any TikZ-capable renderer.
+	var exportTikzBtn = document.getElementById('exportTikzBtn');
+	if (exportTikzBtn) exportTikzBtn.addEventListener('click', copySource);
+
+	// ---------- toolbar: grid snap (phase 8e) ----------
+	// Placement, node-move, text placement and drawn free-end commits all
+	// funnel through toCm()/snapCmPt(), which read snapEnabled — so a single
+	// toggle covers every snap-aware path, and registry-driven placements stay
+	// consistent without the toggle reaching them.
+	var snapBtn = document.getElementById('snapBtn');
+	if (snapBtn) {
+		snapBtn.classList.toggle('active', snapEnabled); // mirror the static HTML (and stay consistent if it changes)
+		snapBtn.addEventListener('click', function () {
+			snapEnabled = !snapEnabled;
+			snapBtn.classList.toggle('active', snapEnabled);
+			stHint.textContent = snapEnabled
+				? 'Snap on — placements align to the 0.25 cm grid.'
+				: 'Snap off — placements use exact (2-decimal) coordinates.';
+		});
+	}
+
+	// ---------- toolbar action: export (phase 8d) ----------
+	// Export the ACTIVE figure to a file the user picks: compile the TikZ source
+	// via the plugin (which owns the shared compiler) and write it to a folder
+	// the user chooses in a native directory picker.
+	var exporting = false;
+	function exportCurrentFigure(format) {
+		if (exporting) return;
+		var btnSvg = document.getElementById('exportSvgBtn');
+		var btnPng = document.getElementById('exportPngBtn');
+		if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') {
+			stHint.textContent = 'Export is only available inside Joplin — the file is written to a folder you pick.';
+			return;
+		}
+		exporting = true;
+		if (btnSvg) btnSvg.disabled = true;
+		if (btnPng) btnPng.disabled = true;
+		var f = figures[activeFig];
+		stHint.textContent = 'Exporting ' + format.toUpperCase() + ' — compiling “' + f.label + '”…';
+		window.webviewApi.postMessage({
+			type: 'tikzCanvas:exportImage', format: format, label: f.label, model: f.model,
+		}).then(function (r) {
+			exporting = false;
+			if (btnSvg) btnSvg.disabled = false;
+			if (btnPng) btnPng.disabled = false;
+			if (r && r.ok) {
+				stHint.textContent = 'Exported  “' + r.filePath + '”';
+			} else if (r && r.cancelled) {
+				stHint.textContent = 'Export cancelled — no file written.';
+			} else {
+				stHint.textContent = 'Export failed: ' + ((r && r.error) || 'unknown error');
+			}
+		}, function (err) {
+			exporting = false;
+			if (btnSvg) btnSvg.disabled = false;
+			if (btnPng) btnPng.disabled = false;
+			stHint.textContent = 'Export failed: ' + (err || 'unknown error');
+		});
+	}
+	var exportSvgBtn = document.getElementById('exportSvgBtn');
+	if (exportSvgBtn) exportSvgBtn.addEventListener('click', function () { exportCurrentFigure('svg'); });
+	var exportPngBtn = document.getElementById('exportPngBtn');
+	if (exportPngBtn) exportPngBtn.addEventListener('click', function () { exportCurrentFigure('png'); });
+
+	// "Insert into note" = the dialog's Apply button: Joplin's webview host
+	// forwards a form submit to the dialog's submit button (id 'submit'),
+	// which closes the dialog with the model in formData.
+	document.getElementById('insertBtn').addEventListener('click', function () {
+		syncState(); // belt & braces — formData must carry the latest model
+		trace('insert into note requested');
+		var form = document.querySelector('form[name="tikzcanvas"]') || document.querySelector('form');
+		if (!form) return;
+		if (typeof form.requestSubmit === 'function') {
+			form.requestSubmit();
+		} else {
+			form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+		}
+	});
+
+	// ---------- inspector ----------
+	function inspRow(k, v) {
+		return '<div class="insp-row"><span class="insp-k">' + k + '</span><span class="insp-v">' + escapeHtml(v) + '</span></div>';
+	}
+
+	function round2(n) { return (Math.round(n * 100) / 100).toString(); }
+
+	// ---------- Inspector v2 style controls (phase 8a) ----------
+	// Library elements only: the Style section is hidden for raw-snippet
+	// nodes, whose code we do not own. Every control edits plain TikZ node
+	// options inside the element's generated snippet (tikzGen.nodeSnippet),
+	// so the canvas glyph is untouched — the exported/compiled output is
+	// what changes.
+
+	var STYLE_COLOR_NAMES = ['red', 'blue', 'green', 'orange', 'purple', 'cyan', 'magenta', 'yellow', 'gray', 'darkgray', 'lightgray', 'black'];
+
+	function selOpt(value, text, current) {
+		return '<option value="' + value + '"' + (value === current ? ' selected' : '') + '>' + text + '</option>';
+	}
+
+	function shapeOptions(current) {
+		var groups = [['Network', []], ['Basic', []]]; // filled from the type registry
+		tikzGen.CANVAS_TYPES.forEach(function (t) {
+			groups[t.category === 'network' ? 0 : 1][1].push(t.type);
+		});
+		var html = '';
+		groups.forEach(function (g) {
+			html += '<optgroup label="' + g[0] + '">';
+			g[1].forEach(function (t) { html += selOpt(t, NODE_DEFS[t].label, current); });
+			html += '</optgroup>';
+		});
+		return html;
+	}
+
+	function styleSection(n) {
+		if (n.snippet) return ''; // raw snippet: not a library element, no v2 controls
+		var isStroke = n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve';
+		return '<div class="insp-section">Style</div>' +
+			'<div class="insp-form">' +
+				'<label for="inspShape">Shape</label><select id="inspShape" title="Change this element&#39;s shape — any library shape works">' + shapeOptions(n.type) + '</select>' +
+				(isStroke ? '' : '<label for="inspSep" title="Padding around the content inside the element body. Leave empty for the default.">Inner sep (mm)</label><input id="inspSep" type="number" min="0" step="0.5" value="' + (n.innerSep !== undefined ? round2(n.innerSep) : '') + '">') +
+				(isStroke ? '' : '<label for="inspMinW" title="Minimum width of the element body. Leave empty for the default.">Min width (mm)</label><input id="inspMinW" type="number" min="0" step="1" value="' + (n.minW !== undefined ? round2(n.minW) : '') + '">') +
+				(isStroke ? '' : '<label for="inspMinH" title="Minimum height of the element body. Leave empty for the default.">Min height (mm)</label><input id="inspMinH" type="number" min="0" step="1" value="' + (n.minH !== undefined ? round2(n.minH) : '') + '">') +
+				'<label for="inspAlign">Text align</label><select id="inspAlign">' +
+					selOpt('', 'Center', n.align || '') + selOpt('left', 'Left', n.align || '') + selOpt('right', 'Right', n.align || '') + '</select>' +
+				'<label for="inspWeight">Font weight</label><select id="inspWeight">' +
+					selOpt('', 'Normal', n.fontWeight || '') + selOpt('bold', 'Bold', n.fontWeight || '') + selOpt('italic', 'Italic', n.fontWeight || '') + '</select>' +
+				(isStroke ? '' : '<label for="inspFamily">Font family</label><select id="inspFamily">' +
+					selOpt('', 'Default', n.fontFamily || '') + selOpt('sffamily', 'Sans', n.fontFamily || '') + selOpt('rmfamily', 'Serif', n.fontFamily || '') + selOpt('ttfamily', 'Mono', n.fontFamily || '') + '</select>' +
+				'<label for="inspSize">Font size</label><select id="inspSize">' +
+					selOpt('', 'Default', n.fontSize || '') + selOpt('large', 'Large', n.fontSize || '') + selOpt('Large', 'Larger', n.fontSize || '') + selOpt('huge', 'Huge', n.fontSize || '') + '</select>') +
+				'<label for="inspColor">Text color</label><select id="inspColor">' +
+					selOpt('', 'Default', n.textColor || '') +
+					STYLE_COLOR_NAMES.map(function (c) { return selOpt(c, c.charAt(0).toUpperCase() + c.slice(1), n.textColor || ''); }).join('') + '</select>' +
+			'</div>';
+	}
+
+	function renderInspector() {
+		// Never rebuild while the user is typing in one of the inspector's
+		// inputs — it would steal focus and reset the caret. The next render
+		// after blur re-syncs everything.
+		var ae = document.activeElement;
+		if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && inspectorBody.contains(ae)) return;
+
+		if (!selected || (selected.kind === 'node' && !nodeById(selected.id))) {
+			inspectorBody.innerHTML = '<div class="insp-empty">Nothing selected. Click a node or edge with the Select tool.</div>';
+			return;
+		}
+
+		if (selected.kind === 'edge') {
+			var e = model.edges[selected.index];
+			inspectorBody.innerHTML = !e ? '<div class="insp-empty">Nothing selected.</div>' :
+				'<div class="section-title">Edge</div>' +
+				inspRow('From', e.from) +
+				inspRow('To', e.to) +
+				inspRow('Style', e.dashed ? 'dashed' : 'solid') +
+				inspRow('Label', e.label || '—');
+			return;
+		}
+
+		var n = nodeById(selected.id);
+		var def = NODE_DEFS[n.type] || NODE_DEFS.box;
+		// The input values use round2 — exactly what the exported scope shows.
+		inspectorBody.innerHTML =
+			'<div class="section-title">' + escapeHtml(def.label) + ' · ' + escapeHtml(n.id) + '</div>' +
+			'<div class="insp-section">Transform</div>' +
+			'<div class="insp-form">' +
+				'<label for="inspX">X (cm)</label><input id="inspX" type="number" step="0.25" value="' + round2(n.x) + '">' +
+				'<label for="inspY">Y (cm)</label><input id="inspY" type="number" step="0.25" value="' + round2(n.y) + '">' +
+				'<label for="inspSX">Scale X</label><input id="inspSX" type="number" step="0.1" min="0.2" value="' + round2(n.scaleX || 1) + '">' +
+				'<label for="inspSY">Scale Y</label><input id="inspSY" type="number" step="0.1" min="0.2" value="' + round2(n.scaleY || 1) + '">' +
+				'<label for="inspRot">Rotate (°)</label><input id="inspRot" type="number" step="5" value="' + round2(n.rotation || 0) + '">' +
+			'</div>' +
+			styleSection(n) +
+			'<div class="insp-section">Snippet</div>' +
+			'<textarea id="inspSnippet" spellcheck="false"></textarea>' +
+			(n.snippet ? '<div class="insp-note">custom snippet — the canvas shows the standard glyph, the export uses your code verbatim</div>' : '') +
+			'<div class="insp-actions">' +
+				'<button id="inspDelete" title="Delete this element">🗑 Delete</button>' +
+				'<button id="inspDuplicate" title="Duplicate this element">⧉ Duplicate</button>' +
+			'</div>';
+		document.getElementById('inspSnippet').value = tikzGen.nodeSnippet(n);
+		wireInspector(n);
+	}
+
+	function wireInspector(n) {
+		// One undo step per focus session: the pre-edit state is captured on
+		// focus, live typing only patches the model, and the first real
+		// change records that snapshot — so typing "3" into X is ONE undo
+		// step, not one per keystroke.
+		function applyNum(id, fn, min) {
+			var input = document.getElementById(id);
+			if (!input) return;
+			var focusSnap = null, pushed = false;
+			input.addEventListener('focus', function () { focusSnap = snapshot(); pushed = false; });
+			input.addEventListener('input', function () {
+				var v = parseFloat(input.value);
+				if (isNaN(v)) return;
+				if (min !== undefined && v < min) return;
+				fn(v);
+				if (!pushed) { recordStep(focusSnap); pushed = true; }
+				lightRender(n);
+			});
+			input.addEventListener('change', function () { render(); });
+		}
+		applyNum('inspX', function (v) { n.x = v; });
+		applyNum('inspY', function (v) { n.y = v; });
+		applyNum('inspSX', function (v) { n.scaleX = v; }, SCALE_MIN);
+		applyNum('inspSY', function (v) { n.scaleY = v; }, SCALE_MIN);
+		applyNum('inspRot', function (v) { n.rotation = ((v + 180) % 360 + 360) % 360 - 180; });
+
+		// Raw snippet editing, debounced ~300ms. Recognized shapes map back to
+		// type/label (canvas glyph swaps live); anything else is kept as a raw
+		// override and exported verbatim.
+		var ta = document.getElementById('inspSnippet');
+		ta.addEventListener('input', function () {
+			if (snippetTimer) clearTimeout(snippetTimer);
+			snippetTimer = setTimeout(function () {
+				snippetTimer = null;
+				var preSnap = snapshot();
+				var beforeType = n.type, beforeLabel = n.label, beforeSnip = n.snippet;
+				var beforeStyle = JSON.stringify(styleFields(n));
+				var beforePts = JSON.stringify(n.pts);
+				var text = ta.value.trim();
+				var parsed = tikzGen.parseElementSnippet(ta.value);
+				if (parsed) {
+					n.type = parsed.type;
+					n.label = parsed.label;
+					delete n.snippet;
+					// The typed snippet is now the source of truth for style:
+					// apply what it carries, drop what it does not.
+					for (var i = 0; i < tikzGen.STYLE_KEYS.length; i++) {
+						var sk = tikzGen.STYLE_KEYS[i];
+						if (parsed.style && parsed.style[sk] !== undefined) n[sk] = parsed.style[sk];
+						else delete n[sk];
+					}
+					if (parsed.pts) n.pts = parsed.pts; else delete n.pts; // stroke geometry (phase 8b)
+					trace('snippet edit: parsed as ' + parsed.type);
+				} else if (text) {
+					n.snippet = text;
+					trace('snippet edit: raw override (' + text.length + ' chars)');
+				} else {
+					delete n.snippet;
+				}
+				if (n.type !== beforeType || n.label !== beforeLabel || n.snippet !== beforeSnip ||
+					beforeStyle !== JSON.stringify(styleFields(n)) || beforePts !== JSON.stringify(n.pts)) recordStep(preSnap);
+				render();
+			}, 300);
+		});
+		ta.addEventListener('keydown', function (ev) { ev.stopPropagation(); });
+
+		// Style controls (phase 8a). Dropdowns commit one change at a time, so
+		// each `change` is exactly one undo step; the size fields behave like
+		// the transform inputs (one step per focus session), and an empty
+		// value resets to the default.
+		function applySelect(id, fn) {
+			var sel = document.getElementById(id);
+			if (!sel) return;
+			sel.addEventListener('change', function () {
+				recordStep(); // pre-change state — one undo step per selection
+				fn(sel.value);
+				render();
+			});
+		}
+		applySelect('inspShape', function (v) { if (NODE_DEFS[v]) changeType(n, v); });
+		applySelect('inspAlign', function (v) { if (v && v !== 'center') n.align = v; else delete n.align; });
+		applySelect('inspWeight', function (v) { if (v) n.fontWeight = v; else delete n.fontWeight; });
+		applySelect('inspFamily', function (v) { if (v) n.fontFamily = v; else delete n.fontFamily; });
+		applySelect('inspSize', function (v) { if (v) n.fontSize = v; else delete n.fontSize; });
+		applySelect('inspColor', function (v) { if (v) n.textColor = v; else delete n.textColor; });
+
+		function applyNumOpt(id, key) {
+			var input = document.getElementById(id);
+			if (!input) return;
+			var focusSnap = null, pushed = false;
+			input.addEventListener('focus', function () { focusSnap = snapshot(); pushed = false; });
+			input.addEventListener('input', function () {
+				var before = JSON.stringify(n);
+				if (input.value === '') delete n[key];
+				else { var v = parseFloat(input.value); if (!isNaN(v) && v >= 0) n[key] = v; }
+				if (before === JSON.stringify(n)) return; // no real change yet
+				if (!pushed) { recordStep(focusSnap); pushed = true; }
+				lightRender(n);
+			});
+			input.addEventListener('change', function () { render(); });
+		}
+		applyNumOpt('inspSep', 'innerSep');
+		applyNumOpt('inspMinW', 'minW');
+		applyNumOpt('inspMinH', 'minH');
+
+		document.getElementById('inspDelete').addEventListener('click', deleteSelected);
+		document.getElementById('inspDuplicate').addEventListener('click', duplicateSelected);
+	}
+
+	// Inspector shape change. Stroke geometry migrates with the element:
+	// 2-point types keep the chord (or get a default one), a curve is derived
+	// from it when needed, non-stroke shapes drop it.
+	function changeType(n, t) {
+		var from = n.pts;
+		function chord2(src) { return [[src[0][0], src[0][1]], [src[src.length - 1][0], src[src.length - 1][1]]]; }
+		if (t === 'line' || t === 'arrow') {
+			n.pts = from && from.length >= 2 ? chord2(from) : [[-0.75, 0], [0.75, 0]];
+		} else if (t === 'curve') {
+			var c4 = from && from.length === 4 ? from.map(function (p) { return [p[0], p[1]]; }) : null;
+			if (!c4) {
+				var ch = from && from.length >= 2 ? chord2(from) : [[-0.75, 0], [0.75, 0]];
+				var cc = tikzGen.curveControls(ch[0], ch[1]);
+				c4 = [ch[0], [r2(cc[0][0]), r2(cc[0][1])], [r2(cc[1][0]), r2(cc[1][1])], ch[1]];
+			}
+			n.pts = c4;
+		} else {
+			delete n.pts;
+		}
+		n.type = t;
+	}
+
+	function deleteSelected() {
+		if (!selected) return;
+		recordStep();
+		if (selected.kind === 'node') {
+			var ids = selectionIds();
+			model.edges = model.edges.filter(function (e) {
+				return ids.indexOf(e.from) === -1 && ids.indexOf(e.to) === -1;
+			});
+			model.nodes = model.nodes.filter(function (n) { return ids.indexOf(n.id) === -1; });
+			trace('deleted ' + ids.length + ' element(s)');
+		} else {
+			model.edges.splice(selected.index, 1);
+			trace('deleted edge #' + selected.index);
+		}
+		selected = null;
+		selectedMulti = [];
+		render();
+	}
+
+	function duplicateSelected() {
+		if (!selected || selected.kind !== 'node') return;
+		var src = nodeById(selected.id);
+		if (!src) return;
+		recordStep();
+		var copy = {
+			id: nextId(), type: src.type, label: nextAutoLabel(src.type),
+			x: src.x + 0.5, y: src.y - 0.5,
+			scaleX: src.scaleX || 1, scaleY: src.scaleY || 1, rotation: src.rotation || 0,
+		};
+		if (src.snippet) copy.snippet = src.snippet;
+		passStyle(copy, src); // style fields travel with the element
+		if (src.pts) copy.pts = src.pts.map(function (p) { return [p[0], p[1]]; }); // stroke geometry too
+		model.nodes.push(copy);
+		selected = { kind: 'node', id: copy.id };
+		trace('duplicated ' + src.id + ' -> ' + copy.id);
+		render();
+	}
+
+	// ---------- status bar ----------
+	function renderStatus(ms) {
+		var modeLabel = tool === 'select' ? 'select' :
+			tool === 'edge' ? 'link' : tool === 'edgeDashed' ? 'ebgp' :
+			isDrawTool(tool) ? 'draw:' + tool : tool;
+		stMode.textContent = 'Mode: ' + modeLabel;
+		stSel.textContent = 'Sel: ' + (selected ? (selectedMulti.length + (selected.kind === 'node' ? 1 : 0)) : 0);
+		stEl.textContent = 'Elements: ' + (model.nodes.length + model.edges.length);
+		stPerf.textContent = 'Render: ' + ms.toFixed(1) + ' ms';
+	}
+
+	// ---------- tools & interaction ----------
+	// ---------- tool registry: the single place toolbar tools are defined ----------
+	// Adding/removing a tool = editing this table (and its behavior branch in
+	// the pointer handlers below). Buttons are built from it at boot into the
+	// #toolButtons span of the dialog HTML; `section` controls the separators.
+	var TOOLS = [
+		{ id: 'select', icon: '✋', label: 'Select', section: 'select', title: 'Select / move — Esc deselects' },
+		{ id: 'equation', icon: '∑', label: 'Equation', section: 'select', title: 'Place a LaTeX math equation — click the canvas, then type TeX between the $$ markers · the note render shows the real math' },
+		{ id: 'edge', icon: '🔗', label: 'Link', section: 'link', title: 'Solid link — drag from a source node to a target (or click both)' },
+		{ id: 'edgeDashed', icon: '〰', label: 'eBGP', section: 'link', title: 'Dashed BGP link — drag from a source node to a target' },
+		{ id: 'line', icon: '╱', label: 'Line', section: 'draw', title: 'Draw a straight line — drag on the canvas, release commits · endpoints snap to nodes' },
+		{ id: 'arrow', icon: '→', label: 'Arrow', section: 'draw', title: 'Draw an arrow — drag from tail to head · endpoints snap to nodes' },
+		{ id: 'curve', icon: '〜', label: 'Curve', section: 'draw', title: 'Draw a Bézier curve — drag from start to end (auto bend) · endpoints snap to nodes' },
+		{ id: 'text', icon: 'T', label: 'Text', section: 'draw', title: 'Place free text — click on the canvas, then type' },
+		{ id: 'delete', icon: '🗑', label: 'Delete', section: 'edit', title: 'Delete a node or edge — Del/Backspace deletes the selection' },
+	];
+
+	function buildToolbar() {
+		var tb = document.getElementById('toolButtons');
+		if (!tb) return;
+		var lastSection = null;
+		TOOLS.forEach(function (t) {
+			if (lastSection && t.section !== lastSection) {
+				var s = document.createElement('span');
+				s.className = 'sep';
+				tb.appendChild(s);
+			}
+			lastSection = t.section;
+			var b = document.createElement('button');
+			b.className = 'tbtn';
+			b.id = 'tool-' + t.id; // menus/tests drive tools by id
+			b.dataset.tool = t.id;
+			b.title = t.title;
+			b.textContent = t.icon + ' ' + t.label;
+			tb.appendChild(b);
+		});
+	}
+
+	// ---------- figure tabs (phase 8c) ----------
+	var figBar = null, figPlusBtn = null;
+
+	function makeTabButton(f, i) {
+		var b = document.createElement('button');
+		b.className = 'fig-tab';
+		b.dataset.fig = String(i);
+		b.title = f.hadModel
+			? 'Existing figure in the note — Apply replaces its TikZ if changed'
+			: 'New figure — inserted as a new ```tikz block on Apply';
+		b.textContent = f.label;
+		b.addEventListener('click', function () { setFigure(i); });
+		return b;
+	}
+
+	function markActiveTab() {
+		if (!figBar) return;
+		for (var i = 0; i < figBar.children.length; i++) {
+			var b = figBar.children[i];
+			if (b.dataset && b.dataset.fig !== undefined) b.classList.toggle('active', Number(b.dataset.fig) === activeFig);
+		}
+	}
+
+	function buildFigureTabs() {
+		var bar = document.getElementById('figureTabs');
+		if (!bar) return;
+		figBar = bar;
+		figures.forEach(function (f, i) { bar.appendChild(makeTabButton(f, i)); });
+		figPlusBtn = document.createElement('button');
+		figPlusBtn.className = 'fig-add';
+		figPlusBtn.id = 'figAddBtn'; // id so menus/tests can drive it (and the harness registry picks it up)
+		figPlusBtn.title = 'Add a new figure — inserted as a new ```tikz block on Apply';
+		figPlusBtn.textContent = '+';
+		figPlusBtn.addEventListener('click', function () { addFigure(); });
+		bar.appendChild(figPlusBtn);
+		markActiveTab();
+	}
+
+	function setFigure(idx) {
+		if (idx < 0 || idx >= figures.length || idx === activeFig) return;
+		// Commit any pending label text into the CURRENT figure before leaving.
+		closeLabelEdit(true);
+		endSourceEdit();
+		var cur = figures[activeFig];
+		cur.panX = panX; cur.panY = panY; cur.zoom = zoom; cur.selected = selected;
+		activeFig = idx;
+		var f = figures[idx];
+		model = f.model;
+		history = f.history;
+		panX = f.panX; panY = f.panY; zoom = f.zoom || 1;
+		selected = f.selected || null;
+		if (!f.fitted && model.nodes.length) fitToContent(); // first visit: center the content
+		f.fitted = true;
+		edgeSource = null; connectDrag = null; drawDrag = null; dragOp = null;
+		removeDrawPreview();
+		markActiveTab();
+		updateHistoryButtons();
+		trace('figure ' + idx + ' (' + f.label + ') active');
+		render();
+	}
+
+	function addFigure() {
+		var extra = figures.length - initialFigCount; // count of "+" figures so far
+		var f = makeFigure(extra > 0 ? 'New ' + (extra + 1) : 'New', false, null);
+		figures.push(f);
+		if (figBar) figBar.insertBefore(makeTabButton(f, figures.length - 1), figPlusBtn);
+		setFigure(figures.length - 1);
+	}
+
+	function setTool(t) {
+		tool = t;
+		trace('setTool ' + t);
+		edgeSource = null;
+		selected = null;
+		dragOp = null;
+		connectDrag = null;
+		drawDrag = null;
+		removeDrawPreview();
+		document.querySelectorAll('[data-tool]').forEach(function (b) {
+			b.classList.toggle('active', b.dataset.tool === t);
+		});
+		svg.classList.toggle('crosshair', t !== 'select');
+		stHint.textContent =
+			t === 'select' ? 'Drag to move · handles resize/rotate · arrows nudge (Shift=10px) · Ctrl+D duplicates · Del deletes · Ctrl+Z undo / Ctrl+Shift+Z redo · space/middle-drag pans · wheel zooms' :
+			isDrawTool(t) ? 'Drag on the canvas to draw a ' + NODE_DEFS[t].label.toLowerCase() + ' — endpoints snap to nodes · release commits, Esc cancels' :
+			t === 'equation' ? 'Click the canvas to place a math equation — type LaTeX between the $$ markers · the note render shows the real math' :
+			t === 'text' ? 'Click on the canvas to place text, then type it · Esc exits' :
+			t === 'delete' ? 'Click a node or edge to delete it' :
+			'Drag from a source node onto a target node — or click source, then target';
+		render();
+	}
+
+	// ---------- SVG library import (phase 9) ----------
+	// Imported libraries are persisted plugin-side (dataDir) and arrive as
+	// plain data in the init payload. Cards are rendered dynamically, so a
+	// freshly imported library appears without re-opening the dialog.
+	var importedSectionEls = [];
+	// Per-library collapsed state (session-only, keyed by library id) — the
+	// section titles act as collapse toggles.
+	var collapsedLibs = {};
+	var importBarEl = document.getElementById('libImportBar');
+	var importHint = document.getElementById('importHint');
+	var importNameInput = document.getElementById('importNameInput');
+	var importFolderBtn = document.getElementById('importFolderBtn');
+	var importFilesBtn = document.getElementById('importFilesBtn');
+	var importCancelBtn = document.getElementById('importCancelBtn');
+	var libImportBtn = document.getElementById('libImportBtn');
+
+	function importBarShow(show) { if (importBarEl) importBarEl.hidden = !show; }
+	function importBarHint(msg, isError) {
+		if (!importHint) return;
+		importHint.textContent = msg || '';
+		importHint.classList.toggle('err', !!isError);
+	}
+	function closeImportBar() { importBarShow(false); }
+	function openImportBar() {
+		// Preserve the Library panel's scroll position across the reflow —
+		// toggling the bar must not yank the panel to the top.
+		var wrap = document.getElementById('libraryWrap');
+		var st = wrap ? wrap.scrollTop : 0;
+		importBarShow(true);
+		importBarHint('');
+		if (wrap) wrap.scrollTop = st;
+		if (importNameInput) {
+			importNameInput.value = '';
+			setTimeout(function () { importNameInput.focus(); }, 0);
+		}
+	}
+	function currentImportName() {
+		if (!importNameInput) return null;
+		var v = String(importNameInput.value || '').trim();
+		return v ? v : null;
+	}
+
+	function applyImportedLibraries(libs) {
+		importedLibraries = normalizeLibraries(Array.isArray(libs) ? libs : []);
+		renderImportedLibraries();
+	}
+
+	function renderImportedLibraries() {
+		var wrap = document.getElementById('libraryWrap');
+		if (!wrap) return;
+		// Rebuild in place: preserve the scroll position so importing or renaming
+		// doesn't yank the panel to the top or bottom.
+		var savedScrollTop = wrap.scrollTop;
+		for (var i = 0; i < importedSectionEls.length; i++) {
+			var oldSec = importedSectionEls[i];
+			if (oldSec && oldSec.parentNode) oldSec.parentNode.removeChild(oldSec);
+		}
+		importedSectionEls = [];
+		for (var li = 0; li < importedLibraries.length; li++) {
+			(function (lib) {
+			if (!lib || !lib.items || !lib.items.length) return;
+			var sec = document.createElement('div');
+			sec.className = 'lib-imported-section';
+			sec.setAttribute('data-lib-id', lib.id);
+			// Section title: click anywhere on it to collapse/expand this
+			// library; the ✎ on the right renames it (persisted plugin-side).
+			var collapsed = !!collapsedLibs[lib.id];
+			var title = document.createElement('div');
+			title.className = 'section-title lib-section-title';
+			title.title = collapsed ? 'Expand this library' : 'Collapse this library';
+			var titleLeft = document.createElement('span');
+			titleLeft.className = 'lib-section-title-left';
+			var caret = document.createElement('span');
+			caret.className = 'lib-caret';
+			caret.textContent = collapsed ? '▶' : '▼';
+			var nameSpan = document.createElement('span');
+			nameSpan.className = 'lib-section-name';
+			nameSpan.textContent = lib.name + ' (' + lib.items.length + ')';
+			titleLeft.appendChild(caret);
+			titleLeft.appendChild(nameSpan);
+			var renameBtn = document.createElement('button');
+			renameBtn.className = 'lib-rename';
+			renameBtn.title = 'Rename this library';
+			renameBtn.textContent = '✎';
+			renameBtn.setAttribute('data-lib-id', lib.id);
+			// The Ungrouped bucket is reserved — renaming it would rename the umbrella.
+			if (lib.name === 'Ungrouped') renameBtn.hidden = true;
+			renameBtn.addEventListener('click', function (ev) {
+				if (ev && ev.stopPropagation) ev.stopPropagation();
+				startLibraryRename(lib, titleLeft, renameBtn);
+			});
+			title.appendChild(titleLeft);
+			title.appendChild(renameBtn);
+			title.addEventListener('click', function (ev) {
+				if (ev && ev.stopPropagation) ev.stopPropagation();
+				if (collapsedLibs[lib.id]) {
+					delete collapsedLibs[lib.id];
+					grid.hidden = false;
+					caret.textContent = '▼';
+				} else {
+					collapsedLibs[lib.id] = true;
+					grid.hidden = true;
+					caret.textContent = '▶';
+				}
+				title.title = collapsedLibs[lib.id] ? 'Expand this library' : 'Collapse this library';
+			});
+			var grid = document.createElement('div');
+			grid.className = 'lib-grid';
+			if (collapsed) grid.hidden = true;
+			for (var j = 0; j < lib.items.length; j++) {
+				(function (item) {
+					var card = document.createElement('div');
+					card.className = 'lib-card';
+					card.dataset.lib = 'img:' + item.id;
+					card.dataset.kind = 'node';
+					card.dataset.imported = '1';
+					card.draggable = true;
+					card.title = item.label + ' — imported SVG';
+					card.innerHTML = '<div class="lib-head"><span class="lib-name">' + escapeHtml(item.label) + '</span></div>' +
+						'<div class="lib-preview"><img src="' + svgDataUri(item.src) + '" alt=""></div>' +
+						'<div class="lib-sub">IMPORTED</div>';
+					card.addEventListener('click', function () {
+						if (tool !== 'select') setTool('select');
+						placeImage(item, viewCenterCm());
+					});
+					card.addEventListener('dragstart', function (ev) {
+						ev.dataTransfer.setData('text/x-tikz-lib', 'img:' + item.id);
+						ev.dataTransfer.effectAllowed = 'copy';
+					});
+					grid.appendChild(card);
+				})(lib.items[j]);
+			}
+			sec.appendChild(title);
+			sec.appendChild(grid);
+			wrap.appendChild(sec);
+			importedSectionEls.push(sec);
+			})(importedLibraries[li]);
+		}
+		wrap.scrollTop = savedScrollTop;
+		applyLibFilter(); // keep the search filter applied over the fresh cards
+	}
+
+	// Inline rename — swaps the section name span for an input; Enter commits,
+	// Esc/blur discards. The plugin owns the data (rename is persisted).
+	function startLibraryRename(lib, nameSpan, renameBtn) {
+		if (!lib) return;
+		if (typeof window === 'undefined' || !window.webviewApi || typeof window.webviewApi.postMessage !== 'function') {
+			stHint.textContent = 'Library rename is only available inside Joplin.';
+			return;
+		}
+		var finished = false;
+		var input = document.createElement('input');
+		input.type = 'text';
+		input.className = 'lib-rename-input';
+		input.value = lib.name;
+		input.maxLength = 120;
+		input.spellcheck = false;
+		input.addEventListener('click', function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); });
+		var title = nameSpan.parentNode;
+		var before = renameBtn;
+		title.removeChild(nameSpan);
+		title.insertBefore(input, before);
+		renameBtn.hidden = true;
+		setTimeout(function () { input.focus(); input.select(); }, 0);
+		function done(commit) {
+			if (finished) return;
+			finished = true;
+			var name = String(input.value || '').trim();
+			if (input.parentNode) input.parentNode.removeChild(input);
+			renameBtn.hidden = false;
+			if (!commit || !name || name === lib.name) { renderImportedLibraries(); return; }
+			window.webviewApi.postMessage({ type: 'tikzCanvas:renameLibrary', id: lib.id, name: name }).then(function (r) {
+				if (r && r.ok) {
+					applyImportedLibraries(r.libraries);
+					stHint.textContent = 'Renamed library to “' + name + '”';
+				} else {
+					stHint.textContent = (r && r.error) || 'Rename failed';
+					renderImportedLibraries();
+				}
+			}, function (err) {
+				stHint.textContent = 'Rename failed: ' + (err || 'unknown error');
+				renderImportedLibraries();
+			});
+		}
+		input.addEventListener('keydown', function (ev) {
+			ev.stopPropagation();
+			if (ev.key === 'Enter') { ev.preventDefault(); done(true); }
+			else if (ev.key === 'Escape') { ev.preventDefault(); done(false); }
+		});
+		input.addEventListener('blur', function () { done(true); });
+	}
+
+	function runImport(mode) {
+		var wrap = document.getElementById('libraryWrap');
+		var st = wrap ? wrap.scrollTop : 0;
+		var name = currentImportName();
+		if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') {
+			importBarHint('Import is only available inside Joplin.', true);
+			return;
+		}
+		if (importFolderBtn) importFolderBtn.disabled = true;
+		if (importFilesBtn) importFilesBtn.disabled = true;
+		importBarHint('Picking files…');
+		window.webviewApi.postMessage({
+			type: 'tikzCanvas:import', mode: mode, libraryName: name || null,
+		}).then(function (r) {
+			if (importFolderBtn) importFolderBtn.disabled = false;
+			if (importFilesBtn) importFilesBtn.disabled = false;
+			if (!r || !r.ok) {
+				if (r && r.cancelled) { closeImportBar(); return; }
+				importBarHint((r && r.error) || 'Import failed', true);
+				return;
+			}
+			applyImportedLibraries(r.libraries);
+			closeImportBar();
+			var wrap2 = document.getElementById('libraryWrap');
+			if (wrap2) wrap2.scrollTop = st;
+			stHint.textContent = 'Added ' + (r.added || 0) + ' SVG(s) to “' + (r.library ? r.library.name : 'Ungrouped') + '”' + (r.skipped ? ' (' + r.skipped + ' skipped)' : '');
+		}, function (err) {
+			if (importFolderBtn) importFolderBtn.disabled = false;
+			if (importFilesBtn) importFilesBtn.disabled = false;
+			importBarHint('Import failed: ' + (err || 'unknown error'), true);
+		});
+	}
+
+	if (libImportBtn) libImportBtn.addEventListener('click', openImportBar);
+	if (importCancelBtn) importCancelBtn.addEventListener('click', closeImportBar);
+	if (importFolderBtn) importFolderBtn.addEventListener('click', function () { runImport('folder'); });
+	if (importFilesBtn) importFilesBtn.addEventListener('click', function () { runImport('file'); });
+	if (importNameInput) {
+		importNameInput.addEventListener('keydown', function (ev) {
+			ev.stopPropagation();
+			if (ev.key === 'Enter') { ev.preventDefault(); runImport('file'); }
+			else if (ev.key === 'Escape') { ev.preventDefault(); closeImportBar(); }
+		});
+	}
+	renderImportedLibraries();
+
+	// ---------- formatting row (UI re-design) ----------
+	// Real mappings only (confirmed design): B/I ↔ the selected node's
+	// fontWeight (model domain ''|'bold'|'italic' — mutually exclusive, same
+	// as the Inspector select), Text color ↔ textColor (named TikZ colors,
+	// same domain as the Inspector), ▤ ↔ the Inspector tab, ▦ Grid ↔
+	// gridLayer visibility, ⊞ Snap ↔ the existing snap toggle (static HTML).
+	// The remaining mockup controls (object style, label font/size, underline,
+	// fill/stroke color + width, alignment, layer order, canvas background)
+	// are visual-only placeholders — disabled in the HTML, nothing wired here.
+	var styleToggleBtn = document.getElementById('styleToggleBtn');
+	var boldBtn = document.getElementById('boldBtn');
+	var italicBtn = document.getElementById('italicBtn');
+	var labelFontDd = document.getElementById('labelFontDd');
+	var labelSizeDd = document.getElementById('labelSizeDd');
+	var fmtTextColor = document.getElementById('fmtTextColor');
+	var textColorSwatch = document.getElementById('textColorSwatch');
+	var gridBtn = document.getElementById('gridBtn');
+	var footerZoom = document.getElementById('footerZoom');
+	var lnCol = document.getElementById('lnCol');
+	var gridVisible = true;
+
+	// Named TikZ colors → CSS swatch approximations (the model stores NAMES).
+	var SWATCH_CSS = { red: '#e05252', blue: '#4a86e8', green: '#4caf6d', orange: '#e8944a', purple: '#9b6bd6', cyan: '#4ac3d6', magenta: '#d66bb0', yellow: '#e8d44a', gray: '#8a8f98', darkgray: '#5c6169', lightgray: '#c9cdd3', black: '#22262b' };
+
+	if (fmtTextColor) {
+		var colorOpts = '<option value="">Default</option>';
+		for (var ci = 0; ci < STYLE_COLOR_NAMES.length; ci++) {
+			colorOpts += '<option value="' + STYLE_COLOR_NAMES[ci] + '">' +
+				STYLE_COLOR_NAMES[ci].charAt(0).toUpperCase() + STYLE_COLOR_NAMES[ci].slice(1) + '</option>';
+		}
+		fmtTextColor.innerHTML = colorOpts;
+	}
+
+	function selectedStyleNode() {
+		if (!selected || selected.kind !== 'node') return null;
+		return nodeById(selected.id);
+	}
+
+	function applyFontWeightFromRow(w) {
+		var n = selectedStyleNode();
+		if (!n) { stHint.textContent = 'Select an element first — B/I apply to the selection.'; return; }
+		recordStep();
+		if (w) n.fontWeight = w; else delete n.fontWeight;
+		render();
+	}
+
+	if (boldBtn) boldBtn.addEventListener('click', function () {
+		var n = selectedStyleNode();
+		applyFontWeightFromRow(n && n.fontWeight === 'bold' ? null : 'bold');
+	});
+	if (italicBtn) italicBtn.addEventListener('click', function () {
+		var n = selectedStyleNode();
+		applyFontWeightFromRow(n && n.fontWeight === 'italic' ? null : 'italic');
+	});
+	// Shared by the row's select and the Format ▸ Text color menu entries.
+	function applyRowTextColor(v) {
+		var n = selectedStyleNode();
+		if (!n) { stHint.textContent = 'Select an element first — the text color applies to the selection.'; syncFormatRow(); return; }
+		recordStep();
+		if (v) n.textColor = v; else delete n.textColor;
+		render();
+	}
+	if (fmtTextColor) fmtTextColor.addEventListener('change', function () {
+		applyRowTextColor(fmtTextColor.value);
+	});
+	var alignBtns = { alignLeftBtn: 'left', alignCenterHBtn: 'centerH', alignRightBtn: 'right', alignTopBtn: 'top', alignMiddleVBtn: 'centerV' };
+	for (var abId in alignBtns) {
+		(function (id, mode) {
+			var b = document.getElementById(id);
+			if (b) b.addEventListener('click', function () { alignSelected(mode); });
+		})(abId, alignBtns[abId]);
+	}
+	var bringFwd = document.getElementById('bringFwdBtn');
+	if (bringFwd) bringFwd.addEventListener('click', function () { orderSelected(1); });
+	var sendBwd = document.getElementById('sendBwdBtn');
+	if (sendBwd) sendBwd.addEventListener('click', function () { orderSelected(-1); });
+	if (labelFontDd) labelFontDd.addEventListener('change', function () { applyRowFont('fontFamily', labelFontDd.value); });
+	if (labelSizeDd) labelSizeDd.addEventListener('change', function () { applyRowFont('fontSize', labelSizeDd.value); });
+	if (gridBtn) {
+		gridBtn.classList.toggle('active', gridVisible); // mirror the static HTML (same idiom as snapBtn)
+		gridBtn.addEventListener('click', function () {
+			gridVisible = !gridVisible;
+			if (gridLayer && gridLayer.style) gridLayer.style.display = gridVisible ? '' : 'none';
+			gridBtn.classList.toggle('active', gridVisible);
+		});
+	}
+	if (styleToggleBtn) styleToggleBtn.addEventListener('click', function () {
+		var rp = document.getElementById('rightPanel');
+		if (rp && rp.classList.contains('collapsed')) { rp.classList.remove('collapsed'); updatePanelToggles(); }
+		setRightTab(rightTab === 'inspector' ? 'library' : 'inspector');
+	});
+
+	// ---------- alignment + layer order (the format bar's ↑↓ / align buttons) ----------
+	function alignSelected(mode) {
+		var ids = selectionIds();
+		if (!ids.length) { stHint.textContent = 'Select an element first — alignment moves the selection.'; syncFormatRow(); return; }
+		var nodes = ids.map(function (id) { return nodeById(id); });
+		var worldL = -panX / zoom, worldT = -panY / zoom;
+		var worldR = ((svg.clientWidth || 1200) - panX) / zoom;
+		var worldB = ((svg.clientHeight || 700) - panY) / zoom;
+		var margin = 45; // 1 cm of breathing room inside the visible area
+		function halfW(n) { return nodeExtents(n).rx * (n.scaleX || 1); }
+		function halfH(n) { return nodeExtents(n).ry * (n.scaleY || 1); }
+		recordStep();
+		if (nodes.length === 1) {
+			// Single selection: align within the visible canvas.
+			var n1 = nodes[0], nx = n1.x, ny = n1.y;
+			if (mode === 'left') nx = worldL + margin + halfW(n1);
+			else if (mode === 'centerH') nx = (worldL + worldR) / 2;
+			else if (mode === 'right') nx = worldR - margin - halfW(n1);
+			else if (mode === 'top') ny = worldT + margin + halfH(n1);
+			else if (mode === 'centerV') ny = (worldT + worldB) / 2;
+			if (snapEnabled) { nx = Math.round(nx / 0.25) * 0.25; ny = Math.round(ny / 0.25) * 0.25; }
+			n1.x = Math.round(nx * 100) / 100;
+			n1.y = Math.round(ny * 100) / 100;
+		} else {
+			// Group: align the members to each other (the group's extremes).
+			var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+			for (var gi = 0; gi < nodes.length; gi++) {
+				var g = nodes[gi];
+				minX = Math.min(minX, g.x - halfW(g));
+				maxX = Math.max(maxX, g.x + halfW(g));
+				minY = Math.min(minY, g.y - halfH(g));
+				maxY = Math.max(maxY, g.y + halfH(g));
+			}
+			for (var gj = 0; gj < nodes.length; gj++) {
+				var gn = nodes[gj];
+				if (mode === 'left') gn.x = Math.round((minX + halfW(gn)) * 100) / 100;
+				else if (mode === 'right') gn.x = Math.round((maxX - halfW(gn)) * 100) / 100;
+				else if (mode === 'centerH') gn.x = Math.round(((minX + maxX) / 2) * 100) / 100;
+				else if (mode === 'top') gn.y = Math.round((minY + halfH(gn)) * 100) / 100;
+				else if (mode === 'centerV') gn.y = Math.round(((minY + maxY) / 2) * 100) / 100;
+			}
+		}
+		render();
+		stHint.textContent = 'Aligned ' + mode + (nodes.length > 1 ? ' across ' + nodes.length + ' elements' : ' within the visible canvas');
+	}
+
+	function orderSelected(dir) {
+		var n = selectedStyleNode();
+		if (!n) { stHint.textContent = 'Select an element first — layer order moves the selection.'; syncFormatRow(); return; }
+		var idx = model.nodes.indexOf(n);
+		var to = idx + dir;
+		if (to < 0 || to >= model.nodes.length) {
+			stHint.textContent = dir > 0 ? 'Already the topmost element' : 'Already the bottom element';
+			return;
+		}
+		recordStep();
+		model.nodes.splice(idx, 1);
+		model.nodes.splice(to, 0, n);
+		render();
+		stHint.textContent = dir > 0 ? 'Brought one step forward' : 'Sent one step backward';
+	}
+
+	// Shared by the row dropdowns and the Inspector (same model fields).
+	function applyRowFont(key, v) {
+		var n = selectedStyleNode();
+		if (!n) { stHint.textContent = 'Select an element first — font controls apply to the selection.'; syncFormatRow(); return; }
+		recordStep();
+		if (v) n[key] = v; else delete n[key];
+		render();
+	}
+
+	// Reflect the selection in the formatting row (called from syncPanels).
+	function syncFormatRow() {
+		var n = selectedStyleNode();
+		if (boldBtn) boldBtn.classList.toggle('active', !!(n && n.fontWeight === 'bold'));
+		if (italicBtn) italicBtn.classList.toggle('active', !!(n && n.fontWeight === 'italic'));
+		if (fmtTextColor) fmtTextColor.value = (n && n.textColor) || '';
+		if (textColorSwatch) textColorSwatch.style.background = (n && n.textColor && SWATCH_CSS[n.textColor]) || '#e8eaed';
+		if (labelFontDd) labelFontDd.value = (n && n.fontFamily) || '';
+		if (labelSizeDd) labelSizeDd.value = (n && n.fontSize) || '';
+		if (styleToggleBtn) styleToggleBtn.classList.toggle('active', rightTab === 'inspector');
+	}
+
+	buildToolbar();
+	buildFigureTabs();
+	document.querySelectorAll('[data-tool]').forEach(function (b) {
 		b.addEventListener('click', function () { setTool(b.dataset.tool); });
 	});
 
-	var dragging = null;
+	// Exports + Insert live in the File menu / menubar now (phase 10) — the
+	// buttons stay in the DOM so menus/tests drive the same handlers.
+	['exportTikzBtn', 'exportSvgBtn', 'exportPngBtn', 'insertBtn', 'menuLayer', 'helpOverlay'].forEach(function (id) {
+		var b = document.getElementById(id);
+		if (b) b.hidden = true; // mirror the static HTML (harness stubs default to visible)
+	});
+
+	// ---------- library search (phase 10) ----------
+	var libSearch = document.getElementById('libSearch');
+	function applyLibFilter() {
+		if (!libSearch) return;
+		var q = String(libSearch.value || '').trim().toLowerCase();
+		var wrap = document.getElementById('libraryWrap');
+		if (!wrap || !wrap.querySelectorAll) return;
+		var cards = wrap.querySelectorAll('.lib-card');
+		for (var i = 0; i < cards.length; i++) {
+			var c = cards[i];
+			var hay = String(c.title || '') + ' ' + String(c.textContent || '');
+			c.classList.toggle('filtered-out', !!q && hay.toLowerCase().indexOf(q) === -1);
+		}
+		// Sections (built-in .lib-section + imported .lib-imported-section) hide
+		// entirely when none of their cards match.
+		var sections = wrap.querySelectorAll('.lib-section, .lib-imported-section');
+		for (var j = 0; j < sections.length; j++) {
+			var secEl = sections[j];
+			var vis = 0;
+			var secCards = secEl.querySelectorAll('.lib-card');
+			for (var k = 0; k < secCards.length; k++) {
+				if (!secCards[k].classList.contains('filtered-out')) vis++;
+			}
+			secEl.classList.toggle('filtered-out', !!q && vis === 0);
+		}
+	}
+	if (libSearch) {
+		libSearch.addEventListener('input', applyLibFilter);
+		libSearch.addEventListener('change', applyLibFilter);
+		// Joplin's host page submits the WHOLE dialog on Enter in any text
+		// input — keep field keystrokes away from it.
+		libSearch.addEventListener('keydown', function (ev) {
+			ev.stopPropagation();
+			if (ev.key === 'Enter') { ev.preventDefault(); libSearch.blur(); }
+			if (ev.key === 'Escape') { libSearch.value = ''; applyLibFilter(); }
+		});
+	}
+
+	// ---------- menubar menus + help + top-bar Apply/Cancel (phase 10) ----------
+	var menuLayer = document.getElementById('menuLayer');
+	var helpOverlay = document.getElementById('helpOverlay');
+	var helpCloseBtn = document.getElementById('helpCloseBtn');
+	var applyBtn = document.getElementById('applyBtn');
+	var cancelBtn = document.getElementById('cancelBtn');
+	var openMenuBtn = null;
+
+	function clickBtn(id) {
+		var b = document.getElementById(id);
+		if (b && typeof b.click === 'function') b.click();
+	}
+	function clickPanelToggle(panel) {
+		var btns = document.querySelectorAll('.panel-toggle');
+		for (var i = 0; i < btns.length; i++) {
+			if (btns[i].dataset && btns[i].dataset.panel === panel) { btns[i].click(); return; }
+		}
+	}
+	function submitCanvasForm(cancel) {
+		var submitNow = function () {
+			var flag = document.getElementById('canvasCancel');
+			if (flag) flag.value = cancel ? '1' : '';
+			syncState(); // formData must carry the latest model (same as the old Insert button)
+			var form = document.querySelector('form[name="tikzcanvas"]') || document.querySelector('form');
+			if (!form) return;
+			if (typeof form.requestSubmit === 'function') form.requestSubmit();
+			else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+		};
+		// The native forwarder button was hidden after boot; Joplin's close
+		// mechanism needs it back in the list before the form can be
+		// forwarded. Restore it, wait for the plugin's ack, then submit.
+		if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') { submitNow(); return; }
+		try {
+			window.webviewApi.postMessage({ type: 'tikzCanvas:restoreDialogButtons' }).then(submitNow, submitNow);
+		} catch (e) {
+			submitNow();
+		}
+	}
+	function openHelpAt(sectionId) {
+		if (!helpOverlay) return;
+		helpOverlay.hidden = false;
+		var sec = sectionId ? document.getElementById(sectionId) : null;
+		if (sec && typeof sec.scrollIntoView === 'function') {
+			try { sec.scrollIntoView(); } catch (e) { }
+		}
+	}
+	function closeHelp() {
+		if (helpOverlay && !helpOverlay.hidden) { helpOverlay.hidden = true; return true; }
+		return false;
+	}
+	function closeOpenMenu() {
+		if (menuLayer && !menuLayer.hidden) {
+			menuLayer.hidden = true;
+			// Clear entry elements explicitly (works on the real DOM and the
+			// harness's fake DOM, where innerHTML='' leaves children intact).
+			while (menuLayer.children.length) {
+				menuLayer.removeChild(menuLayer.children[menuLayer.children.length - 1]);
+			}
+			if (openMenuBtn) openMenuBtn.classList.remove('open');
+			openMenuBtn = null;
+			return true;
+		}
+		return false;
+	}
+
+	// Menu definitions. Actions reuse the exact handlers the toolbar buttons
+	// use (clickBtn) so there is one implementation of every behavior.
+	var MENU_DEFS = {
+		file: [
+			{ label: 'Export', arrow: true, sub: [
+				{ label: 'TikZ — copy source to clipboard', act: function () { clickBtn('exportTikzBtn'); } },
+				{ label: 'SVG — save a vector file…', act: function () { clickBtn('exportSvgBtn'); } },
+				{ label: 'PNG — save a raster file…', act: function () { clickBtn('exportPngBtn'); } },
+			] },
+			{ sep: true },
+			{ label: 'Close (cancel)', mk: 'Esc', act: function () { submitCanvasForm(true); } },
+		],
+		edit: [
+			{ label: 'Undo', mk: 'Ctrl+Z', act: function () { clickBtn('undoBtn'); } },
+			{ label: 'Redo', mk: 'Ctrl+Y', act: function () { clickBtn('redoBtn'); } },
+			{ sep: true },
+			{ label: 'Duplicate selection', mk: 'Ctrl+D', act: function () { if (selected && selected.kind === 'node') duplicateSelected(); } },
+			{ label: 'Delete selection', mk: 'Del', act: function () { if (selected) deleteSelected(); } },
+		],
+		view: [
+			{ label: 'Zoom in', act: function () { clickBtn('zoomIn'); } },
+			{ label: 'Zoom out', act: function () { clickBtn('zoomOut'); } },
+			{ label: 'Zoom 100%', act: function () { clickBtn('zoom100'); } },
+			{ label: 'Fit to window', act: function () { clickBtn('zoomFit'); } },
+			{ sep: true },
+			{ label: 'Toggle grid', act: function () { clickBtn('gridBtn'); } },
+			{ label: 'Toggle snap', act: function () { clickBtn('snapBtn'); } },
+			{ sep: true },
+			{ label: 'Show/hide Source panel', act: function () { clickPanelToggle('leftPanel'); } },
+			{ label: 'Show/hide Library panel', act: function () { clickPanelToggle('rightPanel'); } },
+		],
+		insert: [
+			{ label: 'Add equations', act: function () { clickBtn('tool-equation'); } },
+			{ label: 'New figure tab', act: function () { clickBtn('figAddBtn'); } },
+		],
+		format: [
+			{ label: 'Bold', act: function () { clickBtn('boldBtn'); } },
+			{ label: 'Italic', act: function () { clickBtn('italicBtn'); } },
+			{ sep: true },
+			{ label: 'Text color', arrow: true, sub: (function () {
+				var entries = [{ label: 'Default', act: function () { applyRowTextColor(''); } }];
+				for (var i = 0; i < STYLE_COLOR_NAMES.length; i++) {
+					(function (cn) {
+						entries.push({ label: cn.charAt(0).toUpperCase() + cn.slice(1), act: function () { applyRowTextColor(cn); } });
+					})(STYLE_COLOR_NAMES[i]);
+				}
+				return entries;
+			})() },
+		],
+		tools: [
+			{ label: 'Import SVG library…', act: function () { clickBtn('libImportBtn'); } },
+		],
+		help: [
+			{ label: 'Getting started', act: function () { openHelpAt('help-getting-started'); } },
+			{ label: 'Canvas', act: function () { openHelpAt('help-canvas'); } },
+			{ label: 'Source code panel', act: function () { openHelpAt('help-source'); } },
+			{ label: 'Library & import', act: function () { openHelpAt('help-library'); } },
+			{ label: 'Export', act: function () { openHelpAt('help-export'); } },
+			{ label: 'Formatting row', act: function () { openHelpAt('help-format'); } },
+			{ label: 'Keyboard shortcuts', act: function () { openHelpAt('help-shortcuts'); } },
+		],
+	};
+
+	function buildMenuEntries(parent, entries, depth) {
+		for (var i = 0; i < entries.length; i++) {
+			(function (e) {
+				if (e.sep) {
+					var s = document.createElement('div');
+					s.className = 'menu-sep';
+					parent.appendChild(s);
+					return;
+				}
+				var b = document.createElement('button');
+				b.type = 'button';
+				b.className = 'menu-entry' + (depth > 0 ? ' sub' : '');
+				b.textContent = e.label;
+				if (e.mk) {
+					var mk = document.createElement('span');
+					mk.className = 'mk';
+					mk.textContent = e.mk;
+					b.appendChild(mk);
+				}
+				if (e.sub) {
+					var arrow = document.createElement('span');
+					arrow.className = 'arrow';
+					arrow.textContent = '▸';
+					b.appendChild(arrow);
+					var sub = document.createElement('div');
+					sub.className = 'menu-sub';
+					sub.hidden = true;
+					buildMenuEntries(sub, e.sub, depth + 1);
+					b.addEventListener('click', function (ev) {
+						if (ev && ev.stopPropagation) ev.stopPropagation();
+						sub.hidden = !sub.hidden;
+					});
+					parent.appendChild(b);
+					parent.appendChild(sub);
+					return;
+				}
+				b.addEventListener('click', function (ev) {
+					if (ev && ev.stopPropagation) ev.stopPropagation();
+					closeOpenMenu();
+					if (e.act) e.act();
+				});
+				parent.appendChild(b);
+			})(entries[i]);
+		}
+	}
+
+	function toggleMenu(key, btn) {
+		// Assumes any open menu was already closed by the caller (wireMenus).
+		if (!menuLayer) return;
+		var def = MENU_DEFS[key];
+		if (!def) return;
+		menuLayer.innerHTML = '';
+		buildMenuEntries(menuLayer, def, 0);
+		var r = btn.getBoundingClientRect();
+		var maxLeft = (window.innerWidth || 1200) - 260;
+		menuLayer.style.left = Math.max(6, Math.min(r.left, maxLeft)) + 'px';
+		menuLayer.style.top = (r.bottom + 4) + 'px';
+		menuLayer.hidden = false;
+		btn.classList.add('open');
+		openMenuBtn = btn;
+	}
+
+	(function wireMenus() {
+		var ids = { file: 'menuFile', edit: 'menuEdit', view: 'menuView', insert: 'menuInsert', format: 'menuFormat', tools: 'menuTools', help: 'menuHelp' };
+		for (var key in ids) {
+			(function (k, id) {
+				var btn = document.getElementById(id);
+				if (!btn) return;
+				btn.addEventListener('click', function (ev) {
+					if (ev && ev.stopPropagation) ev.stopPropagation();
+					var wasOpen = openMenuBtn === btn;
+					closeOpenMenu();
+					if (!wasOpen) toggleMenu(k, btn);
+				});
+			})(key, ids[key]);
+		}
+	})();
+
+	document.addEventListener('click', function (ev) {
+		// Click anywhere outside an open menu closes it. Menu-internal clicks
+		// stop propagation, so reaching here means "outside".
+		if (openMenuBtn) closeOpenMenu();
+	});
+
+	if (helpCloseBtn) helpCloseBtn.addEventListener('click', closeHelp);
+	if (helpOverlay) helpOverlay.addEventListener('click', function (ev) {
+		// Backdrop click closes; clicks inside the panel stop propagation.
+		if (ev && ev.target === helpOverlay) closeHelp();
+	});
+	if (applyBtn) applyBtn.addEventListener('click', function () { submitCanvasForm(false); });
+	if (cancelBtn) cancelBtn.addEventListener('click', function () { submitCanvasForm(true); });
+
+	// The native button bar shows a blank forwarder pill (the close mechanism
+	// needs a submit-id button in Joplin's list). Once the view is up, ask the
+	// plugin to empty the list — the bar and its margin disappear; the
+	// forwarder is restored only during the Apply/Cancel handshake.
+	function postPluginMessage(msg) {
+		if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') return;
+		try {
+			var p = window.webviewApi.postMessage(msg);
+			if (p && typeof p.catch === 'function') p.catch(function () { });
+		} catch (e) { }
+	}
+	postPluginMessage({ type: 'tikzCanvas:hideDialogButtons' });
+
+	// ---------- library: click to add at center, drag-and-drop to place ----------
+	function placeNode(type, cm) {
+		recordStep();
+		var node = { id: nextId(), type: type, x: cm[0], y: cm[1], label: nextAutoLabel(type), scaleX: 1, scaleY: 1, rotation: 0 };
+		model.nodes.push(node);
+		trace('placed ' + type + ' as ' + node.id + ' at (' + cm[0] + ',' + cm[1] + ')');
+		if (tool !== 'select') setTool('select'); // otherwise the render below suffices
+		selected = { kind: 'node', id: node.id };
+		render();
+	}
+
+	// Imported SVG asset placement (phase 9) — stores only the item id; the
+	// source resolves via the library registry at render time.
+	function placeImage(item, cm) {
+		recordStep();
+		var node = { id: nextId(), type: 'image', x: cm[0], y: cm[1], label: item.label, imageId: item.id, scaleX: 1, scaleY: 1, rotation: 0 };
+		model.nodes.push(node);
+		trace('placed image ' + item.id + ' as ' + node.id + ' at (' + cm[0] + ',' + cm[1] + ')');
+		if (tool !== 'select') setTool('select');
+		selected = { kind: 'node', id: node.id };
+		render();
+	}
+
+	function viewCenterCm() {
+		return toCm((svg.clientWidth || 1200) / 2, (svg.clientHeight || 700) / 2);
+	}
+
+	document.querySelectorAll('.lib-card').forEach(function (card) {
+		var id = card.dataset.lib;
+		var kind = card.dataset.kind;
+		card.addEventListener('click', function () {
+			if (kind === 'edge') {
+				setTool(card.dataset.dashed === '1' ? 'edgeDashed' : 'edge');
+				return;
+			}
+			if (id.indexOf('img:') === 0) {
+				var item = findImportedItem(id.slice(4));
+				if (item) placeImage(item, viewCenterCm());
+				return;
+			}
+			placeNode(id, viewCenterCm());
+		});
+		card.addEventListener('dragstart', function (ev) {
+			if (kind !== 'node') { ev.preventDefault(); return; }
+			ev.dataTransfer.setData('text/x-tikz-lib', id);
+			ev.dataTransfer.effectAllowed = 'copy';
+		});
+	});
+	canvasWrap.addEventListener('dragover', function (ev) {
+		if (ev.dataTransfer && Array.prototype.indexOf.call(ev.dataTransfer.types, 'text/x-tikz-lib') >= 0) {
+			ev.preventDefault();
+			ev.dataTransfer.dropEffect = 'copy';
+		}
+	});
+	canvasWrap.addEventListener('drop', function (ev) {
+		var id = ev.dataTransfer.getData('text/x-tikz-lib');
+		if (!id) return;
+		ev.preventDefault();
+		var pt = svgPoint(ev);
+		if (id.indexOf('img:') === 0) {
+			var item = findImportedItem(id.slice(4));
+			if (item) placeImage(item, toCm(pt[0], pt[1]));
+			return;
+		}
+		placeNode(id, toCm(pt[0], pt[1]));
+	});
+
+	// ---------- zoom & pan ----------
+	document.getElementById('zoomIn').addEventListener('click', function () {
+		zoomAt(zoom * 1.25, (svg.clientWidth || 1200) / 2, (svg.clientHeight || 700) / 2);
+	});
+	document.getElementById('zoomOut').addEventListener('click', function () {
+		zoomAt(zoom / 1.25, (svg.clientWidth || 1200) / 2, (svg.clientHeight || 700) / 2);
+	});
+	document.getElementById('zoom100').addEventListener('click', zoomTo100);
+	document.getElementById('zoomFit').addEventListener('click', fitToContent);
+
+	// ---------- undo / redo buttons (phase 7) ----------
+	document.getElementById('undoBtn').addEventListener('click', function () { doUndo(); });
+	document.getElementById('redoBtn').addEventListener('click', function () { doRedo(); });
+
+	canvasWrap.addEventListener('wheel', function (ev) {
+		ev.preventDefault();
+		var pt = svgPoint(ev);
+		zoomAt(zoom * Math.pow(1.0015, -ev.deltaY), pt[0], pt[1]);
+	}, { passive: false });
+
+	var spaceDown = false;
+	var panning = null;
+	var suppressClick = false;
+	// Active element gesture: { kind:'move'|'resize'|'rotate', id, handle? }.
+	var dragOp = null;
+	// Active drag-to-connect gesture: { from, dashed, moved, px:[worldX,worldY]|null }.
+	var connectDrag = null;
+	// Active drag-to-draw gesture (phase 8b): { type, sx, sy, cm, px, moved }.
+	var drawDrag = null;
+
+	function isDrawTool(t) { return t === 'line' || t === 'arrow' || t === 'curve'; }
+
+	// Topmost node whose (scaled, unrotated) bbox contains the world point.
+	// A small tolerance makes drops near the edge count too.
+	function nodeAtWorld(wx, wy) {
+		var PAD = 4;
+		for (var i = model.nodes.length - 1; i >= 0; i--) {
+			var n = model.nodes[i];
+			if (n.pts) {
+				// Strokes: distance to the sampled shape (a thin bbox would be
+				// unclickable).
+				var s = strokeSamplesWorld(n);
+				for (var j = 0; j < s.length; j++) {
+					var ddx = wx - s[j][0], ddy = wy - s[j][1];
+					if (ddx * ddx + ddy * ddy <= 36) return n; // 6 world px
+				}
+				continue;
+			}
+			var d = nodeExtents(n);
+			var c = toWorld(n.x, n.y);
+			if (Math.abs(wx - c[0]) <= d.rx * (n.scaleX || 1) + PAD && Math.abs(wy - c[1]) <= d.ry * (n.scaleY || 1) + PAD) return n;
+		}
+		return null;
+	}
+
+	// Rubber-band line from the source node's boundary to the cursor.
+	function drawConnectPreview() {
+		var old = document.getElementById('connectPreview');
+		if (old) old.parentNode.removeChild(old);
+		if (!connectDrag || !connectDrag.px) return;
+		var a = nodeById(connectDrag.from);
+		if (!a) return;
+		var c = clipToBoundary(a, connectDrag.px[0], connectDrag.px[1]);
+		var l = line(c[0], c[1], connectDrag.px[0], connectDrag.px[1], { id: 'connectPreview', 'class': 'edge-line connect-preview' });
+		if (connectDrag.dashed) l.setAttribute('stroke-dasharray', '6 4');
+		edgeLayer.appendChild(l);
+	}
+
+	// ---------- drawing tools (phase 8b) ----------
+	// Line/arrow/curve: drag on empty canvas from start to end. Curve control
+	// points are auto-derived from the chord (tikzGen.curveControls). Text:
+	// click places a text element at the cursor and opens its label editor.
+	function removeDrawPreview() {
+		var p = document.getElementById('drawPreview');
+		if (p && p.parentNode) p.parentNode.removeChild(p);
+	}
+
+	// Effective endpoints of an in-flight draw gesture (world px). An end snaps
+	// to the boundary of a node when the pointer is over one — so you can
+	// start on one node and release on another, like drawing a link. Free ends
+	// stay at the raw position (grid-snapped on commit).
+	function drawDragPoints(dd, cwx, cwy) {
+		var w0 = toWorld(dd.cm[0], dd.cm[1]);
+		var sx = w0[0], sy = w0[1];
+		if (dd.anchorId) {
+			var a = nodeById(dd.anchorId);
+			if (a) { var ca = clipToBoundary(a, cwx, cwy); sx = ca[0]; sy = ca[1]; }
+		}
+		var e = nodeAtWorld(cwx, cwy);
+		if (e && (!dd.anchorId || e.id !== dd.anchorId)) {
+			var cb = clipToBoundary(e, sx, sy);
+			return { sx: sx, sy: sy, ex: cb[0], ey: cb[1], aSnap: !!dd.anchorId, bSnap: true };
+		}
+		return { sx: sx, sy: sy, ex: cwx, ey: cwy, aSnap: !!dd.anchorId, bSnap: false };
+	}
+
+	function drawDrawPreview() {
+		removeDrawPreview();
+		if (!drawDrag || !drawDrag.px) return;
+		var ep = drawDragPoints(drawDrag, drawDrag.px[0], drawDrag.px[1]);
+		var a = [ep.sx, ep.sy];
+		var b = [ep.ex, ep.ey];
+		var g = el('g', { id: 'drawPreview' });
+		if (drawDrag.type === 'curve') {
+			var relA = [a[0] / PX_PER_CM, -a[1] / PX_PER_CM];
+			var relB = [b[0] / PX_PER_CM, -b[1] / PX_PER_CM];
+			var cc = tikzGen.curveControls(relA, relB);
+			function W(p) { return p[0] * PX_PER_CM + ',' + (-p[1] * PX_PER_CM); }
+			g.appendChild(el('path', {
+				d: 'M' + a[0] + ',' + a[1] + ' C' + W(cc[0]) + ' ' + W(cc[1]) + ' ' + b[0] + ',' + b[1],
+				'class': 'edge-line connect-preview',
+			}));
+		} else {
+			g.appendChild(line(a[0], a[1], b[0], b[1], { 'class': 'edge-line connect-preview' }));
+			if (drawDrag.type === 'arrow') arrowHead(g, b[0], b[1], a[0], a[1], 'glyph-arrowhead', 6, 3);
+		}
+		edgeLayer.appendChild(g);
+	}
+
+	function r2(v) { return Math.round(v * 100) / 100; } // export precision: model must match what nodeSnippet emits
+	function snapCmPt(v) { return r2(gridSnap(v)); } // 2 decimals always; snap conditional
+
+	// a/b in cm (y up): node-snapped ends keep their exact boundary point, free
+	// ends are grid-snapped like every other placement. Everything is rounded
+	// to the export precision (2 decimals) so parse(generate(model)) === model.
+	function commitDraw(type, awx, awy, bwx, bwy, aSnap, bSnap) {
+		recordStep();
+		function ptCm(wx, wy, snap) {
+			return snap ? [r2(wx / PX_PER_CM), r2(-wy / PX_PER_CM)] : [snapCmPt(wx / PX_PER_CM), snapCmPt(-wy / PX_PER_CM)];
+		}
+		var a = ptCm(awx, awy, aSnap), b = ptCm(bwx, bwy, bSnap);
+		var m = [r2((a[0] + b[0]) / 2), r2((a[1] + b[1]) / 2)];
+		var rel = [[r2(a[0] - m[0]), r2(a[1] - m[1])], [r2(b[0] - m[0]), r2(b[1] - m[1])]];
+		var node;
+		if (type === 'curve') {
+			var cc = tikzGen.curveControls(rel[0], rel[1]);
+			node = {
+				id: nextId(), type: 'curve', x: m[0], y: m[1], label: '', scaleX: 1, scaleY: 1, rotation: 0,
+				pts: [rel[0], [r2(cc[0][0]), r2(cc[0][1])], [r2(cc[1][0]), r2(cc[1][1])], rel[1]],
+			};
+		} else {
+			node = {
+				id: nextId(), type: type, x: m[0], y: m[1],
+				label: type === 'arrow' ? nextAutoLabel(type) : '',
+				scaleX: 1, scaleY: 1, rotation: 0, pts: rel,
+			};
+		}
+		model.nodes.push(node);
+		selected = { kind: 'node', id: node.id };
+		trace('drew ' + type + ' as ' + node.id);
+		stHint.textContent = 'Drew a ' + NODE_DEFS[type].label.toLowerCase() + ' — keep drawing, Esc exits the tool';
+		render();
+	}
+
+	function placeTextAt(ev, math) {
+		ev.preventDefault();
+		var pt = svgPoint(ev);
+		var cm = toCm(pt[0], pt[1]);
+		recordStep();
+		var node = { id: nextId(), type: 'text', x: cm[0], y: cm[1], label: math ? '$$$$' : '', scaleX: 1, scaleY: 1, rotation: 0 };
+		model.nodes.push(node);
+		selected = { kind: 'node', id: node.id };
+		trace('placed text as ' + node.id + ' at (' + cm[0] + ',' + cm[1] + ')');
+		stHint.textContent = 'Text placed at (' + cm[0] + ', ' + cm[1] + ') cm — type it now';
+		render();
+		// Anchor the label editor to the COMMITTED position (same math as
+		// double-click labeling), never to the raw cursor — so box and element
+		// can't disagree about where the text is.
+		var sp = toScreen(node.x, node.y);
+		startLabelEdit('node', node.id, sp[0], sp[1] - 24);
+		if (math && labelEditor) {
+			// Put the caret between the $$ markers so typing lands inside them.
+			try { labelEditor.input.setSelectionRange(2, 2); } catch (e) { }
+		}
+	}
+
+	function startPan(ev) {
+		panning = { x: ev.clientX, y: ev.clientY, moved: false };
+		capturePointer(ev);
+		svg.classList.add('panning');
+	}
+
+	svg.addEventListener('pointerdown', function (ev) {
+		if (ev.button === 1 || (ev.button === 0 && spaceDown)) {
+			ev.preventDefault();
+			startPan(ev);
+			return;
+		}
+		if (isDrawTool(tool) && ev.button === 0) {
+			ev.preventDefault();
+			var dp = svgPoint(ev);
+			var dwx = (dp[0] - panX) / zoom, dwy = (dp[1] - panY) / zoom;
+			var anchorNode = nodeAtWorld(dwx, dwy); // start on a node → snap to it
+			drawDrag = {
+				type: tool, sx: ev.clientX, sy: ev.clientY,
+				cm: toCm(ev.clientX, ev.clientY), px: null, moved: false,
+				anchorId: anchorNode ? anchorNode.id : null,
+			};
+			capturePointer(ev);
+			return;
+		}
+		if ((tool === 'text' || tool === 'equation') && ev.button === 0) placeTextAt(ev, tool === 'equation');
+	});
+	// Background double-click → fit (the Fit tooltip promises this; manual
+	// detection, same reason as the node double-click above).
+	var lastBgDown = 0;
+	svg.addEventListener('pointerdown', function (ev) {
+		// Select-mode background presses only: placement tools consume their
+		// clicks, and presses on elements/handles target those nodes (capture
+		// sees the real target), so they never count toward a fit gesture.
+		if (ev.button !== 0 || spaceDown || isDrawTool(tool) || tool === 'text' || tool === 'equation' || tool !== 'select') { lastBgDown = 0; return; }
+		var tgt = ev.target;
+		if (tgt && tgt !== svg && !(tgt.id === 'canvas')) { lastBgDown = 0; return; }
+		var now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+		if (now - lastBgDown < DBL_CLICK_MS) { lastBgDown = 0; fitToContent(); return; }
+		lastBgDown = now;
+	}, true);
+	// Middle-click autoscroll in Chromium is not stopped by pointerdown alone.
+	svg.addEventListener('mousedown', function (ev) { if (ev.button === 1) ev.preventDefault(); });
+
+	document.addEventListener('keydown', function (ev) {
+		var typing = labelEditor || (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA'));
+		if (ev.code === 'Space' && !typing) {
+			spaceDown = true;
+			svg.classList.add('pan-ready');
+			ev.preventDefault();
+		}
+	});
+	document.addEventListener('keyup', function (ev) {
+		if (ev.code === 'Space') {
+			spaceDown = false;
+			svg.classList.remove('pan-ready');
+		}
+	});
+	window.addEventListener('blur', function () {
+		spaceDown = false;
+		svg.classList.remove('pan-ready');
+	});
+
+	if (typeof ResizeObserver !== 'undefined') {
+		new ResizeObserver(function () { updateView(); }).observe(canvasWrap);
+	}
+
+	// Double-click detection: real browsers re-target click/dblclick to the
+	// pointer-capture element (svg.setPointerCapture in this handler), so the
+	// node's own dblclick listener never fires. Count consecutive press-downs
+	// on the same node within the OS double-click window instead.
+	var lastNodeDown = { id: null, time: 0 };
+	var DBL_CLICK_MS = 450;
+	// Ctrl+click multi-select: extra node ids besides the primary selection.
+	var selectedMulti = [];
+
+	function selectionIds() {
+		var ids = [];
+		if (selected && selected.kind === 'node' && nodeById(selected.id)) ids.push(selected.id);
+		for (var i = 0; i < selectedMulti.length; i++) {
+			var id2 = selectedMulti[i];
+			if (nodeById(id2) && ids.indexOf(id2) === -1) ids.push(id2);
+		}
+		return ids;
+	}
+
+	function clearMultiSelection() {
+		selectedMulti = [];
+	}
+
 	function onNodePointerDown(ev, id) {
+		if (ev.button === 1 || (ev.button === 0 && spaceDown)) return; // bubble to the pan handler
+		if (isDrawTool(tool) || tool === 'text' || tool === 'equation') return; // bubble: drawing tools draw from anywhere
 		ev.stopPropagation();
+		if (ev.button !== 0) return;
+		var now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+		if (tool === 'select' && lastNodeDown.id === id && (now - lastNodeDown.time) < DBL_CLICK_MS) {
+			lastNodeDown = { id: null, time: 0 };
+			dragOp = null; // the second press must not start a move gesture
+			var dblTarget = nodeById(id);
+			if (dblTarget) {
+				var dblSp = toScreen(dblTarget.x, dblTarget.y);
+				startLabelEdit('node', id, dblSp[0], dblSp[1] - 24);
+			}
+			return;
+		}
+		lastNodeDown = { id: id, time: now };
 		if (tool === 'delete') {
+			recordStep();
 			model.edges = model.edges.filter(function (e) { return e.from !== id && e.to !== id; });
 			model.nodes = model.nodes.filter(function (n) { return n.id !== id; });
 			render();
@@ -242,47 +2842,218 @@
 		if (tool === 'edge' || tool === 'edgeDashed') {
 			if (!edgeSource) {
 				edgeSource = id;
+				trace('link armed from ' + id + ' (tool=' + tool + ')');
+				stHint.textContent = 'Link armed from ' + id + ' — drag onto a target node, or click it · Esc to cancel';
+				// Arm a potential drag-to-connect; if the pointer comes up
+				// without moving (a click), edgeSource stays armed for the
+				// click-click flow. Real clicks jitter a few px, so 'moved'
+				// is only set past a threshold.
+				connectDrag = { from: id, dashed: tool === 'edgeDashed', moved: false, px: null, sx: ev.clientX, sy: ev.clientY };
+				capturePointer(ev);
 			} else if (edgeSource !== id) {
+				recordStep();
 				model.edges.push({ from: edgeSource, to: id, label: '', dashed: tool === 'edgeDashed' });
+				trace('link created (click): ' + edgeSource + ' -> ' + id);
+				stHint.textContent = 'Link created: ' + edgeSource + ' → ' + id;
 				edgeSource = null;
 			}
 			render();
 			return;
 		}
 		if (tool !== 'select') return;
-		selected = { kind: 'node', id: id };
-		dragging = { id: id, moved: false };
-		svg.setPointerCapture(ev.pointerId);
-		render();
-	}
-
-	svg.addEventListener('pointermove', function (ev) {
-		if (!dragging) return;
-		var pt = svgPoint(ev);
-		var n = nodeById(dragging.id);
-		if (!n) return;
-		var cm = toCm(pt[0], pt[1]);
-		n.x = cm[0]; n.y = cm[1];
-		dragging.moved = true;
-		render();
-	});
-	svg.addEventListener('pointerup', function () { dragging = null; });
-
-	svg.addEventListener('click', function (ev) {
-		if (tool.indexOf('add:') === 0) {
-			var type = tool.slice(4);
-			var pt = svgPoint(ev);
-			var cm = toCm(pt[0], pt[1]);
-			model.nodes.push({ id: nextId(), type: type, x: cm[0], y: cm[1], label: nextAutoLabel(type) });
+		suppressClick = true; // the click after pointerup must not deselect
+		// Ctrl/Cmd+click toggles the node in the multi-selection: the clicked
+		// node stays the primary (the Inspector shows it), and group actions
+		// (move/nudge/delete/align) act on primary + members. No drag gesture
+		// starts on a toggle click.
+		if (ev.ctrlKey || ev.metaKey) {
+			// A ctrl+click must always leave a primary: without one nothing
+			// renders (no boxes, "Sel: 0") and the user reads multi-select as
+			// broken. The first ctrl+click promotes the clicked node; removing
+			// the primary promotes the first remaining member.
+			if (!selected || selected.kind !== 'node') selected = { kind: 'node', id: id };
+			var mi = selectedMulti.indexOf(id);
+			if (mi >= 0) {
+				selectedMulti.splice(mi, 1);
+				if (selected.id === id && selectedMulti.length) {
+					selected = { kind: 'node', id: selectedMulti[0] };
+					selectedMulti.splice(0, 1);
+				}
+			} else if (id !== selected.id) {
+				selectedMulti.push(id);
+			}
+			dragOp = null;
 			render();
 			return;
 		}
-		if (tool === 'select') { selected = null; render(); }
+		if (selectedMulti.length && selectedMulti.indexOf(id) === -1 && selected && selected.id !== id) {
+			// A plain click on an unselected element collapses the group.
+			selectedMulti = [];
+		}
+		selected = { kind: 'node', id: id };
+		dragOp = { kind: 'move', id: id, pushed: false };
+		capturePointer(ev);
+		render();
+	}
+
+	function clampScale(s) {
+		return Math.min(SCALE_MAX, Math.max(SCALE_MIN, Math.round(s * 20) / 20)); // 0.05 steps
+	}
+
+	function applyResize(n, hd, pt) {
+		var l = screenToNodeLocal(n, pt[0], pt[1]); // rotated local frame, scaled
+		if (hd.ax === 'xy') {
+			// Corner handle: proportional — one factor for both axes.
+			var s = clampScale(Math.max(Math.abs(l[0]) / Math.abs(hd.lx), Math.abs(l[1]) / Math.abs(hd.ly)));
+			n.scaleX = s;
+			n.scaleY = s;
+		} else if (hd.ax === 'x') {
+			n.scaleX = clampScale(Math.abs(l[0]) / Math.abs(hd.lx));
+		} else {
+			n.scaleY = clampScale(Math.abs(l[1]) / Math.abs(hd.ly));
+		}
+	}
+
+	function applyRotate(n, pt, fine) {
+		var c = toWorld(n.x, n.y);
+		var wx = (pt[0] - panX) / zoom - c[0], wy = (pt[1] - panY) / zoom - c[1];
+		// TikZ angle (CCW, y up); the handle sits at 90° (above the node), so
+		// subtract it: handle straight up = no rotation.
+		var deg = Math.atan2(-wy, wx) * 180 / Math.PI - 90;
+		if (!fine) deg = Math.round(deg / 5) * 5;
+		deg = ((deg + 180) % 360 + 360) % 360 - 180;
+		if (Object.is(deg, -0)) deg = 0;
+		n.rotation = Math.round(deg * 10) / 10;
+	}
+
+	svg.addEventListener('pointermove', function (ev) {
+		if (panning) {
+			var dx = ev.clientX - panning.x, dy = ev.clientY - panning.y;
+			if (dx || dy) {
+				panning.moved = true;
+				panning.x = ev.clientX;
+				panning.y = ev.clientY;
+				panX += dx;
+				panY += dy;
+				updateView();
+			}
+			return;
+		}
+		if (drawDrag) {
+			if (!drawDrag.moved) {
+				var jdd = Math.sqrt(Math.pow(ev.clientX - drawDrag.sx, 2) + Math.pow(ev.clientY - drawDrag.sy, 2));
+				if (jdd < 4) return; // click jitter, not a drag
+				drawDrag.moved = true;
+			}
+			var cdp = svgPoint(ev);
+			drawDrag.px = [(cdp[0] - panX) / zoom, (cdp[1] - panY) / zoom];
+			drawDrawPreview();
+			return;
+		}
+		if (connectDrag) {
+			if (!connectDrag.moved) {
+				var jit = Math.sqrt(Math.pow(ev.clientX - connectDrag.sx, 2) + Math.pow(ev.clientY - connectDrag.sy, 2));
+				if (jit < 4) return; // click jitter, not a drag
+				connectDrag.moved = true;
+				trace('connect drag started from ' + connectDrag.from);
+			}
+			var cpt = svgPoint(ev);
+			connectDrag.px = [(cpt[0] - panX) / zoom, (cpt[1] - panY) / zoom];
+			drawConnectPreview();
+			return;
+		}
+		if (!dragOp) return;
+		var n = nodeById(dragOp.id);
+		if (!n) { dragOp = null; return; }
+		var pt = svgPoint(ev);
+		// The first real change of the gesture records ONE undo step (the
+		// pre-gesture state); plain clicks never push anything.
+		if (!dragOp.pushed) { recordStep(); dragOp.pushed = true; }
+		if (dragOp.kind === 'move') {
+			var cm = toCm(pt[0], pt[1]);
+			// Multi-selection: the whole group moves by the primary's delta.
+			var ids = selectionIds();
+			if (ids.length > 1) {
+				var dx = cm[0] - n.x, dy = cm[1] - n.y;
+				for (var gi = 0; gi < ids.length; gi++) {
+					var gn = nodeById(ids[gi]);
+					if (!gn) continue;
+					gn.x = r2(gridSnap(gn.x + dx));
+					gn.y = r2(gridSnap(gn.y + dy));
+				}
+			} else {
+				n.x = cm[0]; n.y = cm[1];
+			}
+		} else if (dragOp.kind === 'resize') {
+			applyResize(n, dragOp.handle, pt);
+		} else if (dragOp.kind === 'rotate') {
+			applyRotate(n, pt, ev.shiftKey);
+		}
+		lightRender(n);
+	});
+
+	svg.addEventListener('pointerup', function (ev) {
+		if (dragOp && dragOp.moved) lastNodeDown = { id: null, time: 0 }; // a dragged gesture is never a double-click
+		if (panning) {
+			if (panning.moved) suppressClick = true;
+			panning = null;
+			svg.classList.remove('panning');
+		}
+		if (drawDrag) {
+			var dd = drawDrag;
+			drawDrag = null;
+			removeDrawPreview();
+			if (!dd.moved) {
+				stHint.textContent = 'Draw cancelled — drag a little further';
+				return;
+			}
+			var udp = svgPoint(ev);
+			var uwx = (udp[0] - panX) / zoom, uwy = (udp[1] - panY) / zoom;
+			var ep = drawDragPoints(dd, uwx, uwy);
+			commitDraw(dd.type, ep.sx, ep.sy, ep.ex, ep.ey, ep.aSnap, ep.bSnap);
+			return;
+		}
+		if (connectDrag) {
+			var cd = connectDrag;
+			connectDrag = null;
+			if (cd.moved) {
+				// Use the release point itself (not the last pointermove,
+				// which lags behind on fast flicks).
+				var upt = svgPoint(ev);
+				var wx = (upt[0] - panX) / zoom, wy = (upt[1] - panY) / zoom;
+				var target = nodeAtWorld(wx, wy);
+				trace('connect drop at world(' + Math.round(wx) + ',' + Math.round(wy) + ') target=' + (target ? target.id : 'none'));
+				if (target && target.id !== cd.from) {
+					recordStep();
+					model.edges.push({ from: cd.from, to: target.id, label: '', dashed: cd.dashed });
+					stHint.textContent = 'Link created: ' + cd.from + ' → ' + target.id;
+				} else {
+					stHint.textContent = 'Link cancelled — no target node at the drop point (' + Math.round(wx / PX_PER_CM * 10) / 10 + ', ' + Math.round(-wy / PX_PER_CM * 10) / 10 + ' cm)';
+				}
+				edgeSource = null; // gesture over — drop on empty canvas cancels
+				render();
+			} else {
+				trace('connect click (no drag) on ' + cd.from + ' — stays armed');
+			}
+			// else: a plain click — edgeSource stays armed for click-click.
+			return;
+		}
+		if (dragOp) {
+			dragOp = null;
+			render(); // full rebuild once the gesture ends
+		}
+	});
+
+	svg.addEventListener('click', function (ev) {
+		if (suppressClick) { suppressClick = false; return; }
+		if (ev.target && ev.target.closest && ev.target.closest('#overlay')) return;
+		if (tool === 'select') { selected = null; selectedMulti = []; render(); }
 	});
 
 	function onEdgeClick(ev, idx) {
 		ev.stopPropagation();
 		if (tool === 'delete') {
+			recordStep();
 			model.edges.splice(idx, 1);
 			render();
 			return;
@@ -291,16 +3062,76 @@
 	}
 
 	document.addEventListener('keydown', function (ev) {
-		if (ev.key === 'Escape') { closeLabelEdit(false); if (tool !== 'select') setTool('select'); }
-		if ((ev.key === 'Delete' || ev.key === 'Backspace') && selected && !labelEditor) {
-			if (selected.kind === 'node') {
-				model.edges = model.edges.filter(function (e) { return e.from !== selected.id && e.to !== selected.id; });
-				model.nodes = model.nodes.filter(function (n) { return n.id !== selected.id; });
-			} else {
-				model.edges.splice(selected.index, 1);
+		if (ev.key === 'Escape') {
+			// Overlays take Escape before the canvas gestures.
+			if (closeOpenMenu()) return;
+			if (closeHelp()) return;
+			closeLabelEdit(false);
+			if (selectedMulti.length) { selectedMulti = []; render(); return; }
+			if (tool !== 'select') setTool('select');
+			else if (selected) { selected = null; render(); }
+			return;
+		}
+		var target = ev.target;
+		var isInspectorField = target && (target.id === 'inspX' || target.id === 'inspY' ||
+			target.id === 'inspSX' || target.id === 'inspSY' || target.id === 'inspRot' ||
+			target.id === 'inspSnippet');
+		// Undo/redo from inside an inspector field: the model is already
+		// live-updated, so route to the canvas history (blur first) — native
+		// text-undo would desync the field from the model.
+		if (isInspectorField && (ev.ctrlKey || ev.metaKey) &&
+			(ev.key === 'z' || ev.key === 'Z' || ev.key === 'y' || ev.key === 'Y')) {
+			ev.preventDefault();
+			target.blur();
+			if (ev.shiftKey || ev.key === 'y' || ev.key === 'Y') doRedo(); else doUndo();
+			return;
+		}
+		// Never steal other keys from form fields (label editor, inspector
+		// inputs, snippet textarea, source editor).
+		var typing = labelEditor || (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'));
+		if (typing) return;
+
+		// Ctrl/Cmd+D: duplicate the selected node with a small offset.
+		if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'd' || ev.key === 'D')) {
+			if (selected && selected.kind === 'node') {
+				ev.preventDefault();
+				duplicateSelected();
 			}
-			selected = null;
+			return;
+		}
+
+		// Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y): undo/redo canvas operations.
+		if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'z' || ev.key === 'Z' || ev.key === 'y' || ev.key === 'Y')) {
+			if (!dragOp && !connectDrag && !panning) {
+				ev.preventDefault();
+				if (ev.shiftKey || ev.key === 'y' || ev.key === 'Y') doRedo(); else doUndo();
+			}
+			return;
+		}
+
+		// Arrow keys: nudge 1 screen px (10 with Shift).
+		if (selected && selected.kind === 'node' && ev.key.indexOf('Arrow') === 0) {
+			var step = (ev.shiftKey ? 10 : 1) / (zoom * PX_PER_CM); // px → cm
+			var ids = selectionIds();
+			if (!ids.length) return;
+			ev.preventDefault();
+			recordStep(); // one undo step per nudge press
+			for (var ni = 0; ni < ids.length; ni++) {
+				var n = nodeById(ids[ni]);
+				if (!n) continue;
+				if (ev.key === 'ArrowLeft') n.x -= step;
+				else if (ev.key === 'ArrowRight') n.x += step;
+				else if (ev.key === 'ArrowUp') n.y += step;
+				else if (ev.key === 'ArrowDown') n.y -= step;
+				n.x = Math.round(n.x * 1000) / 1000;
+				n.y = Math.round(n.y * 1000) / 1000;
+			}
 			render();
+			return;
+		}
+
+		if ((ev.key === 'Delete' || ev.key === 'Backspace') && selected) {
+			deleteSelected();
 		}
 	});
 
@@ -317,10 +3148,18 @@
 		var input = document.createElement('input');
 		input.className = 'label-input';
 		input.value = current;
-		input.style.left = px + 'px';
-		input.style.top = py + 'px';
-		document.getElementById('wrap').appendChild(input);
-		labelEditor = { input: input, kind: kind, ref: ref };
+		// Position with live layout rects, not offsetLeft/offsetTop: offsets
+		// ignore ancestor transforms/zoom. Divide by the rendered/layout scale
+		// so it also stays correct when the dialog webview is zoomed (Joplin
+		// font-size / zoomFactor): clientX and rect pixels are RENDERED units,
+		// while style.left/top are LOCAL units — without this the box landed
+		// far from the element in real dialogs.
+		var sr = svg.getBoundingClientRect(), wr = canvasWrap.getBoundingClientRect();
+		var z = (svg.clientWidth && sr.width) ? sr.width / svg.clientWidth : 1;
+		input.style.left = (sr.left - wr.left + px) / z + 'px';
+		input.style.top = (sr.top - wr.top + py) / z + 'px';
+		canvasWrap.appendChild(input);
+		labelEditor = { input: input, kind: kind, ref: ref, orig: current };
 		setTimeout(function () { input.focus(); input.select(); }, 0);
 		input.addEventListener('keydown', function (ev) {
 			if (ev.key === 'Enter') closeLabelEdit(true);
@@ -333,7 +3172,8 @@
 		if (!labelEditor) return;
 		var le = labelEditor;
 		labelEditor = null;
-		if (commit) {
+		if (commit && le.input.value !== le.orig) {
+			recordStep();
 			if (le.kind === 'node') {
 				var n = nodeById(le.ref);
 				if (n) n.label = le.input.value;
@@ -343,8 +3183,80 @@
 			render();
 		}
 		le.input.remove();
+		// One-shot placement: after dropping a text/equation and closing its
+		// editor, return to the select tool so the element is immediately
+		// clickable/movable/editable instead of every click placing another one.
+		if (tool === 'text' || tool === 'equation') setTool('select');
 	}
 
 	setTool('select');
+	updatePanelToggles();
+
+	// ---------- right-panel tabs (Library | Inspector) ----------
+	var rightTab = 'library';
+	function setRightTab(tab) {
+		rightTab = tab;
+		document.querySelectorAll('.rp-tab').forEach(function (b) {
+			b.classList.toggle('active', b.dataset.tab === tab);
+		});
+		document.getElementById('libraryWrap').hidden = tab !== 'library';
+		document.getElementById('inspectorBody').hidden = tab !== 'inspector';
+		if (styleToggleBtn) styleToggleBtn.classList.toggle('active', tab === 'inspector');
+	}
+	document.querySelectorAll('.rp-tab').forEach(function (b) {
+		b.addEventListener('click', function () { setRightTab(b.dataset.tab); });
+	});
+
+	// Joplin's host page submits the dialog on Enter in text inputs — block
+	// that for every Inspector field (Enter in a field means "done typing").
+	if (inspectorBody) inspectorBody.addEventListener('keydown', function (ev) {
+		if (ev.key === 'Enter' || ev.key === 'Escape') ev.stopPropagation();
+	});
+
+	// ---------- collapsible panels ----------
+	function updatePanelToggles() {
+		document.querySelectorAll('.panel-toggle').forEach(function (btn) {
+			var collapsed = document.getElementById(btn.dataset.panel).classList.contains('collapsed');
+			var isLeft = btn.dataset.panel === 'leftPanel';
+			btn.textContent = isLeft ? (collapsed ? '»' : '«') : (collapsed ? '«' : '»');
+			btn.title = collapsed ? 'Expand panel' : 'Collapse panel';
+		});
+	}
+	document.querySelectorAll('.panel-toggle').forEach(function (btn) {
+		btn.addEventListener('click', function () {
+			document.getElementById(btn.dataset.panel).classList.toggle('collapsed');
+			updatePanelToggles();
+		});
+	});
+
+	// Initial view of the ACTIVE figure: fit its content, else center origin.
+	if (model.nodes.length) {
+		fitToContent();
+	} else {
+		zoom = 1;
+		panX = (svg.clientWidth || 1200) / 2;
+		panY = (svg.clientHeight || 700) / 2;
+		updateView();
+	}
+	var initFig = figures[activeFig];
+	initFig.panX = panX; initFig.panY = panY; initFig.zoom = zoom; initFig.fitted = true;
 	render();
+	}
+
+	// Bootstrap: Joplin injects the dialog HTML via innerHTML, so the inline
+	// window.__TIKZ_INIT__ <script> never executes in the real dialog (it only
+	// works in the standalone harness). The reliable channel is to ASK the
+	// plugin for the init payload over webviewApi.postMessage.
+	var fallbackInit = window.__TIKZ_INIT__ || DEFAULT_INIT;
+	if (window.webviewApi && typeof window.webviewApi.postMessage === 'function') {
+		window.webviewApi.postMessage({ type: 'tikzCanvas:getInit' }).then(function (payload) {
+			trace('boot: getInit OK');
+			start((payload && (payload.figures || payload.model)) ? payload : fallbackInit);
+		}, function (err) {
+			trace('boot: getInit failed: ' + err + ' — using inline fallback');
+			start(fallbackInit);
+		});
+	} else {
+		start(fallbackInit);
+	}
 })();

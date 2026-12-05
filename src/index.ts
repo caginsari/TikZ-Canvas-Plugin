@@ -18,7 +18,10 @@ import joplin from 'api';
 import { ToolbarButtonLocation, ContentScriptType, SettingItemType, SettingItem, ToastType, MenuItemLocation } from 'api/types';
 import { CompilerService, RenderSettings, CompileError, sweepStaleTempDirs, platformKey, tempRoot } from './CompilerService';
 import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRender, hashBlockContent, TikzEdit } from './tikzBlocks';
-import { openTikzCanvas, CanvasEdits } from './canvasDialog';
+import { openTikzCanvas, CanvasEdits, FigureExportResult } from './canvasDialog';
+import { loadSvgsLibrary, importSvgs, renameLibrary, SvgsLibrary } from './svgLibrary';
+import { LibraryItem, CanvasModel, libraryPreviewSource, generateTikz } from './tikzGen';
+import { convertPdfToPng } from './SvgConverter';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -379,9 +382,110 @@ async function registerDefaultSettings() {
 	await joplin.settings.registerSettings(settings);
 }
 
+/**
+ * Renders one library item's preview SVG with the same Tectonic+mutool
+ * pipeline as note rendering (shared single-flight service). Results are
+ * cached on disk keyed by snippet + render-settings fingerprint, so the
+ * compile cost is paid once per snippet/settings change, not per dialog open.
+ * Returns null on failure — the library card then shows a placeholder
+ * instead of blocking the dialog.
+ */
+async function renderLibraryPreview(item: LibraryItem): Promise<string | null> {
+	try {
+		const settings = await readSettings();
+		const fingerprint = hashBlockContent(JSON.stringify([settings.extraPackages, settings.fixedPreamble]));
+		const key = hashBlockContent(`preview:${fingerprint}\n${item.preview}`);
+		const cacheDir = path.join(await joplin.plugins.dataDir(), 'preview-cache');
+		const cachePath = path.join(cacheDir, `${key}.svg`);
+		if (fs.existsSync(cachePath)) return fs.readFileSync(cachePath, 'utf8');
+
+		const service = await getService();
+		const result = await service.render(libraryPreviewSource(item.preview), settings);
+		const svg = fs.readFileSync(result.svgPath, 'utf8');
+		fs.mkdirSync(cacheDir, { recursive: true });
+		fs.writeFileSync(cachePath, svg, 'utf8');
+		return svg;
+	} catch (err) {
+		debugLog(`renderLibraryPreview(${item.id}) failed: ${(err as Error).message}`);
+		return null;
+	}
+}
+
+/**
+ * Phase 8d: export a canvas figure to a file on disk. The view sends the
+ * active figure's label + model over webviewApi; the file is written into a
+ * folder the user picks in a native directory picker (compiled first —
+ * Tectonic can take a minute on a cold cache).
+ */
+async function exportFigure(
+	label: string,
+	model: CanvasModel,
+	format: 'svg' | 'png',
+): Promise<FigureExportResult> {
+	try {
+		// Pick the folder BEFORE compiling — compilation can take a minute.
+		const sel = await (joplin.views.dialogs as any).showOpenDialog({
+			title: `Export "${label}" — choose a folder`,
+			properties: ['openDirectory', 'promptToCreate'],
+		}) as string[] | null;
+		if (!sel || sel.length === 0) return { ok: false, cancelled: true };
+		const destDir = sel[0];
+
+		const code = generateTikz(model);
+		const service = await getService();
+		const settings = await readSettings();
+		const result = await service.render(code, settings);
+		let outPath = result.svgPath;
+		if (format === 'png') {
+			const pngPath = path.join(path.dirname(result.pdfPath), 'render.png');
+			await convertPdfToPng(path.join(service.binDir, 'mutool'), result.pdfPath, pngPath, { timeoutMs: 30_000, dpi: 300 }); // 300 dpi — standard print quality
+			outPath = pngPath;
+		}
+
+		const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'figure';
+		const target = path.join(destDir, `tikz-${slug}.${format}`);
+		fs.copyFileSync(outPath, target);
+		await showToast(`Exported tikz-${slug}.${format} → ${destDir}`);
+		return { ok: true, filePath: target };
+	} catch (err) {
+		const msg = (err as Error).message;
+		await showToast(msg, ToastType.Error);
+		return { ok: false, error: msg };
+	}
+}
+
+/**
+ * Import handler (phase 9): pick files/a folder, persist the SVGs under the
+ * plugin's dataDir, and respond with the fresh library so the dialog can
+ * refresh its Library panel.
+ */
+async function handleImportSvgs(mode: 'file' | 'folder', libraryName: string | null) {
+	const dataDir = await joplin.plugins.dataDir();
+	const pick = await (joplin.views.dialogs as any).showOpenDialog({
+		title: mode === 'folder' ? 'Import SVG folder' : 'Import SVG files',
+		properties: mode === 'folder' ? ['openDirectory'] : ['openFile', 'multiSelections'],
+	});
+	if (!pick || pick.length === 0) return { ok: false, cancelled: true };
+	const result = await importSvgs(dataDir, pick, libraryName);
+	if (!result) return { ok: false, error: 'no SVG files found in the selection' };
+	const libraries = (await loadSvgsLibrary(dataDir)).libraries;
+	return { ok: true, libraries, added: result.added, skipped: result.skipped, library: result.library ? { id: result.library.id, name: result.library.name } : null };
+}
+
+/** Rename handler (phase 9): persists the new name and returns the fresh library. */
+async function handleRenameLibrary(id: string, name: string) {
+	const dataDir = await joplin.plugins.dataDir();
+	const result = await renameLibrary(dataDir, id, name);
+	if (!result.ok) return { ok: false, error: result.error || 'rename failed' };
+	const libraries = (await loadSvgsLibrary(dataDir)).libraries;
+	return { ok: true, libraries };
+}
+
 async function openCanvasCommand() {
 	try {
-		const edits = await openTikzCanvas();
+		const dataDir = await joplin.plugins.dataDir();
+		const libraries = (await loadSvgsLibrary(dataDir)).libraries;
+		const edits = await openTikzCanvas(renderLibraryPreview, exportFigure, libraries, handleImportSvgs, handleRenameLibrary);
 		if (!edits || edits.length === 0) return; // cancelled
 		await applyEdits(edits);
 		await showToast('Diagram applied — rendering…');

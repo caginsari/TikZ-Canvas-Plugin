@@ -1,4 +1,4 @@
-// Converts a compiled PDF to SVG using the bundled muPDF `mutool` binary.
+// Converts a compiled PDF to SVG (or PNG) using the bundled muPDF `mutool` binary.
 // Thin, synchronous-friendly wrapper that performs the subprocess call and
 // returns a structured result (or a typed error) on any failure.
 
@@ -23,9 +23,9 @@ export class ConvertError extends Error {
 	}
 }
 
-export interface ConvertResult {
-	/** Absolute path of the generated SVG file. */
-	svgPath: string;
+export interface ImageResult {
+	/** Absolute path of the generated image (.svg or .png). */
+	outPath: string;
 	/** Absolute path of the source PDF. */
 	pdfPath: string;
 	/** mutool's combined stdout/stderr (usually empty). */
@@ -34,25 +34,40 @@ export interface ConvertResult {
 
 export interface RunOptions {
 	timeoutMs: number;
+	/**
+	 * Resolution of raster output in DPI. mutool defaults to a low 72 dpi
+	 * (unreadable upscale) — 300 dpi is the standard print quality and what an
+	 * export should use. Ignored for vector (svg) output.
+	 */
+	dpi?: number;
 }
 
-const ERR_PREFIX = 'TikZ Renderer: PDF-to-SVG conversion failed.' as const;
-
 /**
- * Runs `mutool draw -q -F svg -o <svg> <pdf>` and resolves with the SVG path.
+ * Shared subprocess logic: `mutool draw -q -F <format> [-r <dpi>] -o <out> <pdf>`.
+ * `format` is mutool's output-format shorthand ('svg' or 'png').
  */
-export function convertPdfToSvg(mutoolPath: string, pdfPath: string, svgPath: string, options: RunOptions): Promise<ConvertResult> {
+function convertPdfToImage(
+	mutoolPath: string,
+	pdfPath: string,
+	outPath: string,
+	format: 'svg' | 'png',
+	options: RunOptions,
+): Promise<ImageResult> {
+	const errPrefix = `TikZ Renderer: PDF-to-${format.toUpperCase()} conversion failed.`;
 	return new Promise((resolve, reject) => {
 		if (!fs.existsSync(mutoolPath)) {
-			reject(new ConvertError(`${ERR_PREFIX} The mutool binary is missing (expected at ${mutoolPath}).`, pdfPath));
+			reject(new ConvertError(`${errPrefix} The mutool binary is missing (expected at ${mutoolPath}).`, pdfPath));
 			return;
 		}
 		if (!fs.existsSync(pdfPath)) {
-			reject(new ConvertError(`${ERR_PREFIX} The compiled PDF was not produced (${pdfPath}).`, pdfPath));
+			reject(new ConvertError(`${errPrefix} The compiled PDF was not produced (${pdfPath}).`, pdfPath));
 			return;
 		}
 
-		const proc = spawn(mutoolPath, ['draw', '-q', '-F', 'svg', '-o', svgPath, pdfPath], {
+		const args = ['draw', '-q', '-F', format];
+		if (format === 'png') args.push('-r', String(options.dpi ?? 300)); // raster only; svg is vector
+		args.push('-o', outPath, pdfPath);
+		const proc = spawn(mutoolPath, args, {
 			cwd: path.dirname(pdfPath), // mutool only reads absolute paths; keep cwd near the work dir
 		});
 
@@ -64,7 +79,7 @@ export function convertPdfToSvg(mutoolPath: string, pdfPath: string, svgPath: st
 			if (done) return;
 			done = true;
 			proc.kill('SIGKILL');
-			reject(new ConvertError(`${ERR_PREFIX} Timed out after ${options.timeoutMs}ms.`, pdfPath));
+			reject(new ConvertError(`${errPrefix} Timed out after ${options.timeoutMs}ms.`, pdfPath));
 		}, options.timeoutMs);
 		unrefTimer(timer);
 
@@ -75,7 +90,7 @@ export function convertPdfToSvg(mutoolPath: string, pdfPath: string, svgPath: st
 			if (done) return;
 			done = true;
 			clearTimeout(timer);
-			reject(new ConvertError(`${ERR_PREFIX} ${err.message}`, pdfPath));
+			reject(new ConvertError(`${errPrefix} ${err.message}`, pdfPath));
 		});
 
 		proc.on('exit', (code) => {
@@ -84,14 +99,28 @@ export function convertPdfToSvg(mutoolPath: string, pdfPath: string, svgPath: st
 			clearTimeout(timer);
 			const output = (stdout + stderr).trim();
 			if (code !== 0) {
-				reject(new ConvertError(`${ERR_PREFIX} mutool exited with code ${code}.${output ? `\n${output}` : ''}`, pdfPath));
+				reject(new ConvertError(`${errPrefix} mutool exited with code ${code}.${output ? `\n${output}` : ''}`, pdfPath));
 				return;
 			}
-			if (!fs.existsSync(svgPath)) {
-				reject(new ConvertError(`${ERR_PREFIX} mutool exited 0 but produced no SVG file.`, pdfPath));
+			if (!fs.existsSync(outPath)) {
+				reject(new ConvertError(`${errPrefix} mutool exited 0 but produced no ${format.toUpperCase()} file.`, pdfPath));
 				return;
 			}
-			resolve({ svgPath, pdfPath, output });
+			resolve({ outPath, pdfPath, output });
 		});
 	});
+}
+
+/**
+ * Runs `mutool draw -q -F svg -o <svg> <pdf>` and resolves with the SVG path.
+ */
+export function convertPdfToSvg(mutoolPath: string, pdfPath: string, svgPath: string, options: RunOptions): Promise<ImageResult> {
+	return convertPdfToImage(mutoolPath, pdfPath, svgPath, 'svg', options);
+}
+
+/**
+ * Runs `mutool draw -q -F png -o <png> <pdf>` and resolves with the PNG path.
+ */
+export function convertPdfToPng(mutoolPath: string, pdfPath: string, pngPath: string, options: RunOptions): Promise<ImageResult> {
+	return convertPdfToImage(mutoolPath, pdfPath, pngPath, 'png', options);
 }

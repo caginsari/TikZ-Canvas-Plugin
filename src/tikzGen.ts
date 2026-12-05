@@ -7,7 +7,10 @@
 //
 //   %% tikz-canvas:v1:{"nodes":[...],"edges":[...]}
 
-export type CanvasNodeType = 'router' | 'switch' | 'firewall' | 'server' | 'host' | 'cloud' | 'box';
+export type CanvasNodeType =
+	| 'router' | 'switch' | 'firewall' | 'server' | 'host' | 'cloud' | 'box'
+	| 'rect' | 'circle' | 'diamond' | 'arrow' | 'bentarrow' | 'text'
+	| 'line' | 'curve' | 'image';
 
 export interface CanvasNode {
 	id: string;
@@ -16,6 +19,48 @@ export interface CanvasNode {
 	x: number;
 	y: number;
 	label: string;
+	/** Horizontal scale factor (default 1). */
+	scaleX?: number;
+	/** Vertical scale factor (default 1). */
+	scaleY?: number;
+	/** Rotation in degrees, TikZ convention (counterclockwise, y up; default 0). */
+	rotation?: number;
+	/**
+	 * Stroke geometry in cm (y up), relative to the element origin (the chord
+	 * midpoint): line and drawn arrows are [start, end]; curves are
+	 * [start, ctrl1, ctrl2, end]. Absent = the type's fixed glyph.
+	 */
+	pts?: [number, number][];
+	/** Imported-SVG back-reference (phase 9). Set by the view; carried through the model comment. */
+	imageId?: string;
+	/** Label font family as a LaTeX family command ('rmfamily'|'sffamily'|'ttfamily'). Absent = document default. */
+	fontFamily?: string;
+	/** Label size as a LaTeX size command ('small'|'large'|'Large'|'huge'). Absent = the element's base size. */
+	fontSize?: string;
+	/**
+	 * Raw TikZ body override. When set, it is exported verbatim inside the
+	 * element's scope instead of the generated snippet (custom hand-edits the
+	 * canvas cannot decompose into type/label). The canvas glyph/bbox still
+	 * follows `type`.
+	 */
+	snippet?: string;
+
+	// ---- Inspector v2 style options (phase 8a) ----------------------------
+	// All optional; absent = the historical default. They are emitted as plain
+	// TikZ node options inside the element's generated snippet, so they only
+	// ever appear on library elements (never on raw `snippet` overrides).
+	/** Padding around the content in mm (`inner sep`). */
+	innerSep?: number;
+	/** Minimum body width in mm (overrides the type's natural minimum). */
+	minW?: number;
+	/** Minimum body height in mm. */
+	minH?: number;
+	/** Label alignment; default is center. */
+	align?: 'center' | 'left' | 'right';
+	/** Label font weight; default is normal. */
+	fontWeight?: 'normal' | 'bold' | 'italic';
+	/** Label color — a built-in PGF color name (no xcolor needed). */
+	textColor?: string;
 }
 
 export interface CanvasEdge {
@@ -73,59 +118,312 @@ function round2(n: number): string {
 	return (Math.round(n * 100) / 100).toString();
 }
 
-/** The style header shared by all canvas-generated diagrams (core TikZ only). */
+/**
+ * The style header shared by all canvas-generated diagrams. Network elements
+ * are Cisco-style icons drawn as TikZ pics (plain TikZ, verified against the
+ * bundled Tectonic); basic shapes are node styles.
+ */
 const STYLE_HEADER = String.raw`\begin{tikzpicture}[
   font=\small,
-  router/.style={circle, draw, thick, fill=blue!12, minimum size=11mm, path picture={
-    \draw[thick, ->] (-2.0mm, 1.4mm) -- (2.0mm, 1.4mm);
-    \draw[thick, ->] ( 2.0mm,-1.4mm) -- (-2.0mm,-1.4mm);
-  }},
-  switch/.style={rectangle, draw, thick, fill=green!12, minimum size=9.5mm, path picture={
-    \draw[thick, <->] (-2.2mm,-2.2mm) -- (2.2mm, 2.2mm);
-    \draw[thick, <->] (-2.2mm, 2.2mm) -- (2.2mm,-2.2mm);
-  }},
-  firewall/.style={rectangle, draw, thick, fill=red!10, minimum width=11mm, minimum height=8mm, path picture={
-    \draw (-3mm, 1.3mm) -- (3mm, 1.3mm);
-    \draw (-3mm, 0.0mm) -- (3mm, 0.0mm);
-    \draw (-3mm,-1.3mm) -- (3mm,-1.3mm);
-    \draw (-1.5mm, 2.6mm) -- (-1.5mm, 1.3mm);
-    \draw ( 1.5mm, 2.6mm) -- ( 1.5mm, 1.3mm);
-    \draw ( 0.0mm, 1.3mm) -- ( 0.0mm, 0.0mm);
-    \draw (-1.5mm, 0.0mm) -- (-1.5mm,-1.3mm);
-    \draw ( 1.5mm, 0.0mm) -- ( 1.5mm,-1.3mm);
-  }},
-  server/.style={rectangle, draw, thick, fill=orange!15, minimum width=10mm, minimum height=7mm, path picture={
-    \draw[thick] (-3mm, 0.9mm) -- (3mm, 0.9mm);
-    \draw[thick] (-3mm,-0.9mm) -- (3mm,-0.9mm);
-    \fill[black] (-2.3mm, 1.9mm) circle (0.25mm);
-    \fill[black] (-2.3mm,-1.9mm) circle (0.25mm);
-  }},
-  host/.style={rectangle, draw, thick, fill=blue!8, minimum width=7mm, minimum height=5mm},
-  cloud/.style={ellipse, draw, thick, dashed, fill=gray!12, minimum width=22mm, minimum height=12mm},
-  box/.style={rectangle, draw, thick, fill=violet!8, minimum width=12mm, minimum height=8mm},
+  router/.pic={
+    \fill (-5mm,1mm) -- (-5mm,-1mm) arc (180:360:5mm and 2mm) -- (5mm,1mm) arc (0:180:5mm and 2mm) -- cycle;
+    \draw[white, ->] (-0.8mm,2.1mm) -- (-3.6mm,2.1mm);
+    \draw[white, ->] (0.8mm,2.1mm) -- (3.6mm,2.1mm);
+    \draw[white, ->] (-3.6mm,0.6mm) -- (-0.8mm,0.6mm);
+    \draw[white, ->] (3.6mm,0.6mm) -- (0.8mm,0.6mm);
+  },
+  switch/.pic={
+    \fill (-5mm,-2.5mm) rectangle (5mm,2.5mm);
+    \draw[white, ->] (-4mm,1.2mm) -- (-0.8mm,1.2mm);
+    \draw[white, ->] (0.8mm,1.2mm) -- (4mm,1.2mm);
+    \draw[white, ->] (4mm,-1.2mm) -- (0.8mm,-1.2mm);
+    \draw[white, ->] (-0.8mm,-1.2mm) -- (-4mm,-1.2mm);
+  },
+  firewall/.pic={
+    \draw[thick, fill=white] (-3.5mm,-5mm) rectangle (3.5mm,5mm);
+    \draw (-3.5mm,-2.5mm) -- (3.5mm,-2.5mm);
+    \draw (-3.5mm,0mm) -- (3.5mm,0mm);
+    \draw (-3.5mm,2.5mm) -- (3.5mm,2.5mm);
+    \draw (0mm,2.5mm) -- (0mm,5mm);
+    \draw (-1.75mm,0mm) -- (-1.75mm,2.5mm);
+    \draw (1.75mm,0mm) -- (1.75mm,2.5mm);
+    \draw (0mm,-2.5mm) -- (0mm,0mm);
+    \draw (-1.75mm,-5mm) -- (-1.75mm,-2.5mm);
+    \draw (1.75mm,-5mm) -- (1.75mm,-2.5mm);
+  },
+  server/.pic={
+    \fill (-2.5mm,-5mm) rectangle (2.5mm,5mm);
+    \fill (-2.5mm,5mm) -- (-1.2mm,6.6mm) -- (3.8mm,6.6mm) -- (2.5mm,5mm) -- cycle;
+    \fill (2.5mm,5mm) -- (3.8mm,6.6mm) -- (3.8mm,-3.4mm) -- (2.5mm,-5mm) -- cycle;
+    \draw[white] (-1.5mm,2.5mm) -- (1.5mm,2.5mm);
+    \draw[white] (-1.5mm,1mm) -- (1.5mm,1mm);
+    \draw[white] (-1.5mm,-0.5mm) -- (1.5mm,-0.5mm);
+    \fill[white] (0mm,-2.5mm) circle (0.4mm);
+  },
+  host/.pic={
+    \fill (-4mm,-2.5mm) rectangle (4mm,2.5mm);
+    \fill (-4mm,2.5mm) -- (-2mm,4.5mm) -- (6mm,4.5mm) -- (4mm,2.5mm) -- cycle;
+    \fill (4mm,2.5mm) -- (6mm,4.5mm) -- (6mm,-0.5mm) -- (4mm,-2.5mm) -- cycle;
+    \draw[white] (-3mm,1.2mm) -- (3mm,1.2mm);
+    \draw[white] (-3mm,-0.2mm) -- (3mm,-0.2mm);
+  },
+  cloudicon/.pic={
+    \node[cloud, draw, minimum width=20mm, minimum height=12mm, cloud puffs=10] {};
+  },
+  boxicon/.pic={
+    \draw[thick, fill=white] (-5mm,-3mm) rectangle (5mm,3mm);
+  },
+  brect/.style={rectangle, draw, thick, fill=black!4, minimum width=12mm, minimum height=8mm},
+  bcirc/.style={circle, draw, thick, fill=black!4, minimum size=8mm},
+  bdiamond/.style={diamond, draw, thick, fill=black!4, aspect=2},
   link/.style={thick}
 ]`;
 
+/** Libraries the canvas styles rely on (diamond + cloud node shapes). */
+const LIBRARY_HEADER = '\\usetikzlibrary{shapes.geometric,shapes.symbols}';
+
+/** Scale/rotation defaults for a node (fields optional for older v1 models). */
+function nodeTransform(node: CanvasNode): { sx: number; sy: number; rot: number } {
+	return { sx: node.scaleX ?? 1, sy: node.scaleY ?? 1, rot: node.rotation ?? 0 };
+}
+
+/**
+ * The scope options wrapping one element: shift (always) plus
+ * scale/xscale+yscale and rotate (only when non-identity). `transform shape`
+ * is deliberately NOT set on the scope — it would stretch/rotate label text
+ * along with the element. Nodes that need it (the invisible icon carrier so
+ * edges clip to the scaled glyph, the image placeholder box) carry it as a
+ * per-node option instead. Text nodes whose body IS the text (equations)
+ * transform with the node, like the basic shapes.
+ */
+function scopeOptions(node: CanvasNode): string {
+	const { sx, sy, rot } = nodeTransform(node);
+	const opts = [`shift={(${round2(node.x)},${round2(node.y)})}`];
+	if (sx !== 1 || sy !== 1) {
+		if (sx === sy) opts.push(`scale={${round2(sx)}}`);
+		else opts.push(`xscale={${round2(sx)}}`, `yscale={${round2(sy)}}`);
+	}
+	if (rot !== 0) {
+		opts.push(`rotate={${round2(rot)}}`);
+	}
+	// Basic shapes carry their label INSIDE the shape body — the shape and its
+	// text transform together, so the scope keeps `transform shape`. The same
+	// applies to text nodes whose body IS the text (equations resize/rotate
+	// with the node). Every other family transforms its glyph through
+	// coordinates (pics, the image placeholder) and keeps label text upright
+	// via per-node transform shape.
+	if ((sx !== 1 || sy !== 1 || rot !== 0) &&
+		(node.type === 'rect' || node.type === 'circle' || node.type === 'diamond' || node.type === 'text')) {
+		opts.push('transform shape');
+	}
+	return opts.join(', ');
+}
+
 /**
  * Generates complete TikZ block content (styles + background + nodes + edges
- * + embedded model comment) from a canvas model.
+ * + embedded model comment) from a canvas model. Every node is wrapped in a
+ * scope carrying its position/scale/rotation, so the visual model maps 1:1
+ * onto the exported code.
  */
+/**
+ * Network elements: icon pic + carrier node + label placement (mm).
+ * `w`/`h` size the invisible carrier node that edges clip to; `labelYmm` is
+ * the label offset below the icon, Cisco-style.
+ */
+const ICON_PICS: Partial<Record<CanvasNodeType, { pic: string; w: number; h: number; labelYmm: number }>> = {
+	router:   { pic: 'router',    w: 11, h: 7,  labelYmm: -6 },
+	switch:   { pic: 'switch',    w: 11, h: 6,  labelYmm: -6 },
+	firewall: { pic: 'firewall',  w: 8,  h: 11, labelYmm: -8 },
+	server:   { pic: 'server',    w: 9,  h: 12, labelYmm: -9 },
+	host:     { pic: 'host',      w: 13, h: 10, labelYmm: -8 },
+	cloud:    { pic: 'cloudicon', w: 21, h: 13, labelYmm: -9.5 },
+	box:      { pic: 'boxicon',   w: 11, h: 7,  labelYmm: -6 },
+};
+
+/**
+ * The `font=...` option for a label: family (rm/sf/tt), user size or the
+ * element's base size, and weight — a legal LaTeX font switch sequence, e.g.
+ * `font=\sffamily\Large\bfseries`.
+ */
+function fontOption(node: CanvasNode, base: 'small' | 'scriptsize' = 'small'): string {
+	const parts: string[] = [];
+	if (node.fontWeight === 'bold') parts.push('\\bfseries');
+	else if (node.fontWeight === 'italic') parts.push('\\itshape');
+	if (node.fontFamily) parts.push('\\' + node.fontFamily);
+	parts.push(node.fontSize ? '\\' + node.fontSize : '\\' + base);
+	return 'font=' + parts.join('');
+}
+
+/** `$$…$$` labels are LaTeX math: emitted verbatim, never escaped. */
+export function isMathLabel(label: string): boolean {
+	const t = label.trim();
+	return /^\$\$[\s\S]+\$\$$/.test(t) && t.length > 4;
+}
+
+/** Body options in canonical order: inner sep, min width, min height, align. */
+function bodyStyleOptions(node: CanvasNode): string[] {
+	const parts: string[] = [];
+	if (node.innerSep !== undefined) parts.push(`inner sep=${round2(node.innerSep)}mm`);
+	if (node.minW !== undefined) parts.push(`minimum width=${round2(node.minW)}mm`);
+	if (node.minH !== undefined) parts.push(`minimum height=${round2(node.minH)}mm`);
+	if (node.align && node.align !== 'center') parts.push(`align=${node.align}`);
+	return parts;
+}
+
+/** Label options in canonical order: font (always), align, text color. */
+function labelTextOptions(node: CanvasNode, base: 'small' | 'scriptsize' = 'small'): string[] {
+	const parts = [fontOption(node, base)];
+	if (node.align && node.align !== 'center') parts.push(`align=${node.align}`);
+	if (node.textColor) parts.push(`text=${node.textColor}`);
+	return parts;
+}
+
+/** One (x,y) pair as a TikZ coordinate in cm. */
+function fmtPt(p: [number, number]): string {
+	return `(${round2(p[0])},${round2(p[1])})`;
+}
+
+/** Midway label for drawn strokes (line / curve / drawn arrow), like arrows. */
+function strokeLabelPart(node: CanvasNode): string {
+	return node.label
+		? ` node[midway, above, ${labelTextOptions(node, 'scriptsize').join(', ')}] {${isMathLabel(node.label) ? node.label : escapeLatex(node.label)}}`
+		: '';
+}
+
+/**
+ * Cubic Bézier control points for a chord a→b: both sit on the perpendicular
+ * through 1/3 and 2/3 of the chord, offset by 40% of its length — the auto
+ * bend used when a curve is drawn with a single drag.
+ */
+export function curveControls(a: [number, number], b: [number, number]): [[number, number], [number, number]] {
+	const vx = b[0] - a[0], vy = b[1] - a[1];
+	const len = Math.hypot(vx, vy) || 1;
+	const k = 0.4 * len;
+	const px = -vy / len, py = vx / len; // CCW unit perpendicular
+	return [
+		[a[0] + vx / 3 + px * k, a[1] + vy / 3 + py * k],
+		[a[0] + 2 * vx / 3 + px * k, a[1] + 2 * vy / 3 + py * k],
+	];
+}
+
+/** The curve's four points (start, ctrl1, ctrl2, end); derived from the chord when absent. */
+function curvePts(node: CanvasNode): [[number, number], [number, number], [number, number], [number, number]] {
+	if (node.pts && node.pts.length === 4) return node.pts as [[number, number], [number, number], [number, number], [number, number]];
+	const a: [number, number] = node.pts && node.pts.length >= 2 ? node.pts[0] : [-1.5, 0];
+	const b: [number, number] = node.pts && node.pts.length >= 2 ? node.pts[node.pts.length - 1] : [1.5, 0];
+	const [c1, c2] = curveControls(a, b);
+	return [a, c1, c2, b];
+}
+
+/**
+ * The standalone TikZ body of one element, drawn around the element origin
+ * (the scope wrapping it supplies shift/scale/rotation). Network elements
+ * are an invisible carrier node (edges clip to it) + icon pic + label below;
+ * basic shapes are nodes or strokes depending on the kind.
+ *
+ * Inspector v2 style options land where they act: body size/sep options on
+ * the node that forms the body (the icon's carrier for network elements),
+ * text options on the label (below the icon, midway on arrows). With no
+ * style fields set this emits exactly the historical snippets.
+ */
+export function nodeSnippet(node: CanvasNode): string {
+	if (node.snippet) return node.snippet;
+	// `$$…$$` labels are LaTeX math — emit them verbatim (escaping would
+	// destroy the TeX). They render as real math in the compiled note.
+	const label = isMathLabel(node.label) ? node.label : escapeLatex(node.label);
+	const icon = ICON_PICS[node.type];
+	if (icon) {
+		const w = node.minW !== undefined ? round2(node.minW) : String(icon.w);
+		const h = node.minH !== undefined ? round2(node.minH) : String(icon.h);
+		const carrierOpts = [`minimum width=${w}mm`, `minimum height=${h}mm`];
+		if (node.innerSep !== undefined) carrierOpts.push(`inner sep=${round2(node.innerSep)}mm`);
+		return [
+			// transform shape: the invisible carrier must follow the scale so
+			// edge endpoints keep clipping to the glyph's visual boundary.
+			`\\node[transform shape, ${carrierOpts.join(', ')}] (${node.id}) at (0,0) {};`,
+			`\\pic at (0,0) {${icon.pic}};`,
+			`\\node[${labelTextOptions(node).join(', ')}] at (0,${icon.labelYmm}mm) {${label}};`,
+		].join('\n');
+	}
+	switch (node.type) {
+		case 'rect':
+		case 'circle':
+		case 'diamond': {
+			const style = node.type === 'rect' ? 'brect' : node.type === 'circle' ? 'bcirc' : 'bdiamond';
+			const opts = bodyStyleOptions(node);
+			// transform shape lives on the scope in this family: the shape AND
+			// its inline label stretch together (the label is the shape's body).
+			if (node.fontWeight || node.fontFamily || node.fontSize) opts.push(fontOption(node));
+			if (node.textColor) opts.push(`text=${node.textColor}`);
+			return `\\node[${style}${opts.length ? ', ' + opts.join(', ') : ''}] (${node.id}) at (0,0) {${label}};`;
+		}
+		case 'arrow':
+		case 'bentarrow':
+		case 'line':
+		case 'curve': {
+			if (node.type === 'line') {
+				const p: [number, number][] = (node.pts && node.pts.length >= 2) ? node.pts : [[-1.5, 0], [1.5, 0]];
+				return `\\coordinate (${node.id}) at (0,0);\n\\draw[thick] ${fmtPt(p[0])} -- ${fmtPt(p[p.length - 1])}${strokeLabelPart(node)};`;
+			}
+			if (node.type === 'curve') {
+				const p = curvePts(node);
+				return `\\coordinate (${node.id}) at (0,0);\n\\draw[thick] ${fmtPt(p[0])} .. controls ${fmtPt(p[1])} and ${fmtPt(p[2])} .. ${fmtPt(p[3])}${strokeLabelPart(node)};`;
+			}
+			if (node.type === 'arrow' && node.pts && node.pts.length >= 2) {
+				const p = node.pts;
+				return `\\coordinate (${node.id}) at (0,0);\n\\draw[-latex, thick] ${fmtPt(p[0])} -- ${fmtPt(p[p.length - 1])}${strokeLabelPart(node)};`;
+			}
+			const stroke = node.type === 'arrow'
+				? `\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0)`
+				: `\\draw[-latex, thick, rounded corners=1mm] (-7.5mm,-3mm) |- (7.5mm,3mm)`;
+			const labelPart = label
+				? ` node[midway, ${node.type === 'arrow' ? 'above' : 'above left'}, ${labelTextOptions(node, 'scriptsize').join(', ')}] {${label}}`
+				: '';
+			return `\\coordinate (${node.id}) at (0,0);\n${stroke}${labelPart};`;
+		}
+		case 'text': {
+			const opts = [fontOption(node)];
+			opts.push(...bodyStyleOptions(node));
+			if (node.textColor) opts.push(`text=${node.textColor}`);
+			return `\\node[${opts.join(', ')}] (${node.id}) at (0,0) {${label}};`;
+		}
+		case 'image': {
+			// Imported SVG asset (phase 9). TikZ can't embed arbitrary SVGs, so
+			// the export shows a dashed placeholder box with the label — the
+			// user is told the actual SVG lives in the plugin's library.
+			const w = node.minW !== undefined ? node.minW : 24;
+			const h = node.minH !== undefined ? node.minH : 15;
+			const labelBelow = h / 2 + 3;
+			return [
+				`\\node[draw, dashed, transform shape, minimum width=${round2(w)}mm, minimum height=${round2(h)}mm] (${node.id}) at (0,0) {};`,
+				`\\node[${fontOption(node, 'scriptsize')}, text=gray] at (0,-${round2(labelBelow)}mm) {${label}};`,
+			].join('\n');
+		}
+		default:
+			return `\\node[${node.type}] (${node.id}) at (0,0) {${label}};`;
+	}
+}
+
 export function generateTikz(model: CanvasModel): string {
-	const lines: string[] = [STYLE_HEADER];
+	const lines: string[] = [LIBRARY_HEADER, STYLE_HEADER];
 
 	// White background covering the diagram (or a default area when empty).
+	// The margin grows with the largest element scale so scaled-up nodes stay
+	// on the white background.
 	let minX = 0, minY = 0, maxX = 10, maxY = 6;
 	if (model.nodes.length > 0) {
-		minX = Math.min(...model.nodes.map((n) => n.x)) - 1.2;
-		maxX = Math.max(...model.nodes.map((n) => n.x)) + 1.2;
-		minY = Math.min(...model.nodes.map((n) => n.y)) - 1.2;
-		maxY = Math.max(...model.nodes.map((n) => n.y)) + 1.2;
+		const margin = 1.2 * Math.max(1, ...model.nodes.map((n) => Math.max(nodeTransform(n).sx, nodeTransform(n).sy)));
+		minX = Math.min(...model.nodes.map((n) => n.x)) - margin;
+		maxX = Math.max(...model.nodes.map((n) => n.x)) + margin;
+		minY = Math.min(...model.nodes.map((n) => n.y)) - margin;
+		maxY = Math.max(...model.nodes.map((n) => n.y)) + margin;
 	}
 	lines.push(`  \\fill[white] (${round2(minX)},${round2(minY)}) rectangle (${round2(maxX)},${round2(maxY)});`);
 
 	for (const node of model.nodes) {
-		const label = escapeLatex(node.label);
-		lines.push(`  \\node[${node.type}] (${node.id}) at (${round2(node.x)},${round2(node.y)}) {${label}};`);
+		lines.push(`  \\begin{scope}[${scopeOptions(node)}]`);
+		for (const l of nodeSnippet(node).split('\n')) lines.push(`    ${l}`);
+		lines.push('  \\end{scope}');
 	}
 
 	for (const edge of model.edges) {
@@ -141,13 +439,338 @@ export function generateTikz(model: CanvasModel): string {
 	return lines.join('\n');
 }
 
-/** Styles the canvas view needs for its node-type palette (label + color). */
-export const CANVAS_NODE_TYPES: Array<{ type: CanvasNodeType; label: string }> = [
-	{ type: 'router', label: 'Router' },
-	{ type: 'switch', label: 'Switch' },
-	{ type: 'firewall', label: 'Firewall' },
-	{ type: 'server', label: 'Server' },
-	{ type: 'host', label: 'Host' },
-	{ type: 'cloud', label: 'Cloud' },
-	{ type: 'box', label: 'Box' },
+/**
+ * Per-type metadata shared by the generator and the canvas view. This is the
+ * single source of truth for a node type's display label, library/inspector
+ * group, auto-label prefix and default glyph half-extents (world px).
+ *
+ * Adding a node type = one entry here, plus a glyph case in canvasView.js
+ * (drawGlyph), a snippet case (nodeSnippet) and a parse pattern
+ * (parseElementSnippet). See README → "Extending the canvas".
+ */
+export interface CanvasTypeDef {
+	type: CanvasNodeType;
+	label: string;
+	category: 'network' | 'basic';
+	/** Auto-label prefix ('' = none). */
+	autoPrefix: string;
+	rx: number;
+	ry: number;
+}
+
+export const CANVAS_TYPES: CanvasTypeDef[] = [
+	{ type: 'router', label: 'Router', category: 'network', autoPrefix: 'R', rx: 22.5, ry: 13.5 }, // puck 10 × 6mm
+	{ type: 'switch', label: 'Switch', category: 'network', autoPrefix: 'SW', rx: 22.5, ry: 11.25 }, // box 10 × 5mm
+	{ type: 'firewall', label: 'Firewall', category: 'network', autoPrefix: 'FW', rx: 15.75, ry: 22.5 }, // wall 7 × 10mm
+	{ type: 'server', label: 'Server', category: 'network', autoPrefix: 'SRV', rx: 17.1, ry: 29.7 }, // tower + 3D top/side
+	{ type: 'host', label: 'Host', category: 'network', autoPrefix: 'PC', rx: 27, ry: 20.25 }, // 3D box 12 × 9mm
+	{ type: 'cloud', label: 'Cloud', category: 'network', autoPrefix: 'NET', rx: 45, ry: 27 }, // 20 × 12mm
+	{ type: 'box', label: 'Box', category: 'network', autoPrefix: 'BOX', rx: 22.5, ry: 13.5 }, // 10 × 6mm
+	{ type: 'rect', label: 'Rectangle', category: 'basic', autoPrefix: 'RECT', rx: 27, ry: 18 }, // brect 12 × 8mm
+	{ type: 'circle', label: 'Circle', category: 'basic', autoPrefix: 'CIRC', rx: 18, ry: 18 }, // bcirc 8mm
+	{ type: 'diamond', label: 'Diamond', category: 'basic', autoPrefix: 'DIA', rx: 31.5, ry: 15.75 }, // bdiamond ~14 × 7mm
+	{ type: 'arrow', label: 'Arrow', category: 'basic', autoPrefix: 'ARR', rx: 33.75, ry: 4 }, // 15mm stroke
+	{ type: 'bentarrow', label: 'Bent arrow', category: 'basic', autoPrefix: 'BARR', rx: 33.75, ry: 13.5 }, // 15 × 6mm
+	{ type: 'line', label: 'Line', category: 'basic', autoPrefix: 'LINE', rx: 33.75, ry: 4 }, // fallback; real extents come from pts
+	{ type: 'curve', label: 'Curve', category: 'basic', autoPrefix: 'CURV', rx: 33.75, ry: 13.5 },
+	{ type: 'text', label: 'Text', category: 'basic', autoPrefix: 'TXT', rx: 12, ry: 6 },
 ];
+
+export function canvasType(type: string): CanvasTypeDef | undefined {
+	return CANVAS_TYPES.find((t) => t.type === type);
+}
+
+/** One entry in the editor's element library. */
+export interface LibraryItem {
+	/** Node type for placeable elements, or the tool id for connectors. */
+	id: string;
+	label: string;
+	category: 'network' | 'basic';
+	/** 'node' = places an element; 'edge' = activates the connect tool. */
+	kind: 'node' | 'edge';
+	/** For kind='edge': dashed (BGP-style) connector. */
+	dashed?: boolean;
+	/** TikZ body rendered as the item's live preview (inside STYLE_HEADER). */
+	preview: string;
+}
+
+/** Preview body for an icon element (same structure as the export snippet). */
+function iconPreview(type: CanvasNodeType, label: string): string {
+	const icon = ICON_PICS[type]!;
+	return [
+		`\\node[minimum width=${icon.w}mm, minimum height=${icon.h}mm] (x) at (0,0) {};`,
+		`\\pic at (0,0) {${icon.pic}};`,
+		`\\node[font=\\small] at (0,${icon.labelYmm}mm) {${label}};`,
+	].join('\n');
+}
+
+/**
+ * The element library: network elements first, then basic drawing shapes.
+ * `preview` snippets are compiled by the plugin (same Tectonic+mutool
+ * pipeline as note rendering) and shown as live thumbnails in the dialog.
+ */
+export const CANVAS_LIBRARY: LibraryItem[] = [
+	{ id: 'router', label: 'Router', category: 'network', kind: 'node', preview: iconPreview('router', 'R1') },
+	{ id: 'switch', label: 'Switch', category: 'network', kind: 'node', preview: iconPreview('switch', 'SW1') },
+	{ id: 'firewall', label: 'Firewall', category: 'network', kind: 'node', preview: iconPreview('firewall', 'FW1') },
+	{ id: 'server', label: 'Server', category: 'network', kind: 'node', preview: iconPreview('server', 'SRV1') },
+	{ id: 'host', label: 'Host', category: 'network', kind: 'node', preview: iconPreview('host', 'PC1') },
+	{ id: 'cloud', label: 'Cloud', category: 'network', kind: 'node', preview: iconPreview('cloud', 'NET1') },
+	{ id: 'box', label: 'Box', category: 'network', kind: 'node', preview: iconPreview('box', 'BOX1') },
+	{ id: 'link', label: 'Link', category: 'network', kind: 'edge', dashed: false, preview: '\\draw[link] (0,0) -- (2,0);' },
+	{ id: 'bgp', label: 'BGP', category: 'network', kind: 'edge', dashed: true, preview: '\\draw[link, dashed] (0,0) -- (2,0) node[midway, above, font=\\scriptsize] {eBGP};' },
+	{ id: 'rect', label: 'Rectangle', category: 'basic', kind: 'node', preview: '\\node[brect] (x) at (0,0) {};' },
+	{ id: 'circle', label: 'Circle', category: 'basic', kind: 'node', preview: '\\node[bcirc] (x) at (0,0) {};' },
+	{ id: 'diamond', label: 'Diamond', category: 'basic', kind: 'node', preview: '\\node[bdiamond] (x) at (0,0) {};' },
+	{ id: 'arrow', label: 'Arrow', category: 'basic', kind: 'node', preview: '\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0);' },
+	{ id: 'bentarrow', label: 'Bent arrow', category: 'basic', kind: 'node', preview: '\\draw[-latex, thick, rounded corners=1mm] (-7.5mm,-3mm) |- (7.5mm,3mm);' },
+	{ id: 'text', label: 'Text', category: 'basic', kind: 'node', preview: '\\node[font=\\small] (x) at (0,0) {Text};' },
+];
+
+/** The full TikZ block content used to render one library item's preview. */
+export function libraryPreviewSource(preview: string): string {
+	return [LIBRARY_HEADER, STYLE_HEADER, `  ${preview}`, '\\end{tikzpicture}'].join('\n');
+}
+
+/** Inverse of escapeLatex (for parsing user-edited source back to labels). */
+export function unescapeLatex(s: string): string {
+	return s
+		.replace(/\\textbackslash\{\}/g, '\u0001')
+		.replace(/\\textasciitilde\{\}/g, '~')
+		.replace(/\\textasciicircum\{\}/g, '^')
+		.replace(/\\([%&#_${}])/g, '$1')
+		.replace(/\u0001/g, '\\');
+}
+
+const PIC_TO_TYPE: Record<string, CanvasNodeType> = {
+	router: 'router', switch: 'switch', firewall: 'firewall', server: 'server',
+	host: 'host', cloudicon: 'cloud', boxicon: 'box',
+};
+
+const LEGACY_STYLE_TO_TYPE: Record<string, CanvasNodeType> = {
+	router: 'router', switch: 'switch', firewall: 'firewall', server: 'server',
+	host: 'host', cloud: 'cloud', box: 'box',
+	brect: 'rect', bcirc: 'circle', bdiamond: 'diamond',
+};
+
+// One level of brace nesting (labels can contain escaped \{ \}).
+const BRACED = '((?:[^{}]|\\{[^{}]*\\})*)';
+
+/** Style fields recovered from a snippet body (absent key = default). */
+export interface ParsedStyle {
+	innerSep?: number;
+	minW?: number;
+	minH?: number;
+	align?: 'center' | 'left' | 'right';
+	fontWeight?: 'normal' | 'bold' | 'italic';
+	textColor?: string;
+	fontFamily?: string;
+	fontSize?: string;
+}
+
+/** The style keys, in model order (shared with the view's passthrough). */
+export const STYLE_KEYS: Array<keyof ParsedStyle> = ['innerSep', 'minW', 'minH', 'align', 'fontWeight', 'textColor', 'fontFamily', 'fontSize'];
+
+/** Extracts the Inspector v2 options from one node-option list. */
+function parseStyleOptions(opts: string): ParsedStyle {
+	const style: ParsedStyle = {};
+	const sep = /inner sep=([\d.]+)mm/.exec(opts);
+	if (sep) style.innerSep = parseFloat(sep[1]);
+	const mw = /minimum width=([\d.]+)mm/.exec(opts);
+	if (mw) style.minW = parseFloat(mw[1]);
+	const mh = /minimum height=([\d.]+)mm/.exec(opts);
+	if (mh) style.minH = parseFloat(mh[1]);
+	const al = /align=(center|left|right)/.exec(opts);
+	if (al && al[1] !== 'center') style.align = al[1] as 'left' | 'right';
+	// The font value is a LaTeX switch sequence, e.g. `\sffamily\Large\bfseries`
+	// (older exports are just `\small` / `\bfseries\small`) — decompose it.
+	const fv = /font=((?:\\[a-zA-Z]+)+)/.exec(opts);
+	if (fv) {
+		const v = fv[1];
+		if (/\\bfseries/.test(v)) style.fontWeight = 'bold';
+		else if (/\\itshape/.test(v)) style.fontWeight = 'italic';
+		if (/\\rmfamily/.test(v)) style.fontFamily = 'rmfamily';
+		else if (/\\sffamily/.test(v)) style.fontFamily = 'sffamily';
+		else if (/\\ttfamily/.test(v)) style.fontFamily = 'ttfamily';
+		// small/scriptsize are the label BASE sizes, not user choices — a user
+		// size is one of the larger commands.
+		if (/\\Large/.test(v)) style.fontSize = 'Large';
+		else if (/\\huge/.test(v)) style.fontSize = 'huge';
+		else if (/\\large/.test(v)) style.fontSize = 'large';
+	}
+	const tc = /(^|,)\s*text=([a-zA-Z]+)/.exec(opts);
+	if (tc) style.textColor = tc[2];
+	return style;
+}
+
+function withStyle(style: ParsedStyle): ParsedStyle | undefined {
+	return Object.keys(style).length ? style : undefined;
+}
+
+/**
+ * Decomposes one element's TikZ body (the content of its scope) back into
+ * the canvas-facing (type, label[, style]) triple — the inverse of
+ * nodeSnippet. Returns null when the body is not one of the known shapes
+ * (caller may then treat it as a raw snippet override).
+ */
+export function parseElementSnippet(body: string): { type: CanvasNodeType; label: string; style?: ParsedStyle; pts?: [number, number][] } | null {
+	const picM = /\\pic at \(0,0\) \{(\w+)\};/.exec(body);
+	if (picM && PIC_TO_TYPE[picM[1]]) {
+		const type = PIC_TO_TYPE[picM[1]];
+		const carrierM = /\\node\[([^\]]*)\] \([\w-]+\) at \(0,0\) \{\};/.exec(body);
+		const labM = new RegExp(`\\\\node\\[([^\\]]*)\\] at \\(\\s*0\\s*,\\s*[-\\d.]+mm\\s*\\) \\{${BRACED}\\};`).exec(body);
+		const style: ParsedStyle = {};
+		if (carrierM) Object.assign(style, parseStyleOptions(carrierM[1]));
+		if (labM) Object.assign(style, parseStyleOptions(labM[1]));
+		// The carrier always carries minimum width/height; values equal to
+		// this icon's defaults are the generated default → unset.
+		const def = ICON_PICS[type]!;
+		if (style.minW === def.w) delete style.minW;
+		if (style.minH === def.h) delete style.minH;
+		return { type, label: labM ? unescapeLatex(labM[2]) : '', style: withStyle(style) };
+	}
+	// Imported-SVG placeholder (phase 9): a dashed carrier + a gray scriptsize
+	// label below it. Recognized so a source round-trip keeps the element an
+	// image (the view re-attaches imageId from the live model by node id).
+	const imgM = /\\node\[draw, dashed, transform shape, minimum width=([\d.]+)mm, minimum height=([\d.]+)mm\] \(([\w-]+)\) at \(0,0\) \{\};/.exec(body);
+	if (imgM) {
+		const style: ParsedStyle = { minW: parseFloat(imgM[1]), minH: parseFloat(imgM[2]) };
+		if (style.minW === 24) delete style.minW; // generated defaults
+		if (style.minH === 15) delete style.minH;
+		const labM = new RegExp(`\\\\node\\[(font=[^\\]]*)\\] at \\(\\s*0\\s*,\\s*[-\\d.]+mm\\s*\\) \\{${BRACED}\\};`).exec(body);
+		if (labM) Object.assign(style, parseStyleOptions(labM[1]));
+		if (style.textColor === 'gray') delete style.textColor; // gray is the image-label default
+		return { type: 'image', label: labM ? unescapeLatex(labM[2]) : '', style: withStyle(style) };
+	}
+	const nodeM = new RegExp(`\\\\node\\[([^\\]]*)\\] \\(([\\w-]+)\\) at \\(0,0\\) \\{${BRACED}\\};`).exec(body);
+	if (nodeM) {
+		const firstOpt = nodeM[1].split(',')[0].trim();
+		let type: CanvasNodeType | null = LEGACY_STYLE_TO_TYPE[firstOpt] || null;
+		// A font-first node is a free-standing text element (shape bodies start
+		// with their style key). The font value may compose family/size/weight.
+		if (!type && /^font=\\/.test(firstOpt)) type = 'text';
+		if (!type) return null;
+		return { type, label: unescapeLatex(nodeM[3]), style: withStyle(parseStyleOptions(nodeM[1])) };
+	}
+	const strokeLab = new RegExp(`node\\[([^\\]]*)\\] \\{${BRACED}\\};`);
+	if (/\\draw\[-latex, thick\] \(-7\.5mm,0\) -- \(7\.5mm,0\)/.test(body)) {
+		const labM = strokeLab.exec(body);
+		return { type: 'arrow', label: labM ? unescapeLatex(labM[2]) : '', style: labM ? withStyle(parseStyleOptions(labM[1])) : undefined };
+	}
+	// Drawn strokes (phase 8b): free endpoints in cm relative to the element
+	// origin — the inverse of the nodeSnippet forms above. The legacy fixed
+	// arrow uses mm units, so it never matches these bare-number patterns.
+	const dArrow = /\\draw\[-latex, thick\] \(([-\d.]+),([-\d.]+)\) -- \(([-\d.]+),([-\d.]+)\)/.exec(body);
+	if (dArrow) {
+		const labM = strokeLab.exec(body);
+		return {
+			type: 'arrow', label: labM ? unescapeLatex(labM[2]) : '',
+			style: labM ? withStyle(parseStyleOptions(labM[1])) : undefined,
+			pts: [[parseFloat(dArrow[1]), parseFloat(dArrow[2])], [parseFloat(dArrow[3]), parseFloat(dArrow[4])]],
+		};
+	}
+	const lineM = /\\draw\[thick\] \(([-\d.]+),([-\d.]+)\) -- \(([-\d.]+),([-\d.]+)\)/.exec(body);
+	if (lineM) {
+		const labM = strokeLab.exec(body);
+		return {
+			type: 'line', label: labM ? unescapeLatex(labM[2]) : '',
+			style: labM ? withStyle(parseStyleOptions(labM[1])) : undefined,
+			pts: [[parseFloat(lineM[1]), parseFloat(lineM[2])], [parseFloat(lineM[3]), parseFloat(lineM[4])]],
+		};
+	}
+	const curveM = /\\draw\[thick\] \(([-\d.]+),([-\d.]+)\) .. controls \(([-\d.]+),([-\d.]+)\) and \(([-\d.]+),([-\d.]+)\) .. \(([-\d.]+),([-\d.]+)\)/.exec(body);
+	if (curveM) {
+		const labM = strokeLab.exec(body);
+		return {
+			type: 'curve', label: labM ? unescapeLatex(labM[2]) : '',
+			style: labM ? withStyle(parseStyleOptions(labM[1])) : undefined,
+			pts: [[parseFloat(curveM[1]), parseFloat(curveM[2])], [parseFloat(curveM[3]), parseFloat(curveM[4])],
+				[parseFloat(curveM[5]), parseFloat(curveM[6])], [parseFloat(curveM[7]), parseFloat(curveM[8])]],
+		};
+	}
+	if (/\\draw\[-latex, thick, rounded corners=1mm\]/.test(body)) {
+		const labM = strokeLab.exec(body);
+		return { type: 'bentarrow', label: labM ? unescapeLatex(labM[2]) : '', style: labM ? withStyle(parseStyleOptions(labM[1])) : undefined };
+	}
+	return null;
+}
+
+function parseScopeNode(opts: string, body: string): CanvasNode | null {
+	const shift = new RegExp(`shift=\\{\\(([-\\d.]+),([-\\d.]+)\\)\\}`).exec(opts);
+	if (!shift) return null;
+	const idM = /\\node\[[^\]]*\] \(([\w-]+)\) at \(0,0\)/.exec(body) || /\\coordinate \(([\w-]+)\) at \(0,0\);/.exec(body);
+	if (!idM) return null;
+
+	const parsed = parseElementSnippet(body);
+	const type: CanvasNodeType = parsed ? parsed.type : 'box';
+	const label = parsed ? parsed.label : '';
+	// Unknown but element-shaped body: keep it as a raw snippet override so
+	// hand-written customizations round-trip (re-indented one level per line,
+	// since the scope body carries the export's indentation).
+	const snippetOverride = parsed
+		? undefined
+		: body.split('\n').map((l) => l.trim()).filter((l) => l.length > 0).join('\n');
+
+	const node: CanvasNode = {
+		id: idM[1], type,
+		x: parseFloat(shift[1]), y: parseFloat(shift[2]),
+		label,
+	};
+	if (snippetOverride) node.snippet = snippetOverride;
+	if (parsed && parsed.style) {
+		const s = parsed.style;
+		if (s.innerSep !== undefined) node.innerSep = s.innerSep;
+		if (s.minW !== undefined) node.minW = s.minW;
+		if (s.minH !== undefined) node.minH = s.minH;
+		if (s.align !== undefined) node.align = s.align;
+		if (s.fontWeight !== undefined) node.fontWeight = s.fontWeight;
+		if (s.textColor !== undefined) node.textColor = s.textColor;
+		if (s.fontFamily !== undefined) node.fontFamily = s.fontFamily;
+		if (s.fontSize !== undefined) node.fontSize = s.fontSize;
+	}
+	if (parsed && parsed.pts) node.pts = parsed.pts;
+	const sc = /(?<![xy])scale=\{([-\d.]+)\}/.exec(opts);
+	const xs = /xscale=\{([-\d.]+)\}/.exec(opts);
+	const ys = /yscale=\{([-\d.]+)\}/.exec(opts);
+	const rot = /rotate=\{([-\d.]+)\}/.exec(opts);
+	const sx = xs ? parseFloat(xs[1]) : sc ? parseFloat(sc[1]) : 1;
+	const sy = ys ? parseFloat(ys[1]) : sc ? parseFloat(sc[1]) : 1;
+	if (sx !== 1) node.scaleX = sx;
+	if (sy !== 1) node.scaleY = sy;
+	if (rot && parseFloat(rot[1]) !== 0) node.rotation = parseFloat(rot[1]);
+	return node;
+}
+
+/**
+ * Parses TikZ block content in the canvas-generated format back into a
+ * canvas model — the inverse of generateTikz, used when the user edits the
+ * Source panel by hand. Tolerant: unparseable scopes are skipped; edges
+ * referencing unknown nodes are dropped. Returns null when the content has
+ * no scopes at all (i.e. it is not a canvas-generated diagram).
+ */
+export function parseCanvasSource(source: string): CanvasModel | null {
+	const nodes: CanvasNode[] = [];
+	const edges: CanvasEdge[] = [];
+	let scopes = 0;
+
+	const scopeRe = /\\begin\{scope\}\[([^\]]*)\]([\s\S]*?)\\end\{scope\}/g;
+	let m: RegExpExecArray | null;
+	while ((m = scopeRe.exec(source))) {
+		scopes++;
+		const node = parseScopeNode(m[1], m[2]);
+		if (node) nodes.push(node);
+	}
+
+	const edgeRe = new RegExp(`\\\\draw\\[(link(?:, dashed)?)\\] \\(([\\w-]+)\\) -- \\(([\\w-]+)\\)(?:\\s*node\\[[^\\]]*\\] \\{${BRACED}\\})?;`, 'g');
+	while ((m = edgeRe.exec(source))) {
+		edges.push({
+			from: m[2], to: m[3],
+			dashed: m[1].includes('dashed'),
+			label: m[4] ? unescapeLatex(m[4]) : '',
+		});
+	}
+
+	if (scopes === 0) return null;
+	const ids = new Set(nodes.map((n) => n.id));
+	return { nodes, edges: edges.filter((e) => ids.has(e.from) && ids.has(e.to)) };
+}
