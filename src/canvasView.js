@@ -2856,6 +2856,7 @@
 			selected = { kind: 'node', id: selectedMulti[0] };
 			selectedMulti.splice(0, 1);
 		}
+		trace('multi-toggle ' + id + ' -> sel=' + (selected ? selected.id : '-') + ' multi=[' + selectedMulti.join(',') + ']');
 	}
 
 	function onNodePointerDown(ev, id) {
@@ -2875,9 +2876,19 @@
 			ev.stopPropagation();
 			suppressClick = true; // the click after pointerup must not deselect
 			lastNodeDown = { id: id, time: (typeof performance !== 'undefined' ? performance.now() : Date.now()) };
-			toggleMultiSelect(id);
-			dragOp = null;
-			render();
+			// Diagnostic round 20: the events demonstrably arrive with ctrl=true in
+			// the user's Joplin, yet nothing selects — so instrument everything AFTER
+			// the toggle: state result, render errors, and render duration (the
+			// "canvas freezes for a moment" report suggests a slow/throwing render).
+			var t0 = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+			try {
+				toggleMultiSelect(id);
+				dragOp = null;
+				render();
+			} catch (e) {
+				trace('MODBRANCH-ERR: ' + (e && e.message) + ' | ' + String((e && e.stack) || '').split('\n').slice(1, 3).join(' / '));
+			}
+			trace('modbranch-done dt=' + ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0).toFixed(1) + 'ms');
 			return;
 		}
 		if (ev.button === 1 || (ev.button === 0 && spaceDown)) return; // bubble to the pan handler
@@ -3094,9 +3105,20 @@
 	});
 
 	svg.addEventListener('click', function (ev) {
+		// Diagnostic round 20: log every click reaching the svg and whether it was
+		// suppressed or CLEARED the selection — a phantom second click here would
+		// wipe the multi-selection immediately after the toggle drew it.
+		var ct = ev.target;
+		var ctd = (ct && ct.tagName) ? ct.tagName : '?';
+		var cgn = (ct && ct.closest) ? ct.closest('g.node') : null;
+		if (cgn && cgn.dataset) ctd += '#' + cgn.dataset.id;
+		trace('svgclick suppressed=' + suppressClick + ' tgt=' + ctd);
 		if (suppressClick) { suppressClick = false; return; }
 		if (ev.target && ev.target.closest && ev.target.closest('#overlay')) return;
-		if (tool === 'select') { selected = null; selectedMulti = []; render(); }
+		if (tool === 'select') {
+			trace('svgclick-CLEAR sel=' + (selected ? selected.id : '-') + ' multi=[' + selectedMulti.join(',') + ']');
+			selected = null; selectedMulti = []; render();
+		}
 	});
 
 	function onEdgeClick(ev, idx) {
