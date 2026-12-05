@@ -330,9 +330,55 @@
 		return { rx: Math.max(13, Math.min(95, vis.length * 3.2 + 8)), ry: 17 };
 	}
 
+	// ---------- text-box metrics (shared: glyph, extents, label wrap) ----------
+	var LABEL_FONT_PX = 11; // matches the .node-label CSS font-size
+	function measureTextWidth(str, fontPx) {
+		// Real metrics in the browser (canvas 2D); deterministic approximation
+		// elsewhere (tests/Node). Greedy wrap only needs relative widths.
+		try {
+			if (!measureTextWidth._ctx && document.createElement) {
+				var cv = document.createElement('canvas');
+				measureTextWidth._ctx = cv.getContext ? cv.getContext('2d') : null;
+			}
+			var ctx = measureTextWidth._ctx;
+			if (ctx) { ctx.font = fontPx + 'px sans-serif'; return ctx.measureText(str).width; }
+		} catch (e) { /* fall through to the approximation */ }
+		return str.length * fontPx * 0.55;
+	}
+	// Text-box layout: hard lines (`\n`) plus word wrap inside the minW box
+	// width when set. One source of truth for the glyph hit area, the dashed
+	// frame, nodeExtents (selection/resize box) and the rendered tspans — they
+	// can never disagree about where the box is.
+	function textBoxMetrics(n) {
+		var def = NODE_DEFS.text || { rx: 30, ry: 12 };
+		var fp = { small: 10, large: 13, Large: 15, huge: 18 }[n.fontSize] || LABEL_FONT_PX;
+		var boxW = n.minW !== undefined ? n.minW * (PX_PER_CM / 10) : 0; // mm → px
+		var lineH = Math.round(fp * 1.4);
+		var lines = [];
+		String(n.label || '').split('\n').forEach(function (hard) {
+			if (!boxW) { lines.push(hard); return; }
+			var cur = '';
+			hard.split(' ').forEach(function (w) {
+				var test = cur ? cur + ' ' + w : w;
+				if (cur && measureTextWidth(test, fp) > boxW) { lines.push(cur); cur = w; }
+				else cur = test;
+			});
+			lines.push(cur);
+		});
+		var maxW = 0;
+		lines.forEach(function (l) { maxW = Math.max(maxW, measureTextWidth(l, fp)); });
+		return {
+			lines: lines, lineH: lineH, fontPx: fp, boxed: boxW > 0,
+			w: Math.max(boxW || maxW, 2 * def.rx), h: Math.max(lines.length * lineH, 2 * def.ry),
+		};
+	}
+
 	function nodeExtents(n) {
 		var m = mathExtents(n);
 		if (m) return m;
+		// Text boxes size to their wrapped content (+ the minW box width when
+		// set) — the old fixed NODE_DEFS guess made selection/resize boxes miss.
+		if (n.type === 'text') { var tmx = textBoxMetrics(n); return { rx: tmx.w / 2, ry: tmx.h / 2 }; }
 		var d = NODE_DEFS[n.type] || NODE_DEFS.box;
 		if (!n.pts) return d;
 		var s = strokeSamplesWorld(n);
@@ -561,9 +607,13 @@
 			}
 		} else if (type === 'text') {
 			// No body: an invisible hit rectangle keeps the element grabbable; a
-			// dashed placeholder marks empty text so placement is visible.
-			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-hitbox' }));
-			if (!n.label) g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, rx: 3, 'class': 'glyph-text-empty' }));
+			// dashed placeholder marks empty text so placement is visible. When a
+			// wrapping width (minW) is set, a subtle dashed frame shows the box —
+			// same metrics drive extents and the label wrap.
+			var tm = textBoxMetrics(n);
+			g.appendChild(el('rect', { x: -tm.w / 2, y: -tm.h / 2, width: tm.w, height: tm.h, 'class': 'glyph-hitbox' }));
+			if (tm.boxed) g.appendChild(el('rect', { x: -tm.w / 2, y: -tm.h / 2, width: tm.w, height: tm.h, rx: 3, 'class': 'glyph-textbox' }));
+			else if (!n.label) g.appendChild(el('rect', { x: -tm.w / 2, y: -tm.h / 2, width: tm.w, height: tm.h, rx: 3, 'class': 'glyph-text-empty' }));
 		} else {
 			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body glyph-whitebody' }));
 		}
@@ -920,6 +970,16 @@
 					x: -mh.rx, y: -mh.ry, width: 2 * mh.rx, height: 2 * mh.ry,
 					'class': 'math-hit',
 				}));
+			} else if (n.type === 'text' && lbl) {
+				// Text box: hard lines (`\n`) + word wrap inside the minW box,
+				// rendered as <tspan> lines centred vertically on the anchor —
+				// mirrors the TikZ export (text width + align + \\ breaks).
+				var tmL = textBoxMetrics(n);
+				for (var li = 0; li < tmL.lines.length; li++) {
+					var ts = el('tspan', { x: 0, dy: li === 0 ? -((tmL.lines.length - 1) / 2) * tmL.lineH : tmL.lineH });
+					ts.textContent = tmL.lines[li];
+					t.appendChild(ts);
+				}
 			} else {
 				t.textContent = lbl;
 			}
@@ -1427,7 +1487,7 @@
 			'<div class="insp-form">' +
 				'<label for="inspShape">Shape</label><select id="inspShape" title="Change this element&#39;s shape — any library shape works">' + shapeOptions(n.type) + '</select>' +
 				(isStroke ? '' : '<label for="inspSep" title="Padding around the content inside the element body. Leave empty for the default.">Inner sep (mm)</label><input id="inspSep" type="number" min="0" step="0.5" value="' + (n.innerSep !== undefined ? round2(n.innerSep) : '') + '">') +
-				(isStroke ? '' : '<label for="inspMinW" title="Minimum width of the element body. Leave empty for the default.">Min width (mm)</label><input id="inspMinW" type="number" min="0" step="1" value="' + (n.minW !== undefined ? round2(n.minW) : '') + '">') +
+				(isStroke ? '' : '<label for="inspMinW" title="' + (n.type === 'text' ? 'Wrapping width of the text box — the label wraps inside it (TikZ text width). Leave empty for free-flowing text.' : 'Minimum width of the element body. Leave empty for the default.') + '">' + (n.type === 'text' ? 'Text width (mm)' : 'Min width (mm)') + '</label><input id="inspMinW" type="number" min="0" step="1" value="' + (n.minW !== undefined ? round2(n.minW) : '') + '">') +
 				(isStroke ? '' : '<label for="inspMinH" title="Minimum height of the element body. Leave empty for the default.">Min height (mm)</label><input id="inspMinH" type="number" min="0" step="1" value="' + (n.minH !== undefined ? round2(n.minH) : '') + '">') +
 				'<label for="inspAlign">Text align</label><select id="inspAlign">' +
 					selOpt('', 'Center', n.align || '') + selOpt('left', 'Left', n.align || '') + selOpt('right', 'Right', n.align || '') + '</select>' +
@@ -2748,7 +2808,7 @@
 		model.nodes.push(node);
 		selected = { kind: 'node', id: node.id };
 		trace('placed text as ' + node.id + ' at (' + cm[0] + ',' + cm[1] + ')');
-		stHint.textContent = 'Text placed at (' + cm[0] + ', ' + cm[1] + ') cm — type it now';
+		stHint.textContent = 'Text placed at (' + cm[0] + ', ' + cm[1] + ') cm — type it now · Enter starts a new line, Ctrl+Enter or clicking away applies';
 		render();
 		// Anchor the label editor to the COMMITTED position (same math as
 		// double-click labeling), never to the raw cursor — so box and element
@@ -3247,10 +3307,21 @@
 	var labelEditor = null;
 	function startLabelEdit(kind, ref, px, py) {
 		closeLabelEdit(false);
-		var current = kind === 'node' ? (nodeById(ref) || {}).label || '' : (model.edges[ref] || {}).label || '';
-		var input = document.createElement('input');
+		var nodeRef = kind === 'node' ? nodeById(ref) : null;
+		var current = nodeRef ? (nodeRef.label || '') : (model.edges[ref] || {}).label || '';
+		// Text boxes are multi-line: a textarea where Enter starts a new line and
+		// Ctrl+Enter applies. Every other label stays a single-line input —
+		// including equation labels ($$…, and the $$$$ placement placeholder),
+		// which are one-line TeX by nature.
+		var multiline = !!(nodeRef && nodeRef.type === 'text' && !/^\$\$/.test(String(current).trim()));
+		var input = document.createElement(multiline ? 'textarea' : 'input');
 		input.className = 'label-input';
 		input.value = current;
+		if (multiline) {
+			input.rows = Math.min(14, String(current).split('\n').length + 1);
+			input.style.width = Math.max(180, Math.round(textBoxMetrics(nodeRef).w)) + 'px';
+			input.title = 'Ctrl+Enter applies · Esc cancels — Enter starts a new line';
+		}
 		// Position with live layout rects, not offsetLeft/offsetTop: offsets
 		// ignore ancestor transforms/zoom. Divide by the rendered/layout scale
 		// so it also stays correct when the dialog webview is zoomed (Joplin
@@ -3263,9 +3334,10 @@
 		input.style.top = (sr.top - wr.top + py) / z + 'px';
 		canvasWrap.appendChild(input);
 		labelEditor = { input: input, kind: kind, ref: ref, orig: current };
-		setTimeout(function () { input.focus(); input.select(); }, 0);
+		setTimeout(function () { input.focus(); if (!multiline) input.select(); }, 0);
 		input.addEventListener('keydown', function (ev) {
-			if (ev.key === 'Enter') closeLabelEdit(true);
+			// Textarea: plain Enter inserts a newline (default), Ctrl+Enter applies.
+			if (ev.key === 'Enter' && !(multiline && !ev.ctrlKey)) closeLabelEdit(true);
 			if (ev.key === 'Escape') closeLabelEdit(false);
 			ev.stopPropagation();
 		});

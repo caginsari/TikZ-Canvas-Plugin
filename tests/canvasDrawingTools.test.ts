@@ -57,9 +57,10 @@ describe('drawing tools (phase 8b)', () => {
 		fire(toolBtn('text'), 'click', {});
 		fire(svgEl, 'pointerdown', { clientX: 600, clientY: 350 });
 		expect(state().nodes[3]).toMatchObject({ id: 'n3', type: 'text', x: 0, y: 0, label: '' });
-		const labelInput = registry['canvasWrap'].children.find((c: El) => c.tagName === 'INPUT');
+		// Text boxes open a MULTI-LINE textarea (Enter = newline); Ctrl+Enter applies.
+		const labelInput = registry['canvasWrap'].children.find((c: El) => c.tagName === 'TEXTAREA');
 		labelInput.value = 'note';
-		fire(labelInput, 'keydown', { key: 'Enter' });
+		fire(labelInput, 'keydown', { key: 'Enter', ctrlKey: true });
 		expect(state().nodes[3].label).toBe('note');
 
 		// --- undo through all 5 operations (4 placements + the label commit)

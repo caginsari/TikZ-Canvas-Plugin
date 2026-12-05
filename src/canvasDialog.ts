@@ -295,6 +295,7 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .glyph-hitline { stroke:transparent; stroke-width:8; fill:none; }
 .glyph-hitbox { fill:transparent; stroke:none; }
 .glyph-text-empty { fill:none; stroke:var(--faint); stroke-width:1; stroke-dasharray:3 3; pointer-events:none; }
+.glyph-textbox { fill:none; stroke:var(--faint); stroke-width:1; stroke-dasharray:4 3; pointer-events:none; }
 .glyph-silhouette { fill:#3a3f47; stroke:none; }
 .glyph-fg-w { stroke:#fff; stroke-width:1.1; fill:none; pointer-events:none; }
 .glyph-brick { stroke:#222; stroke-width:0.8; fill:none; pointer-events:none; }
@@ -309,6 +310,7 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .sel-rot-arrow { fill:var(--accent); stroke:none; font-size:7px; pointer-events:none; }
 .label-input { position:absolute; border:1px solid var(--btn-border); border-radius:4px; font-size:12px; padding:2px 5px; z-index:10; background:var(--btn-bg); color:var(--text); outline:none; }
 .label-input:focus { border-color:var(--accent); }
+textarea.label-input { resize:none; line-height:1.4; font-family:inherit; white-space:pre; }
 
 /* ---------- inspector ---------- */
 #inspectorBody { flex:1 1 auto; min-height:0; padding:2px 0 12px; overflow:auto; overscroll-behavior:contain; }

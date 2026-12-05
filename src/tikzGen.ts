@@ -266,7 +266,10 @@ function labelText(node: CanvasNode): string {
 	// Math stays verbatim — never wrapped: `\underline{$$\frac{a}{b}$$}` would
 	// nest braces the snippet parser's one-level BRACED capture cannot read back.
 	if (isMathLabel(node.label)) return node.label;
-	const body = escapeLatex(node.label);
+	// Hard line breaks (`\n` in the model) become LaTeX `\\`: a literal newline
+	// inside a TikZ node body is just a space, so multi-line text boxes would
+	// silently collapse to one line in the compiled note.
+	const body = escapeLatex(node.label).replace(/\n/g, '\\\\');
 	return node.underline ? `\\underline{${body}}` : body;
 }
 
@@ -276,11 +279,16 @@ export function isMathLabel(label: string): boolean {
 	return /^\$\$[\s\S]+\$\$$/.test(t) && t.length > 4;
 }
 
-/** Body options in canonical order: inner sep, min width, min height, align. */
-function bodyStyleOptions(node: CanvasNode): string[] {
+/**
+ * Body options in canonical order: inner sep, min width, min height, align.
+ * `wrapMinW` (text boxes): minW is the WRAPPING width — emitted as
+ * `text width=` so the compiled note wraps inside the box like the canvas,
+ * instead of merely stretching a minimum.
+ */
+function bodyStyleOptions(node: CanvasNode, wrapMinW = false): string[] {
 	const parts: string[] = [];
 	if (node.innerSep !== undefined) parts.push(`inner sep=${round2(node.innerSep)}mm`);
-	if (node.minW !== undefined) parts.push(`minimum width=${round2(node.minW)}mm`);
+	if (node.minW !== undefined) parts.push(`${wrapMinW ? 'text width' : 'minimum width'}=${round2(node.minW)}mm`);
 	if (node.minH !== undefined) parts.push(`minimum height=${round2(node.minH)}mm`);
 	if (node.align && node.align !== 'center') parts.push(`align=${node.align}`);
 	return parts;
@@ -399,7 +407,7 @@ export function nodeSnippet(node: CanvasNode): string {
 		}
 		case 'text': {
 			const opts = [fontOption(node)];
-			opts.push(...bodyStyleOptions(node));
+			opts.push(...bodyStyleOptions(node, true));
 			if (node.textColor) opts.push(`text=${node.textColor}`);
 			return `\\node[${opts.join(', ')}] (${node.id}) at (0,0) {${label}};`;
 		}
@@ -594,6 +602,9 @@ export function libraryPreviewSource(preview: string): string {
 export function unescapeLatex(s: string): string {
 	return s
 		.replace(/\\textbackslash\{\}/g, '\u0001')
+		// LaTeX hard line break → model newline. Runs AFTER the backslash
+		// sentinel so user-typed `\` (exported as \textbackslash{}) is safe.
+		.replace(/\\\\/g, '\n')
 		.replace(/\\textasciitilde\{\}/g, '~')
 		.replace(/\\textasciicircum\{\}/g, '^')
 		.replace(/\\([%&#_${}])/g, '$1')
@@ -640,6 +651,10 @@ function parseStyleOptions(opts: string): ParsedStyle {
 	if (sep) style.innerSep = parseFloat(sep[1]);
 	const mw = /minimum width=([\d.]+)mm/.exec(opts);
 	if (mw) style.minW = parseFloat(mw[1]);
+	// `text width=` is the text-box wrapping width — it maps back to minW so a
+	// round-trip keeps the box dimensions (the export writes one or the other).
+	const tw = /text width=([\d.]+)mm/.exec(opts);
+	if (tw) style.minW = parseFloat(tw[1]);
 	const mh = /minimum height=([\d.]+)mm/.exec(opts);
 	if (mh) style.minH = parseFloat(mh[1]);
 	const al = /align=(center|left|right)/.exec(opts);

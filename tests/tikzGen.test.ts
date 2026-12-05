@@ -403,6 +403,31 @@ describe('underline formatting', () => {
 		expect(p && p.style && p.style.underline).toBe(true);
 	});
 
+	it('text boxes export minW as text width= (wrapping), rects keep minimum width', () => {
+		const t = nodeSnippet({ id: 't0', type: 'text', x: 0, y: 0, label: 'Hello world', minW: 20 });
+		expect(t).toContain('text width=20mm');
+		expect(t).not.toContain('minimum width');
+		const r = nodeSnippet({ id: 'n0', type: 'rect', x: 0, y: 0, label: 'A', minW: 24 });
+		expect(r).toContain('minimum width=24mm');
+	});
+
+	it('hard line breaks export as LaTeX \\ and parse back to newlines', () => {
+		const out = nodeSnippet({ id: 't0', type: 'text', x: 0, y: 0, label: 'first\nsecond' });
+		expect(out).toContain('first\\\\second');
+		const p = parseElementSnippet('\\node[font=\\small] (t0) at (0,0) {first\\\\second};');
+		expect(p && p.label).toBe('first\nsecond');
+	});
+
+	it('round-trips text width back into minW', () => {
+		const p = parseElementSnippet('\\node[font=\\small, text width=20mm, align=left] (t0) at (0,0) {Hello world};');
+		expect(p && p.style).toMatchObject({ minW: 20, align: 'left' });
+	});
+
+	it('unescapeLatex maps LaTeX \\ to a newline but keeps escaped backslashes', () => {
+		expect(unescapeLatex('a\\\\b')).toBe('a\nb');
+		expect(unescapeLatex('a\\textbackslash{}b')).toBe('a\\b');
+	});
+
 	it('math bodies with nested braces now parse at all (BRACED bare-group fix)', () => {
 		// Pre-existing limitation: the one-level BRACED capture could not read a
 		// body containing bare `{…}` groups, so `$$\frac{a}{b}$$` text nodes
