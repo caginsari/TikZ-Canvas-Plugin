@@ -898,6 +898,12 @@
 			if (famCls) t.setAttribute('class', t.getAttribute('class') + famCls);
 			var sizePx = { small: 10, large: 13, Large: 15, huge: 18 }[n.fontSize];
 			if (sizePx) t.setAttribute('style', 'font-size:' + sizePx + 'px');
+			// B/I/U typography — presentation attributes on the <text> element.
+			// Without these the model fields only reached the TikZ export and the
+			// canvas never showed bold/italic/underline ("B does nothing").
+			if (n.fontWeight === 'bold') t.setAttribute('font-weight', 'bold');
+			else if (n.fontWeight === 'italic') t.setAttribute('font-style', 'italic');
+			if (n.underline) t.setAttribute('text-decoration', 'underline');
 			// `$$…$$` labels are LaTeX math: the canvas shows the TeX source
 			// (the compiled note renders the real equation).
 			var lbl = n.label || '';
@@ -1427,6 +1433,7 @@
 					selOpt('', 'Center', n.align || '') + selOpt('left', 'Left', n.align || '') + selOpt('right', 'Right', n.align || '') + '</select>' +
 				'<label for="inspWeight">Font weight</label><select id="inspWeight">' +
 					selOpt('', 'Normal', n.fontWeight || '') + selOpt('bold', 'Bold', n.fontWeight || '') + selOpt('italic', 'Italic', n.fontWeight || '') + '</select>' +
+				'<label for="inspUnderline" title="Underline the element&#39;s label — independent of font weight">Underline</label><input id="inspUnderline" type="checkbox"' + (n.underline ? ' checked' : '') + '>' +
 				(isStroke ? '' : '<label for="inspFamily">Font family</label><select id="inspFamily">' +
 					selOpt('', 'Default', n.fontFamily || '') + selOpt('sffamily', 'Sans', n.fontFamily || '') + selOpt('rmfamily', 'Serif', n.fontFamily || '') + selOpt('ttfamily', 'Mono', n.fontFamily || '') + '</select>' +
 				'<label for="inspSize">Font size</label><select id="inspSize">' +
@@ -1567,6 +1574,12 @@
 		applySelect('inspShape', function (v) { if (NODE_DEFS[v]) changeType(n, v); });
 		applySelect('inspAlign', function (v) { if (v && v !== 'center') n.align = v; else delete n.align; });
 		applySelect('inspWeight', function (v) { if (v) n.fontWeight = v; else delete n.fontWeight; });
+		var inspU = document.getElementById('inspUnderline');
+		if (inspU) inspU.addEventListener('change', function () {
+			recordStep();
+			if (inspU.checked) n.underline = true; else delete n.underline;
+			render();
+		});
 		applySelect('inspFamily', function (v) { if (v) n.fontFamily = v; else delete n.fontFamily; });
 		applySelect('inspSize', function (v) { if (v) n.fontSize = v; else delete n.fontSize; });
 		applySelect('inspColor', function (v) { if (v) n.textColor = v; else delete n.textColor; });
@@ -2045,6 +2058,7 @@
 	var styleToggleBtn = document.getElementById('styleToggleBtn');
 	var boldBtn = document.getElementById('boldBtn');
 	var italicBtn = document.getElementById('italicBtn');
+	var underlineBtn = document.getElementById('underlineBtn');
 	var labelFontDd = document.getElementById('labelFontDd');
 	var labelSizeDd = document.getElementById('labelSizeDd');
 	var fmtTextColor = document.getElementById('fmtTextColor');
@@ -2087,6 +2101,16 @@
 		var n = selectedStyleNode();
 		applyFontWeightFromRow(n && n.fontWeight === 'italic' ? null : 'italic');
 	});
+	// Underline is an independent flag (bold/italic stay mutually exclusive via
+	// fontWeight) — U toggles it on/off for the selection.
+	function applyUnderlineFromRow() {
+		var n = selectedStyleNode();
+		if (!n) { stHint.textContent = 'Select an element first — U applies to the selection.'; return; }
+		recordStep();
+		if (n.underline) delete n.underline; else n.underline = true;
+		render();
+	}
+	if (underlineBtn) underlineBtn.addEventListener('click', applyUnderlineFromRow);
 	// Shared by the row's select and the Format ▸ Text color menu entries.
 	function applyRowTextColor(v) {
 		var n = selectedStyleNode();
@@ -2201,6 +2225,7 @@
 		var n = selectedStyleNode();
 		if (boldBtn) boldBtn.classList.toggle('active', !!(n && n.fontWeight === 'bold'));
 		if (italicBtn) italicBtn.classList.toggle('active', !!(n && n.fontWeight === 'italic'));
+		if (underlineBtn) underlineBtn.classList.toggle('active', !!(n && n.underline));
 		if (fmtTextColor) fmtTextColor.value = (n && n.textColor) || '';
 		if (textColorSwatch) textColorSwatch.style.background = (n && n.textColor && SWATCH_CSS[n.textColor]) || '#e8eaed';
 		if (labelFontDd) labelFontDd.value = (n && n.fontFamily) || '';
@@ -2362,6 +2387,7 @@
 		format: [
 			{ label: 'Bold', act: function () { clickBtn('boldBtn'); } },
 			{ label: 'Italic', act: function () { clickBtn('italicBtn'); } },
+			{ label: 'Underline', act: function () { clickBtn('underlineBtn'); } },
 			{ sep: true },
 			{ label: 'Text color', arrow: true, sub: (function () {
 				var entries = [{ label: 'Default', act: function () { applyRowTextColor(''); } }];

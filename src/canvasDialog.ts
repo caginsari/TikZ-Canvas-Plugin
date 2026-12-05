@@ -446,7 +446,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
     <span class="dd" title="Label size — applies to the selected element"><select id="labelSizeDd" style="max-width:64px"><option value="">Default</option><option value="large">Large</option><option value="Large">Larger</option><option value="huge">Huge</option></select></span>
     <button id="boldBtn" class="tbtn icon-only" title="Bold — applies to the selected element (same as Inspector → Font weight)"><b style="font-size:13px">B</b></button>
     <button id="italicBtn" class="tbtn icon-only" title="Italic — applies to the selected element (same as Inspector → Font weight)"><i>I</i></button>
-    <button id="underlineBtn" class="tbtn icon-only" disabled title="Underline — not supported by the TikZ export model (mockup placeholder)"><u>U</u></button>
+    <button id="underlineBtn" class="tbtn icon-only" title="Underline — applies to the selected element (same as Inspector → Underline)"><u>U</u></button>
     <span class="sep"></span>
     <span class="color-btn" id="textColorBtn" title="Text color of the selected element (same as Inspector → Text color)"><span class="swatch" id="textColorSwatch" style="background:#e8eaed"></span><select id="fmtTextColor"></select></span>
     <span class="color-btn inert" title="Fill color — not wired yet (mockup placeholder)"><span class="swatch" style="background:#2f6fed"></span><span class="hex">#2F6FED</span></span>

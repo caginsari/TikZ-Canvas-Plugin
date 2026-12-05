@@ -366,3 +366,49 @@ describe('drawing tools (phase 8b)', () => {
 		});
 	});
 });
+
+describe('underline formatting', () => {
+	it('exports underline as \\underline{…} around the escaped label body', () => {
+		const out = nodeSnippet({ id: 'n0', type: 'rect', x: 0, y: 0, label: 'Hi', underline: true });
+		expect(out).toContain('\\node[brect] (n0) at (0,0) {\\underline{Hi}};');
+	});
+
+	it('combines weight and underline in one node', () => {
+		const out = nodeSnippet({ id: 'n0', type: 'rect', x: 0, y: 0, label: 'Hi', fontWeight: 'bold', underline: true });
+		expect(out).toContain('font=\\bfseries');
+		expect(out).toContain('{\\underline{Hi}}');
+	});
+
+	it('stroke labels carry the underline wrapper too', () => {
+		const out = nodeSnippet({ id: 'n0', type: 'arrow', x: 0, y: 0, label: 'go', underline: true });
+		expect(out).toContain('{\\underline{go}}');
+	});
+
+	it('never wraps math labels — they stay verbatim', () => {
+		const out = nodeSnippet({ id: 't0', type: 'text', x: 0, y: 0, label: '$$\\frac{a}{b}$$', underline: true });
+		expect(out).toContain('{$$\\frac{a}{b}$$}');
+		expect(out).not.toContain('\\underline{');
+	});
+
+	it('parses \\underline{…} back into the style flag (round-trip)', () => {
+		const p = parseElementSnippet('\\node[brect, font=\\bfseries\\small] (n0) at (0,0) {\\underline{Hi}};');
+		expect(p && p.label).toBe('Hi');
+		expect(p && p.style).toMatchObject({ fontWeight: 'bold', underline: true });
+	});
+
+	it('parses an underlined stroke label back with the flag', () => {
+		const p = parseElementSnippet('\\coordinate (n0) at (0,0);\n\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0) node[midway, above, font=\\scriptsize] {\\underline{go}};');
+		expect(p && p.type).toBe('arrow');
+		expect(p && p.label).toBe('go');
+		expect(p && p.style && p.style.underline).toBe(true);
+	});
+
+	it('math bodies with nested braces now parse at all (BRACED bare-group fix)', () => {
+		// Pre-existing limitation: the one-level BRACED capture could not read a
+		// body containing bare `{…}` groups, so `$$\frac{a}{b}$$` text nodes
+		// never parsed back from source. The bare-group alternative fixes both.
+		const p = parseElementSnippet('\\node[font=\\small] (t0) at (0,0) {$$\\frac{a}{b}$$};');
+		expect(p && p.type).toBe('text');
+		expect(p && p.label).toBe('$$\\frac{a}{b}$$');
+	});
+});

@@ -59,6 +59,8 @@ export interface CanvasNode {
 	align?: 'center' | 'left' | 'right';
 	/** Label font weight; default is normal. */
 	fontWeight?: 'normal' | 'bold' | 'italic';
+	/** Underline the label — independent of weight, exported as `\underline{…}`. */
+	underline?: boolean;
 	/** Label color — a built-in PGF color name (no xcolor needed). */
 	textColor?: string;
 }
@@ -254,6 +256,20 @@ function fontOption(node: CanvasNode, base: 'small' | 'scriptsize' = 'small'): s
 	return 'font=' + parts.join('');
 }
 
+/**
+ * Label body for emission: math passes through verbatim, everything else is
+ * escaped — and a set `underline` flag wraps it in `\underline{…}`, the only
+ * way TikZ expresses underline (there is no font switch for it). The import
+ * side unwraps it back into the style flag (parseBodyLabel).
+ */
+function labelText(node: CanvasNode): string {
+	// Math stays verbatim — never wrapped: `\underline{$$\frac{a}{b}$$}` would
+	// nest braces the snippet parser's one-level BRACED capture cannot read back.
+	if (isMathLabel(node.label)) return node.label;
+	const body = escapeLatex(node.label);
+	return node.underline ? `\\underline{${body}}` : body;
+}
+
 /** `$$…$$` labels are LaTeX math: emitted verbatim, never escaped. */
 export function isMathLabel(label: string): boolean {
 	const t = label.trim();
@@ -286,7 +302,7 @@ function fmtPt(p: [number, number]): string {
 /** Midway label for drawn strokes (line / curve / drawn arrow), like arrows. */
 function strokeLabelPart(node: CanvasNode): string {
 	return node.label
-		? ` node[midway, above, ${labelTextOptions(node, 'scriptsize').join(', ')}] {${isMathLabel(node.label) ? node.label : escapeLatex(node.label)}}`
+		? ` node[midway, above, ${labelTextOptions(node, 'scriptsize').join(', ')}] {${labelText(node)}}`
 		: '';
 }
 
@@ -330,7 +346,7 @@ export function nodeSnippet(node: CanvasNode): string {
 	if (node.snippet) return node.snippet;
 	// `$$…$$` labels are LaTeX math — emit them verbatim (escaping would
 	// destroy the TeX). They render as real math in the compiled note.
-	const label = isMathLabel(node.label) ? node.label : escapeLatex(node.label);
+	const label = labelText(node);
 	const icon = ICON_PICS[node.type];
 	if (icon) {
 		const w = node.minW !== undefined ? round2(node.minW) : String(icon.w);
@@ -401,7 +417,7 @@ export function imagePngName(nodeId: string): string {
 
 /** Shared label computation for the image snippet builders (math passes through). */
 function imageLabel(node: CanvasNode): string {
-	return isMathLabel(node.label) ? node.label : escapeLatex(node.label);
+	return labelText(node);
 }
 
 /** Default carrier box (mm) for an imported icon when the Inspector didn't override it. */
@@ -595,8 +611,11 @@ const LEGACY_STYLE_TO_TYPE: Record<string, CanvasNodeType> = {
 	brect: 'rect', bcirc: 'circle', bdiamond: 'diamond',
 };
 
-// One level of brace nesting (labels can contain escaped \{ \}).
-const BRACED = '((?:[^{}]|\\{[^{}]*\\})*)';
+// One level of brace nesting: escaped `\{ … \}` pairs (user labels) AND bare
+// `{…}` groups — generated bodies carry the latter (`\underline{…}` wraps,
+// `$$\frac{a}{b}$$` math has them). Without the bare-group alternative the
+// capture regexes simply fail on those bodies and the snippet never parses.
+const BRACED = '((?:[^{}]|\\{[^{}]*\\}|{[^{}]*})*)';
 
 /** Style fields recovered from a snippet body (absent key = default). */
 export interface ParsedStyle {
@@ -605,13 +624,14 @@ export interface ParsedStyle {
 	minH?: number;
 	align?: 'center' | 'left' | 'right';
 	fontWeight?: 'normal' | 'bold' | 'italic';
+	underline?: boolean;
 	textColor?: string;
 	fontFamily?: string;
 	fontSize?: string;
 }
 
 /** The style keys, in model order (shared with the view's passthrough). */
-export const STYLE_KEYS: Array<keyof ParsedStyle> = ['innerSep', 'minW', 'minH', 'align', 'fontWeight', 'textColor', 'fontFamily', 'fontSize'];
+export const STYLE_KEYS: Array<keyof ParsedStyle> = ['innerSep', 'minW', 'minH', 'align', 'fontWeight', 'underline', 'textColor', 'fontFamily', 'fontSize'];
 
 /** Extracts the Inspector v2 options from one node-option list. */
 function parseStyleOptions(opts: string): ParsedStyle {
@@ -650,6 +670,22 @@ function withStyle(style: ParsedStyle): ParsedStyle | undefined {
 }
 
 /**
+ * Label body from a snippet: strips a generated `\underline{…}` wrapper back
+ * into the style flag (the model stores underline separately, so the wrapper
+ * must not remain in the label text), then unescapes the inner text. `style`
+ * receives `underline: true` when the wrapper was present.
+ */
+function parseBodyLabel(raw: string | undefined, style: ParsedStyle): string {
+	if (!raw) return '';
+	const m = /^\\underline\{((?:[^{}]|\\[\{\}]|{[^{}]*})*)\}$/.exec(raw.trim());
+	if (m) {
+		style.underline = true;
+		return unescapeLatex(m[1]);
+	}
+	return unescapeLatex(raw);
+}
+
+/**
  * Decomposes one element's TikZ body (the content of its scope) back into
  * the canvas-facing (type, label[, style]) triple — the inverse of
  * nodeSnippet. Returns null when the body is not one of the known shapes
@@ -669,7 +705,7 @@ export function parseElementSnippet(body: string): { type: CanvasNodeType; label
 		const def = ICON_PICS[type]!;
 		if (style.minW === def.w) delete style.minW;
 		if (style.minH === def.h) delete style.minH;
-		return { type, label: labM ? unescapeLatex(labM[2]) : '', style: withStyle(style) };
+		return { type, label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style) };
 	}
 	// Imported-SVG element (phase 9): either an embedded \includegraphics
 	// carrier (9b — the icon rasterized to PNG by the render pipeline) or the
@@ -688,7 +724,7 @@ export function parseElementSnippet(body: string): { type: CanvasNodeType; label
 		// No gray stripping: the image-label default is now plain (no color), so
 		// an explicit text=gray in a hand-written source is a real choice and
 		// must survive the round-trip.
-		return { type: 'image', label: labM ? unescapeLatex(labM[2]) : '', style: withStyle(style) };
+		return { type: 'image', label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style) };
 	}
 	const nodeM = new RegExp(`\\\\node\\[([^\\]]*)\\] \\(([\\w-]+)\\) at \\(0,0\\) \\{${BRACED}\\};`).exec(body);
 	if (nodeM) {
@@ -698,12 +734,14 @@ export function parseElementSnippet(body: string): { type: CanvasNodeType; label
 		// with their style key). The font value may compose family/size/weight.
 		if (!type && /^font=\\/.test(firstOpt)) type = 'text';
 		if (!type) return null;
-		return { type, label: unescapeLatex(nodeM[3]), style: withStyle(parseStyleOptions(nodeM[1])) };
+		const style = parseStyleOptions(nodeM[1]);
+		return { type, label: parseBodyLabel(nodeM[3], style), style: withStyle(style) };
 	}
 	const strokeLab = new RegExp(`node\\[([^\\]]*)\\] \\{${BRACED}\\};`);
 	if (/\\draw\[-latex, thick\] \(-7\.5mm,0\) -- \(7\.5mm,0\)/.test(body)) {
 		const labM = strokeLab.exec(body);
-		return { type: 'arrow', label: labM ? unescapeLatex(labM[2]) : '', style: labM ? withStyle(parseStyleOptions(labM[1])) : undefined };
+		const style = labM ? parseStyleOptions(labM[1]) : {};
+		return { type: 'arrow', label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style) };
 	}
 	// Drawn strokes (phase 8b): free endpoints in cm relative to the element
 	// origin — the inverse of the nodeSnippet forms above. The legacy fixed
@@ -711,34 +749,38 @@ export function parseElementSnippet(body: string): { type: CanvasNodeType; label
 	const dArrow = /\\draw\[-latex, thick\] \(([-\d.]+),([-\d.]+)\) -- \(([-\d.]+),([-\d.]+)\)/.exec(body);
 	if (dArrow) {
 		const labM = strokeLab.exec(body);
+		const style = labM ? parseStyleOptions(labM[1]) : {};
 		return {
-			type: 'arrow', label: labM ? unescapeLatex(labM[2]) : '',
-			style: labM ? withStyle(parseStyleOptions(labM[1])) : undefined,
+			type: 'arrow', label: parseBodyLabel(labM ? labM[2] : undefined, style),
+			style: withStyle(style),
 			pts: [[parseFloat(dArrow[1]), parseFloat(dArrow[2])], [parseFloat(dArrow[3]), parseFloat(dArrow[4])]],
 		};
 	}
 	const lineM = /\\draw\[thick\] \(([-\d.]+),([-\d.]+)\) -- \(([-\d.]+),([-\d.]+)\)/.exec(body);
 	if (lineM) {
 		const labM = strokeLab.exec(body);
+		const style = labM ? parseStyleOptions(labM[1]) : {};
 		return {
-			type: 'line', label: labM ? unescapeLatex(labM[2]) : '',
-			style: labM ? withStyle(parseStyleOptions(labM[1])) : undefined,
+			type: 'line', label: parseBodyLabel(labM ? labM[2] : undefined, style),
+			style: withStyle(style),
 			pts: [[parseFloat(lineM[1]), parseFloat(lineM[2])], [parseFloat(lineM[3]), parseFloat(lineM[4])]],
 		};
 	}
 	const curveM = /\\draw\[thick\] \(([-\d.]+),([-\d.]+)\) .. controls \(([-\d.]+),([-\d.]+)\) and \(([-\d.]+),([-\d.]+)\) .. \(([-\d.]+),([-\d.]+)\)/.exec(body);
 	if (curveM) {
 		const labM = strokeLab.exec(body);
+		const style = labM ? parseStyleOptions(labM[1]) : {};
 		return {
-			type: 'curve', label: labM ? unescapeLatex(labM[2]) : '',
-			style: labM ? withStyle(parseStyleOptions(labM[1])) : undefined,
+			type: 'curve', label: parseBodyLabel(labM ? labM[2] : undefined, style),
+			style: withStyle(style),
 			pts: [[parseFloat(curveM[1]), parseFloat(curveM[2])], [parseFloat(curveM[3]), parseFloat(curveM[4])],
 				[parseFloat(curveM[5]), parseFloat(curveM[6])], [parseFloat(curveM[7]), parseFloat(curveM[8])]],
 		};
 	}
 	if (/\\draw\[-latex, thick, rounded corners=1mm\]/.test(body)) {
 		const labM = strokeLab.exec(body);
-		return { type: 'bentarrow', label: labM ? unescapeLatex(labM[2]) : '', style: labM ? withStyle(parseStyleOptions(labM[1])) : undefined };
+		const style = labM ? parseStyleOptions(labM[1]) : {};
+		return { type: 'bentarrow', label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style) };
 	}
 	return null;
 }
