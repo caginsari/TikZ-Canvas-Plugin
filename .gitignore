@@ -5,3 +5,4 @@ assets/bin/
 src/bin/
 .spike/
 *.log
+.npm-cache/
