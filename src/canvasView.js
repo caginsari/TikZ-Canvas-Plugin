@@ -619,29 +619,48 @@
 			// same metrics drive extents and the label wrap.
 			var tm = textBoxMetrics(n);
 			g.appendChild(el('rect', { x: -tm.w / 2, y: -tm.h / 2, width: tm.w, height: tm.h, 'class': 'glyph-hitbox' }));
-			if (tm.boxed) g.appendChild(el('rect', { x: -tm.w / 2, y: -tm.h / 2, width: tm.w, height: tm.h, rx: 3, 'class': 'glyph-textbox' }));
+			// The frame doubles as the fill/stroke target — show it whenever a
+			// style override exists so the colour has somewhere visible to land.
+			if (tm.boxed || n.fillColor || n.strokeColor || n.lineWidth !== undefined) g.appendChild(el('rect', { x: -tm.w / 2, y: -tm.h / 2, width: tm.w, height: tm.h, rx: 3, 'class': 'glyph-textbox' }));
 			else if (!n.label) g.appendChild(el('rect', { x: -tm.w / 2, y: -tm.h / 2, width: tm.w, height: tm.h, rx: 3, 'class': 'glyph-text-empty' }));
 		} else {
 			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body glyph-whitebody' }));
 		}
-		// Style overrides (fill / stroke / line width) paint over every body shape
-		// of this node via INLINE style — presentation attributes would lose to the
-		// .glyph-* CSS class rules. Detail marks (bricks, LEDs, lines) keep theirs.
-		// Style overrides apply to the node-based shapes whose TikZ export honours
-		// them (rect/circle/diamond). Network icons are \pic exports with fixed
-		// Cisco colours — recoloring those is a plan item, so their canvas bodies
-		// stay untouched rather than disagreeing with the compiled note.
-		var styleableBody = n.type === 'rect' || n.type === 'circle' || n.type === 'diamond';
-		if (styleableBody && (n.fillColor || n.strokeColor || n.lineWidth !== undefined)) {
+		// Style overrides paint via INLINE style — presentation attributes and the
+		// .glyph-* class rules would otherwise win. The families mirror tikzGen's
+		// styleOverrideOpts/strokeOverrideOpts so canvas and note never disagree:
+		//  - shapes (rect/circle/diamond): fill + stroke + width on .glyph-body
+		//  - text boxes: fill + stroke + width on the dashed .glyph-textbox frame
+		//  - strokes (line/arrow/bentarrow/curve): stroke + width on .glyph-fg /
+		//    .glyph-arrowhead (no fill — they are lines)
+		// Network icons are \pic exports with fixed Cisco colours — recoloring is
+		// a plan item, so their bodies stay untouched rather than disagreeing.
+		var hasStyle = !!(n.fillColor || n.strokeColor || n.lineWidth !== undefined);
+		if (hasStyle && styleableNodeType(n.type)) {
+			var shapeBody = n.type === 'rect' || n.type === 'circle' || n.type === 'diamond';
+			var textFrame = n.type === 'text';
+			var strokeEl = n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve';
+			var allowFill = shapeBody || textFrame;
 			for (var bi = 0; bi < g.children.length; bi++) {
 				var bEl = g.children[bi];
 				var bCls = String(bEl.getAttribute ? bEl.getAttribute('class') || '' : '');
-				if (bCls.indexOf('glyph-body') === -1) continue;
-				if (n.fillColor) bEl.style.fill = n.fillColor;
+				var hit = (shapeBody && bCls.indexOf('glyph-body') !== -1)
+					|| (textFrame && bCls.indexOf('glyph-textbox') !== -1)
+					|| (strokeEl && (bCls.indexOf('glyph-fg') !== -1 || bCls.indexOf('glyph-arrowhead') !== -1));
+				if (!hit) continue;
+				if (allowFill && n.fillColor) bEl.style.fill = n.fillColor;
 				if (n.strokeColor) bEl.style.stroke = n.strokeColor;
 				if (n.lineWidth !== undefined) bEl.style.strokeWidth = String(n.lineWidth);
 			}
 		}
+	}
+
+	// Node families whose fill/stroke/width the canvas paints AND tikzGen exports.
+	// Pics/images (incl. 'box', which exports as \pic boxicon) stay fixed-colour —
+	// recoloring them is planned, see UI_PLAN.md.
+	function styleableNodeType(t) {
+		return t === 'rect' || t === 'circle' || t === 'diamond' || t === 'text'
+			|| t === 'arrow' || t === 'bentarrow' || t === 'line' || t === 'curve';
 	}
 
 	function nodeById(id) {
@@ -2271,8 +2290,8 @@
 	// Honest feedback: only rect/circle/diamond compile fill/stroke/width today
 	// (network icons are fixed-colour \pic exports — recoloring is planned).
 	function styleHintIfNotStyleable(n) {
-		if (n && n.type !== 'rect' && n.type !== 'circle' && n.type !== 'diamond') {
-			stHint.textContent = 'Note: fill/stroke/width compile for rect, circle and diamond — network icons keep their Cisco colours (recoloring is planned).';
+		if (n && !styleableNodeType(n.type)) {
+			stHint.textContent = 'Fill/stroke/width apply to rect/circle/diamond, text boxes and lines/arrows — icons keep their fixed colours (recoloring is planned).';
 		}
 	}
 	// 'change' (not 'input') so dragging inside the OS colour picker doesn't spam
@@ -2285,6 +2304,16 @@
 		recordStep();
 		if (bgColorInput.value) model.background = bgColorInput.value; else delete model.background;
 		render(); // render() re-applies svg.style.background
+	});
+	// ⟲ Default — clears the custom background back to the figure default and
+	// resets the swatch to its nominal value (undoable like any model edit).
+	var bgDefaultBtn = document.getElementById('bgDefaultBtn');
+	if (bgDefaultBtn) bgDefaultBtn.addEventListener('click', function () {
+		recordStep();
+		delete model.background;
+		if (bgColorInput) bgColorInput.value = '#191b1f';
+		render();
+		stHint.textContent = 'Canvas background reset to the figure default.';
 	});
 	if (gridBtn) {
 		gridBtn.classList.toggle('active', gridVisible); // mirror the static HTML (same idiom as snapBtn)
@@ -2386,6 +2415,10 @@
 		if (strokeWidthDdEl) strokeWidthDdEl.value = (n && n.lineWidth !== undefined) ? String(n.lineWidth) : '';
 		if (bgColorInput) bgColorInput.value = model.background || '#191b1f';
 		if (styleToggleBtn) styleToggleBtn.classList.toggle('active', rightTab === 'inspector');
+		// Immediate feedback: selecting a fixed-colour pic/image explains up front
+		// why the fill/stroke/width controls will not repaint it (no more silent
+		// "the button does nothing" moments — probe20 user report).
+		if (n && !styleableNodeType(n.type)) styleHintIfNotStyleable(n);
 	}
 
 	// Default library categories collapse like the imported-library sections:

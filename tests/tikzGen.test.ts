@@ -460,4 +460,28 @@ describe('style overrides export', () => {
 		expect(out).toContain('\\definecolor{tk191b1f}{HTML}{191B1F}');
 		expect(out).toContain('\\fill[tk191b1f]');
 	});
+	// Probe20 round: the canvas paints these families inline — the export must
+	// honour the same fields or canvas and note disagree ("the button does nothing").
+	it('text box frame carries fill/draw/line width', () => {
+		const out = generateTikz({ nodes: [{ id: 't1', type: 'text', x: 0, y: 0, label: 'hi', fillColor: '#ffcc00', strokeColor: '#00aaff', lineWidth: 2.5 }], edges: [] });
+		expect(out).toContain('\\definecolor{tkffcc00}{HTML}{FFCC00}');
+		expect(out).toContain('fill=tkffcc00');
+		expect(out).toContain('draw=tk00aaff');
+		expect(out).toContain('line width=2.5pt');
+	});
+	it('stroke families (line/arrow) honour colour + width, never fill', () => {
+		const out = generateTikz({ nodes: [
+			{ id: 'l1', type: 'line', x: 0, y: 0, label: '', strokeColor: '#ff8800' },
+			{ id: 'a1', type: 'arrow', x: 0, y: 2, label: '', lineWidth: 3 },
+		], edges: [] });
+		expect(out).toContain('\\draw[thick, draw=tkff8800]');
+		expect(out).toContain('\\draw[-latex, thick, line width=3pt]');
+		// The node's own stroke lines carry no fill option (strokes have no fill).
+		// Scoped to those lines: the style header legitimately contains fill= in
+		// .style defs and image-placeholder frames.
+		const lineDraw = out.split('\n').find((l) => l.indexOf('draw=tkff8800') !== -1) || '';
+		const arrowDraw = out.split('\n').find((l) => l.indexOf('line width=3pt') !== -1) || '';
+		expect(lineDraw).not.toContain('fill=');
+		expect(arrowDraw).not.toContain('fill=');
+	});
 });

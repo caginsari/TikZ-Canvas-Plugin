@@ -308,7 +308,12 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .glyph-brick { stroke:#222; stroke-width:0.8; fill:none; pointer-events:none; }
 .glyph-whitebody { fill:#fff; stroke:#222; stroke-width:1.4; }
 .image-missing { fill:#ff8f85; font-size:10px; text-anchor:middle; }
-.node.selected .glyph-body { stroke:#e67e22 !important; stroke-width:2.4 !important; }
+/* No !important here: the style controls only work WHILE a node is selected,
+   so an important declaration would beat every user fill/stroke/width inline
+   override (probe20 caught exactly this — "stroke colour does nothing").
+   Specificity (0,2,0) still beats the base .glyph-body/.fill-basic classes,
+   so unstyled nodes keep their orange selection highlight. */
+.node.selected .glyph-body { stroke:#e67e22; stroke-width:2.4; }
 .node.edge-source .glyph-body { stroke:#27ae60; stroke-width:2.2; }
 .sel-box { fill:none; stroke:var(--accent); stroke-width:1.2; stroke-dasharray:4 3; pointer-events:none; }
 .sel-handle { fill:#fff; stroke:var(--accent); stroke-width:1.2; }
@@ -476,6 +481,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
     <button id="sendBwdBtn" class="tbtn icon-only" title="Send the selected element one step backward">↓</button>
     <span class="sep"></span>
     <span class="color-btn" title="Canvas background colour of this figure"><input type="color" id="bgColorInput" class="swatch-input" value="#191b1f"><span class="hex">Canvas</span></span>
+    <button id="bgDefaultBtn" class="tbtn ghost icon-only" title="Reset the canvas background to the figure default (clears the custom colour)">⟲</button>
     <span class="spacer"></span>
     <button id="snapBtn" class="tbtn ghost active" title="Snap placements and drawn endpoints to the 0.25 cm grid — click to toggle">⊞ Snap</button>
     <button id="gridBtn" class="tbtn ghost active" title="Show or hide the canvas grid">▦ Grid</button>

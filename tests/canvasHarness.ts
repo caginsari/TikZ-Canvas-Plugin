@@ -213,7 +213,7 @@ for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode
 	'alignLeftBtn', 'alignCenterHBtn', 'alignRightBtn', 'alignTopBtn', 'alignMiddleVBtn', 'bringFwdBtn', 'sendBwdBtn', 'overlayLayer', 'mathLayer',
 	'canvasCancel', 'menuFile', 'menuEdit', 'menuView', 'menuInsert', 'menuFormat',
 	'menuTools', 'menuHelp',
-	'fillColorInput', 'strokeColorInput', 'strokeWidthDd', 'bgColorInput']) {
+	'fillColorInput', 'strokeColorInput', 'strokeWidthDd', 'bgColorInput', 'bgDefaultBtn']) {
 	registerId(id, makeEl('div'));
 }
 

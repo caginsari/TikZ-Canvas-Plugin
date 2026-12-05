@@ -300,6 +300,26 @@ export function isMathLabel(label: string): boolean {
  * `text width=` so the compiled note wraps inside the box like the canvas,
  * instead of merely stretching a minimum.
  */
+/**
+ * Fill / stroke / line-width overrides as TikZ node options. Shared by the
+ * basic shapes (rect/circle/diamond), text boxes and plain boxes so every
+ * styleable family emits identical options — and the canvas view paints the
+ * same values inline, keeping canvas and compiled note in agreement.
+ */
+function styleOverrideOpts(node: CanvasNode): string[] {
+	const parts: string[] = [];
+	if (HEX_RE.test(node.fillColor || '')) parts.push(`fill=${customColorName(node.fillColor!)}`);
+	if (HEX_RE.test(node.strokeColor || '')) parts.push(`draw=${customColorName(node.strokeColor!)}`);
+	if (node.lineWidth !== undefined) parts.push(`line width=${round2(node.lineWidth)}pt`);
+	return parts;
+}
+
+/** \draw option suffix for stroke families: colour + width (no fill — strokes). */
+function strokeOverrideOpts(node: CanvasNode): string {
+	const parts = styleOverrideOpts(node).filter((o) => !o.startsWith('fill='));
+	return parts.length ? ', ' + parts.join(', ') : '';
+}
+
 function bodyStyleOptions(node: CanvasNode, wrapMinW = false): string[] {
 	const parts: string[] = [];
 	if (node.innerSep !== undefined) parts.push(`inner sep=${round2(node.innerSep)}mm`);
@@ -396,30 +416,32 @@ export function nodeSnippet(node: CanvasNode): string {
 			if (node.textColor) opts.push(`text=${node.textColor}`);
 			// Style overrides — node options come after the brect/bcirc/bdiamond
 			// style, so fill/draw/line width win over its defaults.
-			if (HEX_RE.test(node.fillColor || '')) opts.push(`fill=${customColorName(node.fillColor!)}`);
-			if (HEX_RE.test(node.strokeColor || '')) opts.push(`draw=${customColorName(node.strokeColor!)}`);
-			if (node.lineWidth !== undefined) opts.push(`line width=${round2(node.lineWidth)}pt`);
+			opts.push(...styleOverrideOpts(node));
 			return `\\node[${style}${opts.length ? ', ' + opts.join(', ') : ''}] (${node.id}) at (0,0) {${label}};`;
 		}
 		case 'arrow':
 		case 'bentarrow':
 		case 'line':
 		case 'curve': {
+			// Stroke overrides (colour/width) apply to every drawn stroke family —
+			// the canvas paints .glyph-fg/.glyph-arrowhead inline with the same
+			// values, so canvas and note agree.
+			const so = strokeOverrideOpts(node);
 			if (node.type === 'line') {
 				const p: [number, number][] = (node.pts && node.pts.length >= 2) ? node.pts : [[-1.5, 0], [1.5, 0]];
-				return `\\coordinate (${node.id}) at (0,0);\n\\draw[thick] ${fmtPt(p[0])} -- ${fmtPt(p[p.length - 1])}${strokeLabelPart(node)};`;
+				return `\\coordinate (${node.id}) at (0,0);\n\\draw[thick${so}] ${fmtPt(p[0])} -- ${fmtPt(p[p.length - 1])}${strokeLabelPart(node)};`;
 			}
 			if (node.type === 'curve') {
 				const p = curvePts(node);
-				return `\\coordinate (${node.id}) at (0,0);\n\\draw[thick] ${fmtPt(p[0])} .. controls ${fmtPt(p[1])} and ${fmtPt(p[2])} .. ${fmtPt(p[3])}${strokeLabelPart(node)};`;
+				return `\\coordinate (${node.id}) at (0,0);\n\\draw[thick${so}] ${fmtPt(p[0])} .. controls ${fmtPt(p[1])} and ${fmtPt(p[2])} .. ${fmtPt(p[3])}${strokeLabelPart(node)};`;
 			}
 			if (node.type === 'arrow' && node.pts && node.pts.length >= 2) {
 				const p = node.pts;
-				return `\\coordinate (${node.id}) at (0,0);\n\\draw[-latex, thick] ${fmtPt(p[0])} -- ${fmtPt(p[p.length - 1])}${strokeLabelPart(node)};`;
+				return `\\coordinate (${node.id}) at (0,0);\n\\draw[-latex, thick${so}] ${fmtPt(p[0])} -- ${fmtPt(p[p.length - 1])}${strokeLabelPart(node)};`;
 			}
 			const stroke = node.type === 'arrow'
-				? `\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0)`
-				: `\\draw[-latex, thick, rounded corners=1mm] (-7.5mm,-3mm) |- (7.5mm,3mm)`;
+				? `\\draw[-latex, thick${so}] (-7.5mm,0) -- (7.5mm,0)`
+				: `\\draw[-latex, thick${so}, rounded corners=1mm] (-7.5mm,-3mm) |- (7.5mm,3mm)`;
 			const labelPart = label
 				? ` node[midway, ${node.type === 'arrow' ? 'above' : 'above left'}, ${labelTextOptions(node, 'scriptsize').join(', ')}] {${label}}`
 				: '';
@@ -429,6 +451,9 @@ export function nodeSnippet(node: CanvasNode): string {
 			const opts = [fontOption(node)];
 			opts.push(...bodyStyleOptions(node, true));
 			if (node.textColor) opts.push(`text=${node.textColor}`);
+			// Text-box frame styling: fill = box background, draw = frame colour,
+			// line width = frame thickness — mirrors the canvas dashed-frame paint.
+			opts.push(...styleOverrideOpts(node));
 			return `\\node[${opts.join(', ')}] (${node.id}) at (0,0) {${label}};`;
 		}
 		case 'image':
