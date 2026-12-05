@@ -921,6 +921,10 @@
 			g.addEventListener('pointerdown', function (ev) { onNodePointerDown(ev, n.id); });
 			g.addEventListener('dblclick', function (ev) {
 				ev.stopPropagation();
+				// Modifier double-clicks are selection gestures, never rename
+				// (mirrors the pointerdown guard above; this listener fires when
+				// no pointer capture retargeted the sequence away from the node).
+				if (ev.ctrlKey || ev.metaKey) return;
 				var sp = toScreen(n.x, n.y);
 				startLabelEdit('node', n.id, sp[0], sp[1] - 24);
 			});
@@ -2821,7 +2825,12 @@
 		ev.stopPropagation();
 		if (ev.button !== 0) return;
 		var now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-		if (tool === 'select' && lastNodeDown.id === id && (now - lastNodeDown.time) < DBL_CLICK_MS) {
+		// Modifier gestures are selection-only: a ctrl/cmd press must never count
+		// toward the double-press rename window, nor feed lastNodeDown — otherwise
+		// rapid ctrl+clicks on the SAME node (the natural way to test or undo a
+		// multi-select) open the label editor instead of toggling.
+		var modGest = ev.ctrlKey || ev.metaKey;
+		if (tool === 'select' && !modGest && lastNodeDown.id === id && (now - lastNodeDown.time) < DBL_CLICK_MS) {
 			lastNodeDown = { id: null, time: 0 };
 			dragOp = null; // the second press must not start a move gesture
 			var dblTarget = nodeById(id);
@@ -2831,6 +2840,9 @@
 			}
 			return;
 		}
+		// Modifier presses DO refresh the tracker (a ctrl+press on node X moves
+		// the double-press window off any earlier press on X) — but the window
+		// itself never fires for modifier gestures (see !modGest above).
 		lastNodeDown = { id: id, time: now };
 		if (tool === 'delete') {
 			recordStep();
@@ -2864,9 +2876,10 @@
 		suppressClick = true; // the click after pointerup must not deselect
 		// Ctrl/Cmd+click toggles the node in the multi-selection: the clicked
 		// node stays the primary (the Inspector shows it), and group actions
-		// (move/nudge/delete/align) act on primary + members. No drag gesture
-		// starts on a toggle click.
-		if (ev.ctrlKey || ev.metaKey) {
+		// (move/nudge/delete/align) act on primary + members. Ctrl+clicking the
+		// primary while members exist toggles IT off (the first member is promoted,
+		// so a primary always remains). No drag gesture starts on a toggle click.
+		if (modGest) {
 			// A ctrl+click must always leave a primary: without one nothing
 			// renders (no boxes, "Sel: 0") and the user reads multi-select as
 			// broken. The first ctrl+click promotes the clicked node; removing
@@ -2881,6 +2894,11 @@
 				}
 			} else if (id !== selected.id) {
 				selectedMulti.push(id);
+			} else if (selectedMulti.length) {
+				// Ctrl+click on the primary with members present: drop it and
+				// promote the first member (standard toggle-off).
+				selected = { kind: 'node', id: selectedMulti[0] };
+				selectedMulti.splice(0, 1);
 			}
 			dragOp = null;
 			render();

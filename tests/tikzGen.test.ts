@@ -252,10 +252,21 @@ describe('inspector v2 style options (phase 8a)', () => {
 		expect(out).toContain('\\node[transform shape, minimum width=24mm, minimum height=15mm] (n0) at (0,0) {\\includegraphics[width=24mm, height=15mm, keepaspectratio]{tikzimg_n0.png}};');
 		expect(out).not.toContain('draw, dashed'); // the phase-9 stopgap box is gone
 		expect(out).toContain('imageId'); // the model comment carries it for the note round-trip
+		// Round 19: the label below the icon uses the standard labelTextOptions —
+		// identical to router/icon labels. The old forced `text=gray` + scriptsize
+		// made imported-icon labels look pale next to R1/R2-style labels.
+		expect(out).toContain('\\node[font=\\small] at (0,-10.5mm) {Icon};');
+		expect(out).not.toContain('text=gray');
 		const back = parseCanvasSource(out)!;
 		expect(back!.nodes[0].type).toBe('image'); // stays an image (not a snippet box)
 		expect(back!.nodes[0].scaleX).toBe(1.65);
 		expect(back!.nodes[0].rotation).toBe(45);
+		// Gray is no longer stripped as a "default": an explicit text=gray in a
+		// hand-written source is a real choice and survives the round-trip.
+		// (target the LABEL node — `font=\small` also appears as the global
+		// tikzpicture option, which must not be touched)
+		const graySrc = out.replace('\\node[font=\\small] at (0,-10.5mm)', '\\node[font=\\small, text=gray] at (0,-10.5mm)');
+		expect(parseCanvasSource(graySrc)!.nodes[0].textColor).toBe('gray');
 	});
 
 	it('model comment carries the imageId that source parsing cannot recover', () => {

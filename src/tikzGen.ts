@@ -414,15 +414,16 @@ export function imageBoxMm(node: CanvasNode): { w: number; h: number } {
  * library SVG to a transparent PNG (mutool, 300 dpi) and stages it in the
  * compile dir; \includegraphics letterboxes it into exactly the same carrier
  * box the canvas view draws (`preserveAspectRatio=xMidYMid meet`), so what
- * the user sees on the canvas is what lands in the note. The gray scriptsize
- * label sits below the box, as before.
+ * the user sees on the canvas is what lands in the note. The label below the
+ * box uses the standard labelTextOptions styling — identical to router/icon
+ * labels and to the canvas view (no forced gray, which read as "pale").
  */
 export function imageEmbedSnippet(node: CanvasNode): string {
 	const { w, h } = imageBoxMm(node);
 	const labelBelow = h / 2 + 3;
 	return [
 		`\\node[transform shape, minimum width=${round2(w)}mm, minimum height=${round2(h)}mm] (${node.id}) at (0,0) {\\includegraphics[width=${round2(w)}mm, height=${round2(h)}mm, keepaspectratio]{${imagePngName(node.id)}}};`,
-		`\\node[${fontOption(node, 'scriptsize')}, text=gray] at (0,-${round2(labelBelow)}mm) {${imageLabel(node)}};`,
+		`\\node[${labelTextOptions(node).join(', ')}] at (0,-${round2(labelBelow)}mm) {${imageLabel(node)}};`,
 	].join('\n');
 }
 
@@ -436,7 +437,7 @@ export function imagePlaceholderSnippet(node: CanvasNode): string {
 	const labelBelow = h / 2 + 3;
 	return [
 		`\\node[draw, dashed, transform shape, minimum width=${round2(w)}mm, minimum height=${round2(h)}mm] (${node.id}) at (0,0) {};`,
-		`\\node[${fontOption(node, 'scriptsize')}, text=gray] at (0,-${round2(labelBelow)}mm) {${imageLabel(node)}};`,
+		`\\node[${labelTextOptions(node).join(', ')}] at (0,-${round2(labelBelow)}mm) {${imageLabel(node)}};`,
 	].join('\n');
 }
 
@@ -684,7 +685,9 @@ export function parseElementSnippet(body: string): { type: CanvasNodeType; label
 		if (style.minH === 15) delete style.minH;
 		const labM = new RegExp(`\\\\node\\[(font=[^\\]]*)\\] at \\(\\s*0\\s*,\\s*[-\\d.]+mm\\s*\\) \\{${BRACED}\\};`).exec(body);
 		if (labM) Object.assign(style, parseStyleOptions(labM[1]));
-		if (style.textColor === 'gray') delete style.textColor; // gray is the image-label default
+		// No gray stripping: the image-label default is now plain (no color), so
+		// an explicit text=gray in a hand-written source is a real choice and
+		// must survive the round-trip.
 		return { type: 'image', label: labM ? unescapeLatex(labM[2]) : '', style: withStyle(style) };
 	}
 	const nodeM = new RegExp(`\\\\node\\[([^\\]]*)\\] \\(([\\w-]+)\\) at \\(0,0\\) \\{${BRACED}\\};`).exec(body);
