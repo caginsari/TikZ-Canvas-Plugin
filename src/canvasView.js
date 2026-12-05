@@ -938,18 +938,24 @@
 	function renderOverlay() {
 		clearEl(overlayLayer);
 		// Multi-selection members get a lighter dashed box (the primary keeps
-		// the full handle set below).
+		// the full handle set below). The box is a SCREEN-space polygon projected
+		// through nodeLocalToScreen, exactly like the primary's — NOT a rect with
+		// nodeTransformAttr: overlayLayer hangs off <svg> (no pan/zoom transform)
+		// while nodeTransformAttr is WORLD space, so the old rect landed at model
+		// coordinates and, whenever the view was panned or zoomed, drew on top of
+		// other nodes — "ctrl+click selects the wrong node / nothing".
 		if (selectedMulti.length && selected && selected.kind === 'node') {
 			for (var mi = 0; mi < selectedMulti.length; mi++) {
 				var mn = nodeById(selectedMulti[mi]);
 				if (!mn || (selected.id === mn.id)) continue;
 				var md = nodeExtents(mn);
-				var mh = el('rect', {
-					x: -md.rx - 4, y: -md.ry - 4, width: 2 * md.rx + 8, height: 2 * md.ry + 8,
+				var mc = [[-md.rx - 4, -md.ry - 4], [md.rx + 4, -md.ry - 4],
+				          [md.rx + 4, md.ry + 4], [-md.rx - 4, md.ry + 4]];
+				var mpts = mc.map(function (c) { return nodeLocalToScreen(mn, c[0], c[1]); });
+				overlayLayer.appendChild(el('polygon', {
+					points: mpts.map(function (p) { return p[0] + ',' + p[1]; }).join(' '),
 					'class': 'sel-box', opacity: '0.85',
-				});
-				mh.setAttribute('transform', nodeTransformAttr(mn));
-				overlayLayer.appendChild(mh);
+				}));
 			}
 		}
 		if (!selected || selected.kind !== 'node') return;
