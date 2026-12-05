@@ -437,3 +437,11 @@ describe('underline formatting', () => {
 		expect(p && p.label).toBe('$$\\frac{a}{b}$$');
 	});
 });
+
+describe('text-box 4:3 default export parity', () => {
+	it('minW/minH on a text node compile to text width + minimum height', () => {
+		const out = generateTikz({ nodes: [{ id: 't0', type: 'text', x: 0, y: 0, label: 'note', minW: 40, minH: 30 }], edges: [] });
+		expect(out).toContain('text width=40mm');
+		expect(out).toContain('minimum height=30mm');
+	});
+});

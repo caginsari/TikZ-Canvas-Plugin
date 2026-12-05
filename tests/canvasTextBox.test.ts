@@ -174,6 +174,9 @@ describe('text boxes: drag-resize and live preview (phase 2)', () => {
 		await bootView();
 		const id = await placeBox('short note', 93);
 		selectNode(id, 94);
+		// placement gives every text box the 4:3 default — a y-handle must not
+		// touch it, whatever its value.
+		const beforeW = exportedModel().nodes.find((x: any) => x.id === id).minW;
 		const h = handle('ns-resize'); // first ns-resize = top-middle
 		expect(h).toBeTruthy();
 		fire(h as El, 'pointerdown', { button: 0, pointerId: 95 });
@@ -181,7 +184,7 @@ describe('text boxes: drag-resize and live preview (phase 2)', () => {
 		fire(svgEl as El, 'pointerup', {});
 		const n = exportedModel().nodes.find((x: any) => x.id === id);
 		expect(n.minH).toBeGreaterThan(40); // dragged ~200 px above the centre
-		expect(n.minW).toBeUndefined();     // a y-handle never touches the width
+		expect(n.minW).toBe(beforeW);       // a y-handle never touches the width
 	});
 
 	it('reflows live on Inspector input — no change/blur needed', async () => {
@@ -393,5 +396,44 @@ describe('text boxes: alignment + move regressions', () => {
 		expect(openEd()).toBeTruthy();
 		fire(registry['canvasWrap'] as El, 'pointerdown', { button: 0, pointerId: 125 }); // capture-phase closer
 		expect(openEd()).toBeFalsy(); // no longer covering the box → it can be dragged
+	});
+});
+
+describe('text boxes: 4:3 default placement box', () => {
+	function place(pid: number, math?: boolean): string {
+		fire(toolBtn(math ? 'equation' : 'text') as El, 'click', {});
+		fire(registry['canvas'] as El, 'pointerdown', { button: 0, pointerId: pid, clientX: 400, clientY: 300 });
+		fire(registry['canvas'] as El, 'pointerup', {});
+		return exportedModel().nodes[exportedModel().nodes.length - 1].id;
+	}
+	function nodeOf(id: string): any { return exportedModel().nodes.find((n: any) => n.id === id); }
+
+	it('a placed text box starts at the 4:3 default (40×30 mm)', async () => {
+		await bootView();
+		const n = nodeOf(place(140));
+		expect(n.minW).toBe(40);
+		expect(n.minH).toBe(30);
+	});
+
+	it('equation placement keeps content-driven sizing (no default box)', async () => {
+		await bootView();
+		const n = nodeOf(place(141, true));
+		expect(n.minW).toBeUndefined();
+		expect(n.minH).toBeUndefined();
+	});
+
+	it('pasted multi-line text wraps inside the default box and keeps ≥ 4:3', async () => {
+		await bootView();
+		const id = place(142);
+		const eds = (registry['canvasWrap'] as El).children.filter((c: El) => c._classes.has('label-input'));
+		const ed = eds[eds.length - 1] as El; // newest editor (placement popup)
+		ed.value = 'one\ntwo\nthree four five six seven eight nine ten eleven twelve';
+		fire(ed, 'keydown', { key: 'Enter', ctrlKey: true });
+		expect(nodeOf(id).minW).toBe(40); // the default width survives pasting
+		const g = svgEl.children[1].children[1].children.find((c: El) => c.dataset.id === id);
+		const tEl = g.children.find((c: El) => String(c.tagName).toUpperCase() === 'TEXT');
+		expect(tEl.children.filter((c: El) => c.tagName === 'TSPAN').length).toBeGreaterThanOrEqual(3);
+		const hit = g.children.find((c: El) => c._classes.has('glyph-hitbox'));
+		expect(parseFloat(hit.getAttribute('height'))).toBeGreaterThanOrEqual(135); // ≥ 30 mm tall
 	});
 });

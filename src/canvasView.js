@@ -332,6 +332,10 @@
 
 	// ---------- text-box metrics (shared: glyph, extents, label wrap) ----------
 	var LABEL_FONT_PX = 11; // matches the .node-label CSS font-size
+	// Default text-box size on placement: 4:3 (40×30 mm = 180×135 px, matching
+	// the popup editor width). Pasted/typed text wraps inside it and grows the
+	// height as needed — the ratio is a starting floor, never a hard lock.
+	var TEXT_BOX_DEFAULT_MM = { w: 40, h: 30 };
 	function measureTextWidth(str, fontPx) {
 		// Real metrics in the browser (canvas 2D); deterministic approximation
 		// elsewhere (tests/Node). Greedy wrap only needs relative widths.
@@ -2828,6 +2832,10 @@
 		var cm = toCm(pt[0], pt[1]);
 		recordStep();
 		var node = { id: nextId(), type: 'text', x: cm[0], y: cm[1], label: math ? '$$$$' : '', scaleX: 1, scaleY: 1, rotation: 0 };
+		// Plain text boxes start at the 4:3 default so pasted multi-line text
+		// wraps inside a sane frame instead of becoming a tall narrow sliver.
+		// Equations keep their content-driven sizing (no wrap box).
+		if (!math) { node.minW = TEXT_BOX_DEFAULT_MM.w; node.minH = TEXT_BOX_DEFAULT_MM.h; }
 		model.nodes.push(node);
 		selected = { kind: 'node', id: node.id };
 		trace('placed text as ' + node.id + ' at (' + cm[0] + ',' + cm[1] + ')');
