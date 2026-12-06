@@ -98,6 +98,9 @@ export interface CanvasModel {
 	edges: CanvasEdge[];
 	/** Figure background — CSS hex; the export fills the diagram rectangle with it. */
 	background?: string;
+	/** Optional figure name (canvas tab label) — round-trips through the model
+	 *  comment so renamed tabs keep their names across Apply → note → reopen. */
+	label?: string;
 }
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;

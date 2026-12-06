@@ -87,7 +87,7 @@
 	// selection). The closure vars `model` and `history` below always alias
 	// the ACTIVE figure's slot, so no other code needs to know about tabs.
 	function makeFigure(label, hadModel, m) {
-		return {
+		var fig = {
 			label: label,
 			hadModel: !!hadModel,
 			model: {
@@ -98,6 +98,10 @@
 			panX: 0, panY: 0, zoom: 1, selected: null,
 			dirty: false, fitted: false,
 		};
+		// A renamed figure stores its label inside the model comment so it survives
+		// Apply → note → reopen (the dialog prefers model.label over "Fig N").
+		if (m && typeof m.label === 'string' && m.label) fig.model.label = m.label;
+		return fig;
 	}
 
 	// Imported SVG libraries (phase 9) — plain data, resolved by id on render.
@@ -1733,9 +1737,7 @@
 					selOpt('', 'Default', n.fontFamily || '') + selOpt('sffamily', 'Sans', n.fontFamily || '') + selOpt('rmfamily', 'Serif', n.fontFamily || '') + selOpt('ttfamily', 'Mono', n.fontFamily || '') + '</select>' +
 				'<label for="inspSize">Font size</label><select id="inspSize">' +
 					selOpt('', 'Default', n.fontSize || '') + selOpt('large', 'Large', n.fontSize || '') + selOpt('Large', 'Larger', n.fontSize || '') + selOpt('huge', 'Huge', n.fontSize || '') + '</select>') +
-				'<label for="inspColor">Text color</label><select id="inspColor">' +
-					selOpt('', 'Default', n.textColor || '') +
-					STYLE_COLOR_NAMES.map(function (c) { return selOpt(c, c.charAt(0).toUpperCase() + c.slice(1), n.textColor || ''); }).join('') + '</select>' +
+				'<label for="inspColor">Text color</label><button type="button" id="inspColorBtn" class="dd-toggle" aria-haspopup="listbox">' + colorLabelFor(n.textColor || '') + '</button>' +
 			'</div>';
 	}
 
@@ -1877,7 +1879,18 @@
 		});
 		applySelect('inspFamily', function (v) { if (v) n.fontFamily = v; else delete n.fontFamily; });
 		applySelect('inspSize', function (v) { if (v) n.fontSize = v; else delete n.fontSize; });
-		applySelect('inspColor', function (v) { if (v) n.textColor = v; else delete n.textColor; });
+		// Custom colour dropdown (same component as the format row) — the popup is
+		// cached by id, so re-rendering the inspector only rebinds the new toggle.
+		attachColorDropdown(document.getElementById('inspColorBtn'), 'inspColorPop', function () {
+			var cur = selectedStyleNode();
+			return (cur && cur.textColor) || '';
+		}, function (v) {
+			var target = selectedStyleNode();
+			if (!target) return;
+			recordStep();
+			if (v) target.textColor = v; else delete target.textColor;
+			render();
+		});
 
 		function applyNumOpt(id, key) {
 			var input = document.getElementById(id);
@@ -1978,16 +1991,22 @@
 	// Adding/removing a tool = editing this table (and its behavior branch in
 	// the pointer handlers below). Buttons are built from it at boot into the
 	// #toolButtons span of the dialog HTML; `section` controls the separators.
+	// Tool icons are inline SVGs (24×24 viewBox, stroke=currentColor) instead of
+	// emoji: emoji render with different glyphs/metrics/colours per OS font stack
+	// (Segoe UI Emoji on Windows, Noto on Linux, Apple Color on macOS), which is
+	// what made the tool row look uneven. SVGs are identical everywhere and pick
+	// up the button's text colour for free.
+	var IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">';
 	var TOOLS = [
-		{ id: 'select', icon: '✋', label: 'Select', section: 'select', title: 'Select / move — Esc deselects' },
-		{ id: 'equation', icon: '∑', label: 'Equation', section: 'select', title: 'Place a LaTeX math equation — click the canvas, then type TeX between the $$ markers · the note render shows the real math' },
-		{ id: 'edge', icon: '🔗', label: 'Link', section: 'link', title: 'Solid link — drag from a source node to a target (or click both)' },
-		{ id: 'edgeDashed', icon: '〰', label: 'eBGP', section: 'link', title: 'Dashed BGP link — drag from a source node to a target' },
-		{ id: 'line', icon: '╱', label: 'Line', section: 'draw', title: 'Draw a straight line — drag on the canvas, release commits · endpoints snap to nodes' },
-		{ id: 'arrow', icon: '→', label: 'Arrow', section: 'draw', title: 'Draw an arrow — drag from tail to head · endpoints snap to nodes' },
-		{ id: 'curve', icon: '〜', label: 'Curve', section: 'draw', title: 'Draw a Bézier curve — drag from start to end (auto bend) · endpoints snap to nodes' },
-		{ id: 'text', icon: 'T', label: 'Text', section: 'draw', title: 'Place free text — click on the canvas, then type' },
-		{ id: 'delete', icon: '🗑', label: 'Delete', section: 'edit', title: 'Delete a node or edge — Del/Backspace deletes the selection' },
+		{ id: 'select', icon: IC + '<path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>', label: 'Select', section: 'select', title: 'Select / move — Esc deselects' },
+		{ id: 'equation', icon: IC + '<path d="M18 4H6l7 8-7 8h12"/></svg>', label: 'Equation', section: 'select', title: 'Place a LaTeX math equation — click the canvas, then type TeX between the $$ markers · the note render shows the real math' },
+		{ id: 'edge', icon: IC + '<path d="M10 13a5 5 0 0 0 7.54-.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>', label: 'Link', section: 'link', title: 'Solid link — drag from a source node to a target (or click both)' },
+		{ id: 'edgeDashed', icon: IC + '<path d="M3 12c2-3.5 4-3.5 6 0s4 3.5 6 0 4-3.5 6 0"/></svg>', label: 'eBGP', section: 'link', title: 'Dashed BGP link — drag from a source node to a target' },
+		{ id: 'line', icon: IC + '<path d="M5 19L19 5"/></svg>', label: 'Line', section: 'draw', title: 'Draw a straight line — drag on the canvas, release commits · endpoints snap to nodes' },
+		{ id: 'arrow', icon: IC + '<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>', label: 'Arrow', section: 'draw', title: 'Draw an arrow — drag from tail to head · endpoints snap to nodes' },
+		{ id: 'curve', icon: IC + '<path d="M4 18Q12 4 20 18"/></svg>', label: 'Curve', section: 'draw', title: 'Draw a Bézier curve — drag from start to end (auto bend) · endpoints snap to nodes' },
+		{ id: 'text', icon: IC + '<path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/></svg>', label: 'Text', section: 'draw', title: 'Place free text — click on the canvas, then type' },
+		{ id: 'delete', icon: IC + '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>', label: 'Delete', section: 'edit', title: 'Delete a node or edge — Del/Backspace deletes the selection' },
 	];
 
 	function buildToolbar() {
@@ -2006,7 +2025,13 @@
 			b.id = 'tool-' + t.id; // menus/tests drive tools by id
 			b.dataset.tool = t.id;
 			b.title = t.title;
-			b.textContent = t.icon + ' ' + t.label;
+			var icWrap = document.createElement('span');
+			icWrap.className = 'tbtn-ic';
+			icWrap.innerHTML = t.icon; // real DOM parses the SVG; harness stores it
+			var lbSpan = document.createElement('span');
+			lbSpan.textContent = t.label;
+			b.appendChild(icWrap);
+			b.appendChild(lbSpan);
 			tb.appendChild(b);
 		});
 	}
@@ -2018,11 +2043,28 @@
 		var b = document.createElement('button');
 		b.className = 'fig-tab';
 		b.dataset.fig = String(i);
-		b.title = f.hadModel
+		b.title = (f.hadModel
 			? 'Existing figure in the note — Apply replaces its TikZ if changed'
-			: 'New figure — inserted as a new ```tikz block on Apply';
+			: 'New figure — inserted as a new ```tikz block on Apply') + ' · double-click to rename';
 		b.textContent = f.label;
 		b.addEventListener('click', function () { setFigure(i); });
+		b.addEventListener('dblclick', function (ev) {
+			if (ev && ev.stopPropagation) ev.stopPropagation();
+			startRename(f, b);
+		});
+		// Close button — only when more than one tab exists (a canvas always keeps
+		// at least one figure). stopPropagation so the tab click doesn't fire too.
+		if (figures.length > 1) {
+			var x = document.createElement('span');
+			x.className = 'fig-close';
+			x.textContent = '\u00d7';
+			x.title = 'Close this tab';
+			x.addEventListener('click', function (ev) {
+				if (ev && ev.stopPropagation) ev.stopPropagation();
+				askCloseFigure(i);
+			});
+			b.appendChild(x);
+		}
 		return b;
 	}
 
@@ -2038,6 +2080,7 @@
 		var bar = document.getElementById('figureTabs');
 		if (!bar) return;
 		figBar = bar;
+		while (bar.children.length) bar.removeChild(bar.children[0]);
 		figures.forEach(function (f, i) { bar.appendChild(makeTabButton(f, i)); });
 		figPlusBtn = document.createElement('button');
 		figPlusBtn.className = 'fig-add';
@@ -2056,6 +2099,13 @@
 		endSourceEdit();
 		var cur = figures[activeFig];
 		cur.panX = panX; cur.panY = panY; cur.zoom = zoom; cur.selected = selected;
+		loadFigure(idx);
+	}
+
+	// Switches the canvas to figure idx WITHOUT the same-index guard — used by
+	// setFigure and by tab close (the active tab disappears under us).
+	function loadFigure(idx) {
+		if (idx < 0 || idx >= figures.length) return;
 		activeFig = idx;
 		var f = figures[idx];
 		model = f.model;
@@ -2076,8 +2126,95 @@
 		var extra = figures.length - initialFigCount; // count of "+" figures so far
 		var f = makeFigure(extra > 0 ? 'New ' + (extra + 1) : 'New', false, null);
 		figures.push(f);
-		if (figBar) figBar.insertBefore(makeTabButton(f, figures.length - 1), figPlusBtn);
-		setFigure(figures.length - 1);
+		buildFigureTabs();
+		loadFigure(figures.length - 1);
+	}
+
+	// ---------- tab close (confirmation modal) + rename (v0.3.9) ----------
+	var pendingCloseFig = -1;
+
+	function closeTabConfirm() {
+		var el = document.getElementById('tabConfirm');
+		if (!el || el.hidden) return false;
+		el.hidden = true;
+		pendingCloseFig = -1;
+		return true;
+	}
+
+	function askCloseFigure(i) {
+		if (figures.length <= 1) {
+			stHint.textContent = 'A canvas needs at least one tab — clear the figure instead of closing it.';
+			return;
+		}
+		var el = document.getElementById('tabConfirm');
+		if (!el) return;
+		pendingCloseFig = i;
+		var f = figures[i];
+		var sub = document.getElementById('tabConfirmSub');
+		if (sub) {
+			sub.textContent = f.dirty
+				? '\u201c' + f.label + '\u201d has unapplied changes — closing the tab discards them. Diagrams already applied to the note are not touched.'
+				: '\u201c' + f.label + '\u201d will be removed from the tab bar. Diagrams already applied to the note are not touched.';
+		}
+		el.hidden = false;
+	}
+
+	function removeFigure(i) {
+		closeTabConfirm();
+		if (i < 0 || i >= figures.length || figures.length <= 1) return;
+		closeLabelEdit(true);
+		endSourceEdit();
+		var wasActive = i === activeFig;
+		figures.splice(i, 1);
+		buildFigureTabs();
+		if (wasActive) loadFigure(Math.min(i, figures.length - 1));
+		else { if (i < activeFig) activeFig--; markActiveTab(); }
+		syncState(); // Apply must see the new tab list / active index
+		trace('closed figure tab ' + i + ' — ' + figures.length + ' left');
+	}
+
+	(function wireTabConfirm() {
+		var el = document.getElementById('tabConfirm');
+		if (!el) return;
+		var ok = document.getElementById('tabConfirmOk');
+		var cancel = document.getElementById('tabConfirmCancel');
+		if (ok) ok.addEventListener('click', function () { removeFigure(pendingCloseFig); });
+		if (cancel) cancel.addEventListener('click', closeTabConfirm);
+		el.addEventListener('click', function (ev) { if (ev && ev.target === el) closeTabConfirm(); });
+	})();
+
+	// Double-click a tab → inline rename. Enter/blur commits, Esc cancels; the
+	// name is stored on the figure AND inside its model comment so it survives
+	// Apply → note → reopen.
+	function startRename(f, btn) {
+		if (btn._renaming) return;
+		btn._renaming = true;
+		var inp = document.createElement('input');
+		inp.className = 'fig-rename';
+		inp.value = f.label;
+		inp.spellcheck = false;
+		btn.textContent = '';
+		btn.appendChild(inp);
+		var done = false;
+		function commit(ok) {
+			if (done) return;
+			done = true;
+			var v = String(inp.value || '').trim().slice(0, 40);
+			if (ok && v && v !== f.label) {
+				f.label = v;
+				if (f.model && typeof f.model === 'object') f.model.label = v;
+			}
+			buildFigureTabs(); // restores label + close button on every tab
+			syncState(); // the hidden form field must carry the new label for Apply
+		}
+		inp.addEventListener('keydown', function (ev) {
+			if (ev && ev.stopPropagation) ev.stopPropagation();
+			if (!ev) return;
+			if (ev.key === 'Enter') commit(true);
+			else if (ev.key === 'Escape') commit(false);
+		});
+		inp.addEventListener('blur', function () { commit(true); });
+		if (inp.focus) { try { inp.focus(); } catch (e) { /* harness */ } }
 	}
 
 	function setTool(t) {
@@ -2356,7 +2493,7 @@
 	var underlineBtn = document.getElementById('underlineBtn');
 	var labelFontDd = document.getElementById('labelFontDd');
 	var labelSizeDd = document.getElementById('labelSizeDd');
-	var fmtTextColor = document.getElementById('fmtTextColor');
+	var fmtTextColorBtn = document.getElementById('fmtTextColorBtn');
 	var textColorSwatch = document.getElementById('textColorSwatch');
 	var gridBtn = document.getElementById('gridBtn');
 	var footerZoom = document.getElementById('footerZoom');
@@ -2366,14 +2503,90 @@
 	// Named TikZ colors → CSS swatch approximations (the model stores NAMES).
 	var SWATCH_CSS = { red: '#e05252', blue: '#4a86e8', green: '#4caf6d', orange: '#e8944a', purple: '#9b6bd6', cyan: '#4ac3d6', magenta: '#d66bb0', yellow: '#e8d44a', gray: '#8a8f98', darkgray: '#5c6169', lightgray: '#c9cdd3', black: '#22262b' };
 
-	if (fmtTextColor) {
-		var colorOpts = '<option value="">Default</option>';
-		for (var ci = 0; ci < STYLE_COLOR_NAMES.length; ci++) {
-			colorOpts += '<option value="' + STYLE_COLOR_NAMES[ci] + '">' +
-				STYLE_COLOR_NAMES[ci].charAt(0).toUpperCase() + STYLE_COLOR_NAMES[ci].slice(1) + '</option>';
-		}
-		fmtTextColor.innerHTML = colorOpts;
+	// ---------- custom colour dropdowns (v0.3.9) ----------
+	// Native <select> popups are drawn by the OS/webview chrome: on some platforms
+	// they come back white with washed-out option text, which made the named TikZ
+	// colours unreadable. One shared component replaces every text-colour select:
+	// a toggle button + a fixed-positioned popup of real colour chips on the
+	// dialog's own dark palette — identical rendering on Windows/macOS/Linux.
+	function capName(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+	var colorPopCache = {};
+	var openColorPop = null;
+
+	function closeColorPop() {
+		if (!openColorPop) return false;
+		var p = openColorPop;
+		openColorPop = null;
+		p.hidden = true;
+		return true;
 	}
+
+	function getColorPop(popId) {
+		if (colorPopCache[popId]) return colorPopCache[popId];
+		var pop = document.createElement('div');
+		pop.className = 'color-pop';
+		pop.id = popId;
+		pop.hidden = true;
+		document.body.appendChild(pop);
+		colorPopCache[popId] = pop;
+		return pop;
+	}
+
+	function colorLabelFor(v) { return v ? capName(v) : 'Default'; }
+
+	function attachColorDropdown(toggle, popId, getCurrent, onPick) {
+		if (!toggle) return null;
+		var pop = getColorPop(popId);
+		toggle.addEventListener('click', function (ev) {
+			if (ev && ev.stopPropagation) ev.stopPropagation();
+			if (openColorPop === pop) { closeColorPop(); return; }
+			closeColorPop();
+			while (pop.children.length) pop.removeChild(pop.children[0]);
+			var cur = getCurrent() || '';
+			var entries = [{ name: '', chip: '#e8eaed' }];
+			for (var i = 0; i < STYLE_COLOR_NAMES.length; i++) {
+				entries.push({ name: STYLE_COLOR_NAMES[i], chip: SWATCH_CSS[STYLE_COLOR_NAMES[i]] || '#888888' });
+			}
+			entries.forEach(function (en) {
+				var row = document.createElement('button');
+				row.type = 'button';
+				row.className = 'color-opt' + (en.name === cur ? ' current' : '');
+				row.dataset.color = en.name;
+				var chip = document.createElement('span');
+				chip.className = 'co-chip';
+				chip.style.background = en.chip;
+				var lb = document.createElement('span');
+				lb.textContent = en.name ? capName(en.name) : 'Default';
+				row.appendChild(chip);
+				row.appendChild(lb);
+				row.addEventListener('click', function (ev2) {
+					if (ev2 && ev2.stopPropagation) ev2.stopPropagation();
+					closeColorPop();
+					onPick(en.name);
+				});
+				pop.appendChild(row);
+			});
+			// Fixed positioning escapes the panels' overflow clipping; guarded so
+			// the headless harness (no layout) still works.
+			if (toggle.getBoundingClientRect) {
+				var r = toggle.getBoundingClientRect();
+				pop.style.left = Math.max(4, Math.min(r.left, (window.innerWidth || 1200) - 160)) + 'px';
+				pop.style.top = (r.bottom + 4) + 'px';
+			}
+			pop.hidden = false;
+			openColorPop = pop;
+		});
+		function refresh() {
+			var cur = getCurrent() || '';
+			toggle.textContent = colorLabelFor(cur);
+			toggle.dataset.current = cur;
+		}
+		refresh();
+		return { refresh: refresh };
+	}
+
+	// Any click outside a popup closes it (option/toggle clicks stop propagation).
+	document.addEventListener('click', function () { closeColorPop(); });
 
 	function selectedStyleNode() {
 		if (!selected || selected.kind !== 'node') return null;
@@ -2414,9 +2627,10 @@
 		if (v) n.textColor = v; else delete n.textColor;
 		render();
 	}
-	if (fmtTextColor) fmtTextColor.addEventListener('change', function () {
-		applyRowTextColor(fmtTextColor.value);
-	});
+	var fmtColorCtl = attachColorDropdown(fmtTextColorBtn, 'fmtColorPop', function () {
+		var n = selectedStyleNode();
+		return (n && n.textColor) || '';
+	}, applyRowTextColor);
 	var alignBtns = { alignLeftBtn: 'left', alignCenterHBtn: 'centerH', alignRightBtn: 'right', alignTopBtn: 'top', alignMiddleVBtn: 'centerV' };
 	for (var abId in alignBtns) {
 		(function (id, mode) {
@@ -2597,7 +2811,7 @@
 		if (boldBtn) boldBtn.classList.toggle('active', !!(n && n.fontWeight === 'bold'));
 		if (italicBtn) italicBtn.classList.toggle('active', !!(n && n.fontWeight === 'italic'));
 		if (underlineBtn) underlineBtn.classList.toggle('active', !!(n && n.underline));
-		if (fmtTextColor) fmtTextColor.value = (n && n.textColor) || '';
+		if (fmtColorCtl) fmtColorCtl.refresh();
 		if (textColorSwatch) textColorSwatch.style.background = (n && n.textColor && SWATCH_CSS[n.textColor]) || '#e8eaed';
 		if (labelFontDd) labelFontDd.value = (n && n.fontFamily) || '';
 		if (labelSizeDd) labelSizeDd.value = (n && n.fontSize) || '';
@@ -3594,6 +3808,8 @@
 			// Overlays take Escape before the canvas gestures.
 			if (closeOpenMenu()) return;
 			if (closeHelp()) return;
+			if (closeTabConfirm()) return;
+			if (closeColorPop()) return;
 			closeLabelEdit(false);
 			if (selectedMulti.length) { selectedMulti = []; render(); return; }
 			if (tool !== 'select') setTool('select');

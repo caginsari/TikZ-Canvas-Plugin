@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { bootView, exportedModel, fire, docKeyDown, registry, svgEl } from './canvasHarness';
+import { bootView, exportedModel, fire, docKeyDown, pickColor, registry, svgEl } from './canvasHarness';
 import { nodeSnippet } from '../src/tikzGen';
 
 // ---------------------------------------------------------------------------
@@ -56,7 +56,7 @@ describe('inspector v2 style controls (phase 8a)', () => {
 		fire(registry['canvasWrap'], 'drop', { clientX: 600, clientY: 350, dataTransfer: { getData: () => 'rect' } });
 		expect(state().nodes[0]).toMatchObject({ id: 'n0', type: 'rect', x: 0, y: 0, label: 'RECT1' });
 		// The Style section is present for library elements…
-		for (const id of ['inspShape', 'inspSep', 'inspMinW', 'inspMinH', 'inspAlign', 'inspWeight', 'inspColor']) {
+		for (const id of ['inspShape', 'inspSep', 'inspMinW', 'inspMinH', 'inspAlign', 'inspWeight', 'inspColorBtn']) {
 			expect(inspBody.innerHTML).toContain('id="' + id + '"');
 		}
 		record('n0');
@@ -79,7 +79,7 @@ describe('inspector v2 style controls (phase 8a)', () => {
 		setSelect('inspWeight', 'bold');
 		expect(state().nodes[0].fontWeight).toBe('bold');
 		record('n0');
-		setSelect('inspColor', 'red');
+		pickColor('inspColorBtn', 'red');
 		expect(state().nodes[0].textColor).toBe('red');
 		record('n0');
 

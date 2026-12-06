@@ -13,6 +13,8 @@
 // would parse them.
 // ---------------------------------------------------------------------------
 
+import { expect } from 'vitest';
+
 type El = any;
 
 export const registry: Record<string, El> = {};
@@ -152,6 +154,22 @@ function onInnerHTML(el: El): void {
 // that drives buttons programmatically (menu actions) works in tests.
 // Installed per-element below once `fire` exists (see makeEl tail).
 
+// Opens a custom colour dropdown (v0.3.9) and picks an entry by name — the
+// replacement for driving the old native <select id="fmtTextColor">.
+export function pickColor(toggleId: string, color: string): void {
+	const t = registry[toggleId] as El;
+	expect(t).toBeTruthy();
+	fire(t, 'click', {});
+	let pop: El | null = null;
+	for (const c of bodyEl.children.slice().reverse()) {
+		if (c._classes.has('color-pop') && !c.hidden) { pop = c; break; }
+	}
+	expect(pop).toBeTruthy();
+	const opt = (pop as El).children.find((c: El) => c.dataset.color === color);
+	expect(opt).toBeTruthy();
+	fire(opt as El, 'click', {});
+}
+
 export function fire(el: El, type: string, ev: Record<string, any> = {}): void {
 	const e: any = Object.assign({
 		target: el, button: 0, clientX: 0, clientY: 0, pointerId: 1,
@@ -162,6 +180,7 @@ export function fire(el: El, type: string, ev: Record<string, any> = {}): void {
 }
 
 const bodyEl = makeEl('body');
+export const testBody = bodyEl;
 // The view registers its key handlers on `document`, not on the body.
 export function docKeyDown(ev: Record<string, any> = {}): void {
 	const e: any = Object.assign({
@@ -207,8 +226,9 @@ for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode
 	'srcEditBtn', 'insertBtn', 'stOk', 'figureTabs', 'exportSvgBtn', 'exportPngBtn', 'exportTikzBtn', 'snapBtn',
 	'libraryWrap', 'libImportBar', 'importHint', 'importNameInput', 'libImportBtn',
 	'importFolderBtn', 'importFilesBtn', 'importCancelBtn',
-	'styleToggleBtn', 'boldBtn', 'italicBtn', 'underlineBtn', 'fmtTextColor',
+	'styleToggleBtn', 'boldBtn', 'italicBtn', 'underlineBtn', 'fmtTextColorBtn',
 	'textColorSwatch', 'gridBtn', 'footerZoom', 'lnCol', 'rightPanel',
+	'tabConfirm', 'tabConfirmMsg', 'tabConfirmSub', 'tabConfirmCancel', 'tabConfirmOk',
 	'libSearch', 'menuLayer', 'helpOverlay', 'helpCloseBtn', 'applyBtn', 'cancelBtn', 'labelFontDd', 'labelSizeDd',
 	'alignLeftBtn', 'alignCenterHBtn', 'alignRightBtn', 'alignTopBtn', 'alignMiddleVBtn', 'bringFwdBtn', 'sendBwdBtn', 'overlayLayer', 'mathLayer',
 	'canvasCancel', 'menuFile', 'menuEdit', 'menuView', 'menuInsert', 'menuFormat',
@@ -216,6 +236,8 @@ for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode
 	'fillColorInput', 'strokeColorInput', 'strokeWidthDd', 'bgColorInput', 'bgDefaultBtn']) {
 	registerId(id, makeEl('div'));
 }
+// The template ships these overlays hidden; mirror that in the fixture.
+registry['tabConfirm'].hidden = true;
 
 // Static library category sections mirror the dialog HTML so the collapsible-
 // category binding (canvasView init) has something to bind to.

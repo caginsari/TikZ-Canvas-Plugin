@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { bootView, exportedModel, fire, registry } from './canvasHarness';
+import { bootView, exportedModel, fire, pickColor, registry } from './canvasHarness';
 
 // -------------------------------------------------------------------------------
 // Reported bug (improvements, item 1c): changing a network node's color via
@@ -21,9 +21,7 @@ describe('source-block color edit on a network node', () => {
 		expect(exportedModel().nodes[0].type).toBe('firewall');
 
 		// Color it via the Inspector — the normal path — then read the generated source.
-		const colorSel = registry['inspColor'] as El;
-		colorSel.value = 'red';
-		fire(colorSel, 'change', {});
+		pickColor('inspColorBtn', 'red');
 		expect(exportedModel().nodes[0].textColor).toBe('red');
 		const sourceText = () => (registry['sourceView'] as El).innerHTML.replace(/<[^>]*>/g, '');
 		expect(sourceText()).toContain('text=red');

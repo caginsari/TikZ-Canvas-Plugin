@@ -121,8 +121,6 @@ describe('phase 10 (library search, menus, help, apply/cancel)', () => {
 		expect(exportedModel().nodes).toHaveLength(2);
 
 		// Format ▸ Text color: applies to the selected node
-		const fmtColor = registry['fmtTextColor'] as El;
-		fmtColor.value = '';
 		fire(registry['menuFormat'] as El, 'click', {});
 		const formatEntries = menuLayer.children.filter((c: El) => c._classes.has('menu-entry'));
 		const colorEntry = formatEntries.find((e: El) => e.textContent.indexOf('Text color') !== -1);

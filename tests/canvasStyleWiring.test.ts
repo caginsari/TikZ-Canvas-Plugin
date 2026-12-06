@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { bootView, exportedModel, fire, registry, svgEl, toolbarBtns } from './canvasHarness';
+import { bootView, exportedModel, fire, pickColor, registry, svgEl, toolbarBtns } from './canvasHarness';
 type El = any;
 (globalThis as any).window.__TIKZ_INIT__ = { isNew: true, hadModel: false, model: { nodes: [], edges: [] } };
 
@@ -57,9 +57,7 @@ describe('style wiring: fill / stroke / line width / background / text colour', 
 		const all = exportedModel().nodes;
 		const id = all[all.length - 1].id;
 		select(id, 201);
-		const sel = registry['fmtTextColor'] as El;
-		sel.value = 'red';
-		fire(sel, 'change', {});
+		pickColor('fmtTextColorBtn', 'red');
 		const tEl = nodeG(id).children.find((c: El) => String(c.tagName).toUpperCase() === 'TEXT');
 		expect(tEl.style.fill).toBe('#e05252'); // SWATCH_CSS.red — inline style beats .node-label fill
 	});

@@ -154,6 +154,40 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .fig-tab:hover:not(.active) { background:#343943; }
 .fig-tab.active { background:var(--accent-dim); border-color:#5a7cc0; color:#eaf1ff; font-weight:600; }
 .fig-add { min-width:26px; }
+/* Figure-tab close button + inline rename (v0.3.9) */
+.fig-tab { display:inline-flex; align-items:center; gap:4px; }
+.fig-close { margin-left:2px; padding:0 3px; border-radius:4px; color:var(--muted); font-size:11px; line-height:1.5; opacity:.65; cursor:pointer; }
+.fig-close:hover { background:#3a2c2e; color:#ff8f85; opacity:1; }
+.fig-rename { width:96px; border:1px solid var(--accent); border-radius:4px; background:var(--btn-bg); color:var(--text); font-size:12px; padding:1px 4px; outline:none; }
+
+/* Custom colour dropdown (v0.3.9) — replaces the native <select>, whose popup
+   is drawn by the OS/webview chrome: on some platforms it comes back white with
+   washed-out labels, which made the named TikZ colours unreadable. The popup
+   uses the dialog's own dark palette + real colour chips, identical everywhere. */
+.dd-toggle { display:inline-flex; align-items:center; gap:6px; border:none; background:transparent; color:var(--text); font-size:11.5px; cursor:pointer; padding:0 2px; max-width:96px; }
+.color-pop { position:fixed; z-index:90; min-width:150px; background:var(--panel); border:1px solid var(--btn-border); border-radius:8px; box-shadow:0 10px 26px rgba(0,0,0,.55); padding:5px; }
+.color-pop[hidden] { display:none; }
+.color-opt { display:flex; align-items:center; gap:8px; width:100%; text-align:left; padding:5px 8px; border-radius:5px; color:var(--text); font-size:12px; cursor:pointer; border:none; background:none; white-space:nowrap; }
+.color-opt:hover { background:var(--accent-dim); color:#eaf1ff; }
+.color-opt.current { outline:1px solid var(--accent); }
+.co-chip { width:14px; height:14px; border-radius:4px; border:1px solid rgba(255,255,255,.3); flex:0 0 auto; }
+
+/* Tool-button icon slot — unified monochrome SVG glyphs (v0.3.9). Emoji render
+   with different metrics/colours per OS (Segoe UI Emoji vs Noto vs Apple Color),
+   which is what made the tool row look uneven across platforms. */
+.tbtn-ic { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; flex:0 0 auto; }
+.tbtn-ic svg { width:14px; height:14px; display:block; }
+
+/* Tab-close confirmation — an in-dialog modal, because window.confirm() is
+   blocked/ugly inside Joplin's injected webview (and platform-dependent). */
+#tabConfirm { position:absolute; inset:0; z-index:80; background:rgba(10,12,15,.66); display:flex; align-items:center; justify-content:center; }
+#tabConfirm[hidden] { display:none; }
+.confirm-panel { width:min(380px, 90%); background:var(--panel); border:1px solid var(--btn-border); border-radius:10px; box-shadow:0 12px 30px rgba(0,0,0,.55); padding:16px 18px 14px; }
+.confirm-msg { font-size:13px; font-weight:600; color:var(--text); }
+.confirm-sub { margin-top:6px; font-size:12px; color:var(--muted); line-height:1.5; }
+.confirm-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+.tbtn.danger { background:#8f3a35; border-color:#b0554e; color:#ffe9e7; font-weight:600; }
+.tbtn.danger:hover { filter:brightness(1.12); }
 
 /* ---------- main layout ---------- */
 #main { flex:1 1 auto; min-height:0; display:flex; }
@@ -485,7 +519,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
     <button id="italicBtn" class="tbtn icon-only" title="Italic — applies to the selected element (same as Inspector → Font weight)"><i>I</i></button>
     <button id="underlineBtn" class="tbtn icon-only" title="Underline — applies to the selected element (same as Inspector → Underline)"><u>U</u></button>
     <span class="sep"></span>
-    <span class="color-btn" id="textColorBtn" title="Text color of the selected element (same as Inspector → Text color)"><span class="swatch" id="textColorSwatch" style="background:#e8eaed"></span><select id="fmtTextColor"></select></span>
+    <span class="color-btn" id="textColorBtn" title="Text color of the selected element (same as Inspector → Text color)"><span class="swatch" id="textColorSwatch" style="background:#e8eaed"></span><button type="button" class="dd-toggle" id="fmtTextColorBtn" aria-haspopup="listbox" title="Text color of the selected element — opens a palette">Default</button></span>
     <span class="color-btn" title="Fill color of the selected shape — any colour"><input type="color" id="fillColorInput" class="swatch-input" value="#2f6fed"></span>
     <span class="color-btn" title="Stroke color of the selected shape — any colour"><input type="color" id="strokeColorInput" class="swatch-input" value="#f0b429"></span>
     <span class="dd" title="Stroke width of the selected shape"><select id="strokeWidthDd" style="max-width:70px"><option value="">Default</option><option value="1">1 pt</option><option value="2">2 pt</option><option value="3">3 pt</option><option value="4">4 pt</option></select></span>
@@ -591,6 +625,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
             <li><b>Duplicate</b> — <kbd>Ctrl</kbd>+<kbd>D</kbd>. <b>Delete</b> — <kbd>Del</kbd>/<kbd>Backspace</kbd>. Nudge with arrow keys (<kbd>Shift</kbd> = 10 px).</li>
             <li><b>Zoom</b> — mouse wheel over the canvas, or the −/+/Fit/100% buttons. <b>Pan</b> — hold <kbd>Space</kbd> and drag, or drag with the middle mouse button.</li>
             <li><b>Draw</b> — Line/Arrow/Curve: drag on the canvas; endpoints snap to element boundaries. Text: click, then type. Links: drag from a source element to a target.</li>
+            <li><b>Figure tabs</b> — double-click a tab to rename it (Enter applies, Esc cancels); <b>×</b> closes a tab after a confirmation. Renamed figures keep their name in the note.</li>
             <li><b>⊞ Snap</b> — placements and drawn endpoints align to the 0.25 cm grid. <b>▦ Grid</b> — shows/hides the grid.</li>
           </ul>
         </div>
@@ -627,6 +662,16 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
             <li><kbd>Space</kbd> + drag — pan · mouse wheel — zoom · arrows — nudge</li>
           </ul>
         </div>
+      </div>
+    </div>
+  </div>
+  <div id="tabConfirm" hidden>
+    <div class="confirm-panel">
+      <div class="confirm-msg" id="tabConfirmMsg">Close this canvas tab?</div>
+      <div class="confirm-sub" id="tabConfirmSub"></div>
+      <div class="confirm-actions">
+        <button type="button" id="tabConfirmCancel" class="tbtn ghost">Cancel</button>
+        <button type="button" id="tabConfirmOk" class="tbtn danger">Close tab</button>
       </div>
     </div>
   </div>
@@ -799,7 +844,9 @@ async function openTikzCanvasInner(
 		const m = parseCanvasModel(b.content);
 		if (m || inCursor) {
 			figures.push({
-				label: 'Fig ' + (i + 1),
+				// A figure renamed in a previous session stores its label inside the
+				// model comment — prefer it so tabs keep their names across reopens.
+				label: (m && typeof m.label === 'string' && m.label) || ('Fig ' + (i + 1)),
 				model: m || { nodes: [], edges: [] },
 				hadModel: !!m,
 				targetBlock: i,

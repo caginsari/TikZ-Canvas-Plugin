@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { bootView, exportedModel, fire, registry, svgEl, toolbarBtns } from './canvasHarness';
+import { bootView, exportedModel, fire, pickColor, registry, svgEl, toolbarBtns } from './canvasHarness';
 
 type El = any;
 
@@ -41,12 +41,11 @@ describe('UI re-design (mockup)', () => {
 		expect(exportedModel().nodes[0].fontWeight).toBeUndefined();
 
 		// Text color select → textColor, swatch mirrors it, Inspector stays in sync
-		const fmtColor = registry['fmtTextColor'] as El;
-		fmtColor.value = 'red';
-		fire(fmtColor, 'change', {});
+		pickColor('fmtTextColorBtn', 'red');
 		expect(exportedModel().nodes[0].textColor).toBe('red');
 		expect((registry['textColorSwatch'] as El).style.background).toBe('#e05252');
-		expect((registry['inspColor'] as El).value).toBe('red');
+		// The Inspector toggle mirrors the selection (custom dropdown, v0.3.9).
+		expect((registry['inspColorBtn'] as El).textContent).toBe('Red');
 
 		// ▦ Grid toggles gridLayer visibility + its own active class
 		const gridLayer = svgEl.children[0]; // ensureLayer(gridLayer, svg, 0)
