@@ -34,47 +34,33 @@ jobs:
             platform: darwin-arm64
     runs-on: ${{ matrix.os }}
     steps:
-      # Preflight diagnostics: these conclusions are readable via the public API,
-      # so they identify the failure class even when logs need admin rights.
-      # Anonymous clone proves server-side serving works from the runner;
-      # the curl check proves DNS/TLS egress. If both pass but checkout@v4
-      # still fails, the problem is GITHUB_TOKEN auth on the runner.
-      - name: Diag anonymous clone (no token)
-        shell: bash
-        run: git clone --depth 1 --branch "${GITHUB_REF#refs/tags/}" https://github.com/caginsari/TikZ-Canvas-Plugin.git /tmp/diagclone
+      # actions/checkout@v4 fails on this repo for reasons we cannot read from
+      # here (job logs and annotations need admin rights). Preflight diags on
+      # 2026-12-06 proved: anonymous clone OK, token clone OK, egress OK — so
+      # the failure is inside checkout@v4 itself or in workspace state. Until
+      # that's understood we check out explicitly over anonymous HTTPS (CI only
+      # works while the repo stays public), split into micro-steps so the step
+      # conclusion pinpoints the failing command via the public API.
       - name: Diag network egress
         shell: bash
         run: curl -sS -o /dev/null -w 'api.github.com HTTP %{http_code}\n' https://api.github.com/
-      # Records whether the runner's GITHUB_TOKEN is rejected while anonymous
-      # clone succeeds (the checkout@v4 failure mode seen on 2026-12-06).
-      # continue-on-error: its verdict lands in the step conclusion without
-      # killing the job.
-      - name: Diag token-authenticated clone
-        continue-on-error: true
+      - name: Checkout 1/4 git init
         shell: bash
-        run: git clone --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/caginsari/TikZ-Canvas-Plugin.git" /tmp/tokclone
-
-      # actions/checkout@v4 fails on this repo (token-authenticated fetch is
-      # rejected while anonymous clone succeeds). Until that's understood, check
-      # out explicitly over anonymous HTTPS — which means CI only works while
-      # the repository stays public.
-      - name: Checkout (anonymous HTTPS)
+        run: pwd && ls -a && git init -q . && ls -d .git
+      - name: Checkout 2/4 remote add
+        shell: bash
+        run: git remote add origin https://github.com/caginsari/TikZ-Canvas-Plugin.git && git remote -v
+      - name: Checkout 3/4 fetch ref
         shell: bash
         run: |
-          # Capture git's stderr into an ::error:: annotation so the failure
-          # text is readable via the public check-runs API (job logs need admin).
-          OUT=$( {
-            case "$GITHUB_REF" in
-              refs/tags/*) SPEC="refs/tags/${GITHUB_REF#refs/tags/}" ;;
-              *)           SPEC="$GITHUB_REF" ;;
-            esac
-            git init -q . &&
-            git remote add origin https://github.com/caginsari/TikZ-Canvas-Plugin.git &&
-            git fetch --depth 1 origin "$SPEC" &&
-            git checkout -q FETCH_HEAD &&
-            git rev-parse HEAD
-          } ) 2>&1 || { echo "::error::checkout failed: $OUT"; exit 1; }
-          echo "$OUT"
+          case "$GITHUB_REF" in
+            refs/tags/*) SPEC="refs/tags/${GITHUB_REF#refs/tags/}" ;;
+            *)           SPEC="$GITHUB_REF" ;;
+          esac
+          git fetch --depth 1 origin "$SPEC"
+      - name: Checkout 4/4 checkout FETCH_HEAD
+        shell: bash
+        run: git checkout -q FETCH_HEAD && git rev-parse HEAD
 
       - uses: actions/setup-node@v4
         with:
