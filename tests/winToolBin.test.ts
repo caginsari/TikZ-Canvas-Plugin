@@ -13,17 +13,20 @@ function stubPlatform(p: string) {
 afterEach(() => stubPlatform(realPlatform));
 
 describe('toolBin (win32 .exe suffix)', () => {
+	// Assert on basenames: the `path` module is bound to the RUNNER's OS at
+	// import time, so joining posix-style strings on a Windows runner yields
+	// backslashes and separator-sensitive expectations would be meaningless.
 	it('appends .exe on win32 for both binaries', () => {
 		stubPlatform('win32');
-		expect(toolBin('C:\\bin\\win32-x64', 'mutool')).toBe(path.join('C:\\bin\\win32-x64', 'mutool.exe'));
-		expect(toolBin('/b', 'tectonic')).toBe('/b/tectonic.exe');
+		expect(path.basename(toolBin('C:\\bin\\win32-x64', 'mutool'))).toBe('mutool.exe');
+		expect(path.basename(toolBin('/b', 'tectonic'))).toBe('tectonic.exe');
 	});
 
 	it('leaves names untouched on unix platforms', () => {
 		stubPlatform('linux');
-		expect(toolBin('/b', 'mutool')).toBe('/b/mutool');
+		expect(path.basename(toolBin('/b', 'mutool'))).toBe('mutool');
 		stubPlatform('darwin');
-		expect(toolBin('/b', 'tectonic')).toBe('/b/tectonic');
+		expect(path.basename(toolBin('/b', 'tectonic'))).toBe('tectonic');
 	});
 
 	it('every converter call site in src/ routes through toolBin()', () => {
