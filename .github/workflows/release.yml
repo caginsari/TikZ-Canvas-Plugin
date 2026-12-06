@@ -38,24 +38,18 @@ jobs:
       # init+fetch flow) git-init's a SHA-1 workspace and then fetches, which
       # the server rejects with "mismatched algorithms: client sha1; server
       # sha256" — reproduced locally 2026-12-06. A fresh clone negotiates the
-      # object format instead, so we clone to a temp dir and copy into the
-      # workspace (token auth keeps this working if the repo goes private).
-      # Micro-steps so the public step conclusions pinpoint any OS-specific
-      # failure (job logs need admin rights on this repo).
-      - name: Checkout 1/3 clone
+      # object format instead, so we clone directly into the empty workspace
+      # (token auth keeps this working if the repo goes private).
+      # No intermediate copy step: cloning straight in also avoids Windows-path
+      # translation for `cp`, which failed on windows-latest.
+      - name: Checkout (clone into workspace)
         shell: bash
         run: |
           NAME="${GITHUB_REF#refs/tags/}"
           NAME="${NAME#refs/heads/}"
           git clone --depth 1 --branch "$NAME" \
-            "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
-            "$RUNNER_TEMP/co"
-      - name: Checkout 2/3 copy into workspace
-        shell: bash
-        run: cp -a "$RUNNER_TEMP/co/." . && ls -a | head -5
-      - name: Checkout 3/3 de-token remote + verify
-        shell: bash
-        run: |
+            "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          # Keep the token out of the workspace's stored remote URL.
           git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git rev-parse HEAD
 
