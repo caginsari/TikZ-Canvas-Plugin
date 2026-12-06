@@ -61,15 +61,20 @@ jobs:
       - name: Checkout (anonymous HTTPS)
         shell: bash
         run: |
-          case "$GITHUB_REF" in
-            refs/tags/*) SPEC="refs/tags/${GITHUB_REF#refs/tags/}" ;;
-            *)           SPEC="$GITHUB_REF" ;;
-          esac
-          git init -q .
-          git remote add origin https://github.com/caginsari/TikZ-Canvas-Plugin.git
-          git fetch --depth 1 origin "$SPEC"
-          git checkout -q FETCH_HEAD
-          git rev-parse HEAD
+          # Capture git's stderr into an ::error:: annotation so the failure
+          # text is readable via the public check-runs API (job logs need admin).
+          OUT=$( {
+            case "$GITHUB_REF" in
+              refs/tags/*) SPEC="refs/tags/${GITHUB_REF#refs/tags/}" ;;
+              *)           SPEC="$GITHUB_REF" ;;
+            esac
+            git init -q . &&
+            git remote add origin https://github.com/caginsari/TikZ-Canvas-Plugin.git &&
+            git fetch --depth 1 origin "$SPEC" &&
+            git checkout -q FETCH_HEAD &&
+            git rev-parse HEAD
+          } ) 2>&1 || { echo "::error::checkout failed: $OUT"; exit 1; }
+          echo "$OUT"
 
       - uses: actions/setup-node@v4
         with:
