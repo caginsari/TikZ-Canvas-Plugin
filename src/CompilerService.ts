@@ -180,7 +180,21 @@ export class CompilerService {
 		// Stage pre-rasterized assets (imported icons) so \includegraphics finds
 		// them. basename() guards against any path component in `name`.
 		if (files && files.length > 0) {
-			for (const f of files) fs.writeFileSync(path.join(workDir, path.basename(f.name)), f.data);
+			for (const f of files) {
+				const dest = path.join(workDir, path.basename(f.name));
+				fs.writeFileSync(dest, f.data);
+				// Verify on disk before handing off to Tectonic: a Windows user
+				// report (v0.3.1) showed XeTeX failing with "Unable to load
+				// picture or PDF file" — if the write ever silently no-ops, we
+				// want that named here instead of buried in a TeX transcript.
+				const st = fs.statSync(dest);
+				if (!st.isFile() || st.size === 0) {
+					throw new CompileError(
+						`TikZ Renderer: staged asset ${path.basename(f.name)} is missing or empty after write (${dest}).`,
+						'missing-binary',
+					);
+				}
+			}
 		}
 
 		const { tex, headerLines } = buildWrapper(source, settings);
@@ -224,6 +238,12 @@ export class CompilerService {
 			const processEnv: NodeJS.ProcessEnv = {
 				...process.env,
 				PATH: this.binDir, // restricted: only the bundled bin dir
+				// kpathsea search path for \includegraphics: point it at the work
+				// dir explicitly (trailing delimiter = directory entry). Windows
+				// user report v0.3.1: XeTeX could not load a staged PNG that was
+				// verifiably present in cwd; TEXINPUTS removes any dependence on
+				// how the engine resolves relative paths there.
+				TEXINPUTS: `${workDir}${path.delimiter}${process.env.TEXINPUTS ?? ''}`,
 			};
 			const proc = spawn(tectonicPath, ['--untrusted', 'main.tex', '-o', workDir], {
 				cwd: workDir,

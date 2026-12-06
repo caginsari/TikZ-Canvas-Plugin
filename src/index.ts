@@ -307,7 +307,9 @@ async function renderNote() {
 				assets = staged.files.length > 0 ? staged.files : undefined;
 			}
 
-			debugLog(`renderNote: compiling block ${i} at line ${block.line} (${content.length} chars)`);
+			debugLog(
+				`renderNote: compiling block ${i} at line ${block.line} (${content.length} chars, staged assets: ${assets?.map((a) => a.name).join(', ') || 'none'})`,
+			);
 			const result = await compiler.render(content, settings, assets);
 			debugLog(`renderNote: block ${i} compiled in ${result.elapsedMs}ms`);
 
