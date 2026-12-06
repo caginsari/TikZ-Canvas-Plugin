@@ -157,6 +157,9 @@ export class CompilerService {
 	}
 
 	private async renderNow(source: string, settings: RenderSettings, files?: { name: string; data: Buffer }[]): Promise<RenderResult> {
+		// Callers may omit assets (prewarm, library previews, asset-less notes).
+		// Normalise once so every loop below can iterate unconditionally.
+		const assets = files ?? [];
 		const binariesOk = ['tectonic', 'mutool'].every((name) => {
 			const bin = path.join(this.binDir, process.platform === 'win32' ? `${name}.exe` : name);
 			return fs.existsSync(bin);
@@ -203,7 +206,7 @@ export class CompilerService {
 		// failed to resolve cwd-relative pictures on win32 even with TEXINPUTS set;
 		// an absolute name removes search-order/cwd from the equation entirely.
 		let texOut = tex;
-		for (const f of files) {
+		for (const f of assets) {
 			const base = path.basename(f.name);
 			const abs = path.join(workDir, base).split(path.sep).join('/');
 			const esc = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -215,15 +218,20 @@ export class CompilerService {
 		const mainTex = path.join(workDir, 'main.tex');
 		fs.writeFileSync(mainTex, texOut, 'utf8');
 		// Support diagnostics embedded in failure messages (screenshot = ground truth).
-		const diag = `\n[diag] work=${workDir} staged=[${files.map((f) => path.basename(f.name)).join(',')}] bin=${this.binDir}`;
+		const diag = `\n[diag] work=${workDir} staged=[${assets.map((f) => `${path.basename(f.name)}:${f.data.length}B`).join(', ')}] bin=${this.binDir}`;
 
 		try {
 			await this.runTectonic(mainTex, workDir, headerLines, settings.timeoutSec);
 			const pdfPath = path.join(workDir, 'main.pdf');
 			if (!fs.existsSync(pdfPath)) {
 				const logText = safeRead(path.join(workDir, 'main.log'));
+				// Re-check staged assets at failure time: if a file vanished between
+				// staging and compile (e.g. AV quarantine), the transcript alone hides it.
+				const present = assets
+					.map((f) => `${path.basename(f.name)}:${fs.existsSync(path.join(workDir, f.name)) ? 'present' : 'MISSING'}`)
+					.join(' ');
 				throw new CompileError(
-					'TikZ Renderer: Tectonic produced no PDF. ' + humanizeLog(logText, headerLines) + diag,
+					'TikZ Renderer: Tectonic produced no PDF. ' + humanizeLog(logText, headerLines) + diag + `\n[diag2] at-failure: ${present || '(no assets)'}`,
 					'compile',
 				);
 			}
