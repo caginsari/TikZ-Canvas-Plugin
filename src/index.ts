@@ -34,6 +34,8 @@ const TIMEOUT_DEFAULT = 60;
  * inside the plugin on a user's machine. Never throws.
  */
 let debugLogPath: string | null = null;
+/** Bumped in lockstep with package.json; surfaced in failure dialogs for support. */
+const PLUGIN_VERSION = '0.3.3';
 function debugLog(msg: string): void {
 	try {
 		if (debugLogPath) {
@@ -352,6 +354,9 @@ async function renderNote() {
 		(shadingWarning ? '\n\nNote: shading features (\\shade, color gradients) are not supported by Tectonic and were skipped.' : '');
 
 	if (firstErr) {
+		// Support diagnostics: version + where the debug log lives, so a screenshot
+		// of this dialog is self-explanatory without hunting for files.
+		firstErr.message += `\n\n[diag] TikZ Renderer v${PLUGIN_VERSION} · debug log: ${debugLogPath ?? '(unavailable)'}`;
 		await showErrorDialog(firstErr);
 		await showToast(summary, ToastType.Error);
 	} else {

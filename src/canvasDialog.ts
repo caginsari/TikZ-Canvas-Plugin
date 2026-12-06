@@ -200,7 +200,8 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .lib-head svg { filter:invert(1) hue-rotate(180deg); opacity:.9; }
 .lib-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lib-preview { margin-top:5px; height:44px; display:flex; align-items:center; justify-content:center; overflow:hidden; border-radius:6px; background:#eef0f3; }
-.lib-preview svg, .lib-preview img { max-width:100%; max-height:40px; width:auto; height:auto; display:block; }
+.lib-preview svg { width:100%; height:100%; display:block; }
+.lib-preview img { max-width:100%; max-height:40px; width:auto; height:auto; display:block; }
 /* Imported SVGs are usually light-on-dark art (user icon sets) — no light chip. */
 .lib-imported-section .lib-preview { background:transparent; }
 .lib-noprev { font-size:10px; color:#8a8f98; font-style:italic; }
@@ -405,10 +406,27 @@ const LIB_COLORS: Record<string, string> = {
 	host: '#ebebff', cloud: '#f0f0f0', box: '#f6ebfb',
 };
 
+/**
+ * Normalise a rendered preview SVG so it always fills its tile and centres its
+ * ink: strip intrinsic width/height (pt units from Tectonic/mutool can overflow
+ * or offset the tile) and let preserveAspectRatio do the centring. No-op when
+ * the string is not an <svg> root.
+ */
+function centerPreviewSvg(svg: string): string {
+	return svg.replace(/<svg([^>]*)>/, (whole, attrs: string) => {
+		if (!/\bviewBox=/i.test(attrs)) return whole;
+		let a = attrs
+			.replace(/\swidth="[^"]*"/i, '')
+			.replace(/\sheight="[^"]*"/i, '');
+		if (!/preserveAspectRatio/i.test(a)) a += ' preserveAspectRatio="xMidYMid meet"';
+		return `<svg${a} width="100%" height="100%">`;
+	});
+}
+
 /** One library card: mini icon + label + live-rendered preview thumbnail. */
 function libraryCard(item: LibraryItem, preview: string | null): string {
 	const color = LIB_COLORS[item.id] || '#f4f4f4';
-	const prev = preview || '<span class="lib-noprev">preview unavailable</span>';
+	const prev = preview ? centerPreviewSvg(preview) : '<span class="lib-noprev">preview unavailable</span>';
 	const title = item.kind === 'edge'
 		? 'Click to activate the connect tool'
 		: 'Click to add at the canvas center · drag onto the canvas to place';

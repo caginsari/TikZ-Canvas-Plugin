@@ -200,6 +200,8 @@ export class CompilerService {
 		const { tex, headerLines } = buildWrapper(source, settings);
 		const mainTex = path.join(workDir, 'main.tex');
 		fs.writeFileSync(mainTex, tex, 'utf8');
+		// Support diagnostics embedded in failure messages (screenshot = ground truth).
+		const diag = `\n[diag] work=${workDir} staged=[${files.map((f) => path.basename(f.name)).join(',')}] bin=${this.binDir}`;
 
 		try {
 			await this.runTectonic(mainTex, workDir, headerLines, settings.timeoutSec);
@@ -207,7 +209,7 @@ export class CompilerService {
 			if (!fs.existsSync(pdfPath)) {
 				const logText = safeRead(path.join(workDir, 'main.log'));
 				throw new CompileError(
-					'TikZ Renderer: Tectonic produced no PDF. ' + humanizeLog(logText, headerLines),
+					'TikZ Renderer: Tectonic produced no PDF. ' + humanizeLog(logText, headerLines) + diag,
 					'compile',
 				);
 			}
@@ -218,7 +220,7 @@ export class CompilerService {
 			return { svgPath, pdfPath, logText: safeRead(path.join(workDir, 'main.log')), elapsedMs: Date.now() - start };
 		} catch (err) {
 			if (err instanceof ConvertError || err instanceof CompileError) throw err;
-			throw new CompileError(`TikZ Renderer: unexpected failure: ${(err as Error).message}`);
+			throw new CompileError(`TikZ Renderer: unexpected failure: ${(err as Error).message}${diag}`);
 		} finally {
 			if (!fs.existsSync(workDir)) fs.mkdirSync(workDir, { recursive: true }); // guard
 			// Keep the workDir alive for ephemeral SVG reads by the caller, but
