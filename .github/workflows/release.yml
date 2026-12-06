@@ -34,6 +34,18 @@ jobs:
             platform: darwin-arm64
     runs-on: ${{ matrix.os }}
     steps:
+      # Preflight diagnostics: these conclusions are readable via the public API,
+      # so they identify the failure class even when logs need admin rights.
+      # Anonymous clone proves server-side serving works from the runner;
+      # the curl check proves DNS/TLS egress. If both pass but checkout@v4
+      # still fails, the problem is GITHUB_TOKEN auth on the runner.
+      - name: Diag anonymous clone (no token)
+        shell: bash
+        run: git clone --depth 1 --branch "${GITHUB_REF#refs/tags/}" https://github.com/caginsari/TikZ-Canvas-Plugin.git /tmp/diagclone
+      - name: Diag network egress
+        shell: bash
+        run: curl -sS -o /dev/null -w 'api.github.com HTTP %{http_code}\n' https://api.github.com/
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
