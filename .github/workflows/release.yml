@@ -45,8 +45,31 @@ jobs:
       - name: Diag network egress
         shell: bash
         run: curl -sS -o /dev/null -w 'api.github.com HTTP %{http_code}\n' https://api.github.com/
+      # Records whether the runner's GITHUB_TOKEN is rejected while anonymous
+      # clone succeeds (the checkout@v4 failure mode seen on 2026-12-06).
+      # continue-on-error: its verdict lands in the step conclusion without
+      # killing the job.
+      - name: Diag token-authenticated clone
+        continue-on-error: true
+        shell: bash
+        run: git clone --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/caginsari/TikZ-Canvas-Plugin.git" /tmp/tokclone
 
-      - uses: actions/checkout@v4
+      # actions/checkout@v4 fails on this repo (token-authenticated fetch is
+      # rejected while anonymous clone succeeds). Until that's understood, check
+      # out explicitly over anonymous HTTPS — which means CI only works while
+      # the repository stays public.
+      - name: Checkout (anonymous HTTPS)
+        shell: bash
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/*) SPEC="refs/tags/${GITHUB_REF#refs/tags/}" ;;
+            *)           SPEC="$GITHUB_REF" ;;
+          esac
+          git init -q .
+          git remote add origin https://github.com/caginsari/TikZ-Canvas-Plugin.git
+          git fetch --depth 1 origin "$SPEC"
+          git checkout -q FETCH_HEAD
+          git rev-parse HEAD
 
       - uses: actions/setup-node@v4
         with:
