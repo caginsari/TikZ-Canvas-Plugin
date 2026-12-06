@@ -309,6 +309,7 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .glyph-brick { stroke:#222; stroke-width:0.8; fill:none; pointer-events:none; }
 .glyph-whitebody { fill:#fff; stroke:#222; stroke-width:1.4; }
 .image-missing { fill:#ff8f85; font-size:10px; text-anchor:middle; }
+.glyph-missingbox { fill:none; stroke:#ff8f85; stroke-width:1; stroke-dasharray:4 3; }
 /* No !important here: the style controls only work WHILE a node is selected,
    so an important declaration would beat every user fill/stroke/width inline
    override (probe20 caught exactly this — "stroke colour does nothing").

@@ -637,6 +637,11 @@
 				im.setAttribute('xlink:href', svgDataUri(drawSrc));
 				g.appendChild(im);
 			} else {
+				// Dashed frame mirrors the note's placeholder box (tikzGen's
+				// imagePlaceholderSnippet) so canvas and rendered picture agree on
+				// what an unresolvable icon looks like; paintNodeG still draws the
+				// label below, exactly as in the export.
+				g.appendChild(el('rect', { x: -de.rx, y: -de.ry, width: 2 * de.rx, height: 2 * de.ry, rx: 2, 'class': 'glyph-missingbox' }));
 				var hint = el('text', { y: 4, 'class': 'image-missing' });
 				hint.textContent = 'missing';
 				g.appendChild(hint);
