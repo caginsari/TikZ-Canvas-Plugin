@@ -35,7 +35,7 @@ const TIMEOUT_DEFAULT = 60;
  */
 let debugLogPath: string | null = null;
 /** Bumped in lockstep with package.json; surfaced in failure dialogs for support. */
-const PLUGIN_VERSION = '0.3.4';
+const PLUGIN_VERSION = '0.3.5';
 function debugLog(msg: string): void {
 	try {
 		if (debugLogPath) {
@@ -46,11 +46,29 @@ function debugLog(msg: string): void {
 	}
 }
 async function initDebugLog(): Promise<void> {
+	let dataDir: string | null = null;
 	try {
-		const dir = await joplin.plugins.dataDir();
-		debugLogPath = path.join(dir, 'debug.log');
+		dataDir = await joplin.plugins.dataDir();
 	} catch {
-		// leave disabled
+		dataDir = null; // some Joplin builds throw here; fall through to tmp
+	}
+	// Never silently lose the log: try the plugin data dir, then a temp fallback.
+	const candidates = [dataDir, path.join(process.env.TEMP || process.env.TMP || '/tmp', 'joplin-tikz-render')];
+	for (const dir of candidates) {
+		if (!dir) continue;
+		try {
+			fs.mkdirSync(dir, { recursive: true });
+			const p = path.join(dir, 'debug.log');
+			fs.appendFileSync(
+				p,
+				`${new Date().toISOString()} [boot] TikZ Renderer v${PLUGIN_VERSION} platform=${process.platform} dataDir=${dataDir ?? '(unavailable)'}\n`,
+				'utf8',
+			);
+			debugLogPath = p;
+			return;
+		} catch {
+			// try the next candidate
+		}
 	}
 }
 
