@@ -35,7 +35,7 @@ const TIMEOUT_DEFAULT = 60;
  */
 let debugLogPath: string | null = null;
 /** Bumped in lockstep with package.json; surfaced in failure dialogs for support. */
-const PLUGIN_VERSION = '0.3.3';
+const PLUGIN_VERSION = '0.3.4';
 function debugLog(msg: string): void {
 	try {
 		if (debugLogPath) {

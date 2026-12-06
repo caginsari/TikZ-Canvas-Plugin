@@ -198,8 +198,22 @@ export class CompilerService {
 		}
 
 		const { tex, headerLines } = buildWrapper(source, settings);
+		// Windows hardening: rewrite bare-name \includegraphics{asset.png} to the
+		// absolute staged path (forward slashes). XeTeX under Tectonic's sandbox
+		// failed to resolve cwd-relative pictures on win32 even with TEXINPUTS set;
+		// an absolute name removes search-order/cwd from the equation entirely.
+		let texOut = tex;
+		for (const f of files) {
+			const base = path.basename(f.name);
+			const abs = path.join(workDir, base).split(path.sep).join('/');
+			const esc = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+			texOut = texOut.replace(
+				new RegExp(`(\\\\includegraphics(?:\\[[^\\]]*\\])?\\{)${esc}(\\})`, 'g'),
+				(_m, p1: string, p2: string) => p1 + abs + p2,
+			);
+		}
 		const mainTex = path.join(workDir, 'main.tex');
-		fs.writeFileSync(mainTex, tex, 'utf8');
+		fs.writeFileSync(mainTex, texOut, 'utf8');
 		// Support diagnostics embedded in failure messages (screenshot = ground truth).
 		const diag = `\n[diag] work=${workDir} staged=[${files.map((f) => path.basename(f.name)).join(',')}] bin=${this.binDir}`;
 
