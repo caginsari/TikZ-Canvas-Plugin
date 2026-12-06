@@ -34,33 +34,24 @@ jobs:
             platform: darwin-arm64
     runs-on: ${{ matrix.os }}
     steps:
-      # actions/checkout@v4 fails on this repo for reasons we cannot read from
-      # here (job logs and annotations need admin rights). Preflight diags on
-      # 2026-12-06 proved: anonymous clone OK, token clone OK, egress OK — so
-      # the failure is inside checkout@v4 itself or in workspace state. Until
-      # that's understood we check out explicitly over anonymous HTTPS (CI only
-      # works while the repo stays public), split into micro-steps so the step
-      # conclusion pinpoints the failing command via the public API.
-      - name: Diag network egress
-        shell: bash
-        run: curl -sS -o /dev/null -w 'api.github.com HTTP %{http_code}\n' https://api.github.com/
-      - name: Checkout 1/4 git init
-        shell: bash
-        run: pwd && ls -a && git init -q . && ls -d .git
-      - name: Checkout 2/4 remote add
-        shell: bash
-        run: git remote add origin https://github.com/caginsari/TikZ-Canvas-Plugin.git && git remote -v
-      - name: Checkout 3/4 fetch ref
+      # This repo is in SHA-256 object format. actions/checkout@v4 (and any
+      # init+fetch flow) git-init's a SHA-1 workspace and then fetches, which
+      # the server rejects with "mismatched algorithms: client sha1; server
+      # sha256" — reproduced locally 2026-12-06. A fresh clone negotiates the
+      # object format instead, so we clone to a temp dir and copy into the
+      # workspace (token auth keeps this working if the repo goes private).
+      - name: Checkout (negotiating clone)
         shell: bash
         run: |
-          case "$GITHUB_REF" in
-            refs/tags/*) SPEC="refs/tags/${GITHUB_REF#refs/tags/}" ;;
-            *)           SPEC="$GITHUB_REF" ;;
-          esac
-          git fetch --depth 1 origin "$SPEC"
-      - name: Checkout 4/4 checkout FETCH_HEAD
-        shell: bash
-        run: git checkout -q FETCH_HEAD && git rev-parse HEAD
+          NAME="${GITHUB_REF#refs/tags/}"
+          NAME="${NAME#refs/heads/}"
+          git clone --depth 1 --branch "$NAME" \
+            "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "$RUNNER_TEMP/co"
+          cp -a "$RUNNER_TEMP/co/." .
+          # Keep the token out of the workspace's stored remote URL.
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git rev-parse HEAD
 
       - uses: actions/setup-node@v4
         with:
