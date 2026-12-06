@@ -7,6 +7,17 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 /**
+ * Platform-aware path to a bundled toolchain binary: Windows needs the `.exe`
+ * suffix. Every existsSync/spawn site for tectonic/mutool MUST go through this
+ * helper — v0.3.0 shipped a bare `path.join(binDir, 'mutool')` in two places,
+ * which on win32 reported "binary is missing" even though the .jpl contained
+ * mutool.exe (user report, 2026-12-06).
+ */
+export function toolBin(binDir: string, base: 'tectonic' | 'mutool'): string {
+	return path.join(binDir, process.platform === 'win32' ? `${base}.exe` : base);
+}
+
+/**
  * Calls Node's `Timeout.unref()` when it exists. In Joplin's plugin window
  * (an Electron renderer) `setTimeout` is the browser one, which returns a
  * plain number without `.unref()` — so guard instead of assuming Node.

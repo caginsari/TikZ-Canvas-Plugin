@@ -12,7 +12,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { spawn } from 'child_process';
-import { convertPdfToSvg, ConvertError, unrefTimer } from './SvgConverter';
+import { convertPdfToSvg, ConvertError, toolBin, unrefTimer } from './SvgConverter';
 import { parseTectonicLog, toUserLine } from './logParser';
 
 export class CompileError extends Error {
@@ -170,8 +170,8 @@ export class CompilerService {
 		}
 		// Ensure the bundled binaries are executable (the .jpl build/extraction
 		// may strip the exec bit). Safe to call on every render.
-		ensureExecutable(path.join(this.binDir, process.platform === 'win32' ? 'tectonic.exe' : 'tectonic'));
-		ensureExecutable(path.join(this.binDir, process.platform === 'win32' ? 'mutool.exe' : 'mutool'));
+		ensureExecutable(toolBin(this.binDir, 'tectonic'));
+		ensureExecutable(toolBin(this.binDir, 'mutool'));
 
 		const workDir = fs.mkdtempSync(path.join(tempRoot(), 'render-'));
 		managedTempDirs.push(workDir);
@@ -198,7 +198,7 @@ export class CompilerService {
 				);
 			}
 			const svgPath = path.join(workDir, 'render.svg');
-			await convertPdfToSvg(path.join(this.binDir, 'mutool'), pdfPath, svgPath, {
+			await convertPdfToSvg(toolBin(this.binDir, 'mutool'), pdfPath, svgPath, {
 				timeoutMs: 30_000,
 			});
 			return { svgPath, pdfPath, logText: safeRead(path.join(workDir, 'main.log')), elapsedMs: Date.now() - start };
