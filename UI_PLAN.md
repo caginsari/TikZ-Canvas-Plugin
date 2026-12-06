@@ -74,3 +74,19 @@ dynamically added section must re-bind after render.
   them to the style section is cosmetic parity work.
 - Background is per-figure and survives undo (model snapshot) but the picker only
   offers hex — a "default/dark/light" trio could come later.
+
+## Round 21 — lines actually touch imported icons (R3 report, follow-up)
+ViewBox-sized carriers still left a visible gap because three layers disagreed:
+1. **In-viewBox padding**: Fortinet ink fills only ~87.5%×73.5% of its 192×192
+   viewBox → carrier now hugs the *measured ink box* (`imgInk` fractions on the
+   node; canvas measures via offscreen rasterization at placement/self-heal,
+   export crops the PNG viewBox to the same rect via `cropSvgViewBox`).
+2. **TikZ inner sep**: default ~0.8mm/side inflated the clip border past
+   minimum width/height → image carriers emit `inner sep=0`.
+3. **Canvas draw size**: `drawGlyph` used a fixed 80×50px box for images while
+   edges clipped at nodeExtents → image glyphs now draw at the carrier extents.
+Verified: Tectonic compile + 300dpi pixel diff (gap 3.29mm → 0.42mm = corner
+curvature only); probe21 headless-Chromium (ink recovery, cropped draw, tight
+hitbox, zero console errors); 169/169 vitest; probe20 25/25. Also dropped the
+webpack commonjs interop trailer for plain-.js extras (canvasView.js threw a
+harmless ReferenceError at the end of every webview load).

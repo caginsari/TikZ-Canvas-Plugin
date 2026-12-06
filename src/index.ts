@@ -20,7 +20,7 @@ import { CompilerService, RenderSettings, CompileError, sweepStaleTempDirs, plat
 import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRender, hashBlockContent, TikzEdit } from './tikzBlocks';
 import { openTikzCanvas, CanvasEdits, FigureExportResult } from './canvasDialog';
 import { loadSvgsLibrary, importSvgs, renameLibrary, SvgsLibrary } from './svgLibrary';
-import { LibraryItem, CanvasModel, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, imagePlaceholderSnippet, imageEmbedSnippet } from './tikzGen';
+import { LibraryItem, CanvasModel, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, imagePlaceholderSnippet, imageEmbedSnippet, cropSvgViewBox } from './tikzGen';
 import { convertPdfToPng, svgToPng } from './SvgConverter';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -485,7 +485,12 @@ async function stageImageAssets(
 			}
 			try {
 				const outPng = path.join(scratch, `${n.id}.png`);
-				await svgToPng(mutool, src, outPng, { timeoutMs: 15_000, dpi: 300 });
+				// Ink-crop the viewBox when the canvas measured one: the PNG then
+				// contains ONLY the artwork, its aspect matches imageCarrierMm, and
+				// \includegraphics fills the carrier exactly — edge tips touch the glyph
+				// instead of stopping at the icon's internal transparent padding.
+				const rasterSrc = cropSvgViewBox(src, n.imgInk);
+				await svgToPng(mutool, rasterSrc, outPng, { timeoutMs: 15_000, dpi: 300 });
 				files.push({ name: imagePngName(n.id), data: fs.readFileSync(outPng) });
 			} catch (err) {
 				debugLog(`stageImageAssets(${n.id}) failed: ${(err as Error).message}`);

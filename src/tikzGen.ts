@@ -73,6 +73,13 @@ export interface CanvasNode {
 	    only. Lets canvas and export shrink the carrier box to the VISIBLE glyph
 	    so edge clipping lands on the artwork, not an oversized rectangle. */
 	imgAspect?: number;
+	/** Ink bounding box of an imported SVG as fractions {l,t,r,b} (0..1) of the
+	    viewBox — image nodes only. Library icons (e.g. Fortinet) carry transparent
+	    padding INSIDE their viewBox, so even a viewBox-sized carrier left a visible
+	    gap between edge tips and the artwork. The canvas measures this at placement
+	    /self-heal time; the export crops the rasterized PNG to it, so both views
+	    hug the ink and edges clip onto the glyph itself. */
+	imgInk?: { l: number; t: number; r: number; b: number };
 }
 
 export interface CanvasEdge {
@@ -584,6 +591,44 @@ export function imageBoxMm(node: CanvasNode): { w: number; h: number } {
 	return { w: bw, h: bw / a };
 }
 
+/** Ink-fraction sanity check — malformed/empty boxes fall back to "no ink info". */
+function validInk(ink?: { l: number; t: number; r: number; b: number }): boolean {
+	return !!ink && ink.r - ink.l > 0.001 && ink.b - ink.t > 0.001;
+}
+
+/**
+ * The node's real footprint (mm): the letterboxed viewBox box shrunk further to
+ * the INK bounding box when the canvas measured one. Edges clip to this and
+ * \includegraphics fills it — with the raster cropped to the same ink rect, line
+ * tips land ON the artwork instead of stopping at its transparent padding.
+ * Without imgInk this equals imageBoxMm (old behaviour, byte-identical output).
+ */
+export function imageCarrierMm(node: CanvasNode): { w: number; h: number } {
+	const full = imageBoxMm(node);
+	if (!validInk(node.imgInk)) return full;
+	const ink = node.imgInk!;
+	return { w: full.w * Math.min(1, ink.r - ink.l), h: full.h * Math.min(1, ink.b - ink.t) };
+}
+
+/**
+ * Rewrites an SVG's viewBox to its ink sub-rectangle so a rasterizer produces a
+ * PNG containing ONLY the artwork (aspect == carrier aspect). Used by the export
+ * pipeline before mutool; canvasView.js mirrors this for on-screen drawing. The
+ * source is returned unchanged when there is no viewBox or no valid ink box.
+ */
+export function cropSvgViewBox(src: string, ink?: { l: number; t: number; r: number; b: number }): string {
+	if (!src || !validInk(ink)) return src;
+	const m = /viewBox\s*=\s*["']\s*([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s*["']/.exec(src);
+	if (!m) return src;
+	const x = parseFloat(m[1]), y = parseFloat(m[2]), w = parseFloat(m[3]), h = parseFloat(m[4]);
+	if (!(w > 0 && h > 0)) return src;
+	const f = (v: number) => Math.round(v * 1e4) / 1e4;
+	const nx = x + ink!.l * w, ny = y + ink!.t * h;
+	const nw = (ink!.r - ink!.l) * w, nh = (ink!.b - ink!.t) * h;
+	if (!(nw > 0 && nh > 0)) return src;
+	return src.replace(/viewBox\s*=\s*["'][^"']*["']/i, `viewBox="${f(nx)} ${f(ny)} ${f(nw)} ${f(nh)}"`);
+}
+
 /**
  * Imported-SVG icon, embedded (phase 9b). The render pipeline rasterizes the
  * library SVG to a transparent PNG (mutool, 300 dpi) and stages it in the
@@ -594,10 +639,15 @@ export function imageBoxMm(node: CanvasNode): { w: number; h: number } {
  * labels and to the canvas view (no forced gray, which read as "pale").
  */
 export function imageEmbedSnippet(node: CanvasNode): string {
-	const { w, h } = imageBoxMm(node);
+	// Carrier == ink box when measured (the staged PNG is cropped to the same
+	// rect, so \includegraphics fills it exactly and edge tips touch the glyph).
+	const { w, h } = imageCarrierMm(node);
 	const labelBelow = h / 2 + 3;
 	return [
-		`\\node[transform shape, minimum width=${round2(w)}mm, minimum height=${round2(h)}mm] (${node.id}) at (0,0) {\\includegraphics[width=${round2(w)}mm, height=${round2(h)}mm, keepaspectratio]{${imagePngName(node.id)}}};`,
+		// inner sep=0: TikZ's default inner sep (~0.8mm/side at \small) inflates the
+		// node's clip border past minimum width/height, so \draw tips stopped ~1mm
+		// OUTSIDE the ink box even with a perfectly hugged carrier.
+		`\\node[transform shape, inner sep=0, minimum width=${round2(w)}mm, minimum height=${round2(h)}mm] (${node.id}) at (0,0) {\\includegraphics[width=${round2(w)}mm, height=${round2(h)}mm, keepaspectratio]{${imagePngName(node.id)}}};`,
 		`\\node[${labelTextOptions(node).join(', ')}] at (0,-${round2(labelBelow)}mm) {${imageLabel(node)}};`,
 	].join('\n');
 }
@@ -608,10 +658,10 @@ export function imageEmbedSnippet(node: CanvasNode): string {
  * round-trip so old notes keep working).
  */
 export function imagePlaceholderSnippet(node: CanvasNode): string {
-	const { w, h } = imageBoxMm(node);
+	const { w, h } = imageCarrierMm(node);
 	const labelBelow = h / 2 + 3;
 	return [
-		`\\node[draw, dashed, transform shape, minimum width=${round2(w)}mm, minimum height=${round2(h)}mm] (${node.id}) at (0,0) {};`,
+		`\\node[draw, dashed, transform shape, inner sep=0, minimum width=${round2(w)}mm, minimum height=${round2(h)}mm] (${node.id}) at (0,0) {};`,
 		`\\node[${labelTextOptions(node).join(', ')}] at (0,-${round2(labelBelow)}mm) {${imageLabel(node)}};`,
 	].join('\n');
 }
@@ -903,8 +953,11 @@ export function parseElementSnippet(body: string): { type: CanvasNodeType; label
 	// legacy dashed placeholder box, each with a gray scriptsize label below.
 	// Recognized so a source round-trip keeps the element an image (the view
 	// re-attaches imageId from the live model by node id).
-	const embM = /\\node\[transform shape, minimum width=([\d.]+)mm, minimum height=([\d.]+)mm\] \(([\w-]+)\) at \(0,0\) \{\\includegraphics\[[^\]]*\]\{tikzimg_[\w.-]+\.png\}\};/.exec(body);
-	const imgM = embM ? null : /\\node\[draw, dashed, transform shape, minimum width=([\d.]+)mm, minimum height=([\d.]+)mm\] \(([\w-]+)\) at \(0,0\) \{\};/.exec(body);
+	// `inner sep=0` is optional in the pattern: handwritten sources may omit it,
+	// generated ones always carry it (without it TikZ's default inner sep pushes
+	// edge clipping ~1mm outside the carrier box).
+	const embM = /\\node\[transform shape,(?: inner sep=[^,\]]*,)? minimum width=([\d.]+)mm, minimum height=([\d.]+)mm\] \(([\w-]+)\) at \(0,0\) \{\\includegraphics\[[^\]]*\]\{tikzimg_[\w.-]+\.png\}\};/.exec(body);
+	const imgM = embM ? null : /\\node\[draw, dashed, transform shape,(?: inner sep=[^,\]]*,)? minimum width=([\d.]+)mm, minimum height=([\d.]+)mm\] \(([\w-]+)\) at \(0,0\) \{\};/.exec(body);
 	const imgMatch = embM || imgM;
 	if (imgMatch) {
 		const style: ParsedStyle = { minW: parseFloat(imgMatch[1]), minH: parseFloat(imgMatch[2]) };

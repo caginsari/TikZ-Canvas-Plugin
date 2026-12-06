@@ -11,6 +11,8 @@ import {
 	curveControls,
 	CANVAS_LIBRARY,
 	imageBoxMm,
+	imageCarrierMm,
+	cropSvgViewBox,
 	canvasType,
 	CanvasModel,
 	CanvasNode,
@@ -250,7 +252,7 @@ describe('inspector v2 style options (phase 8a)', () => {
 		const node: CanvasNode = { id: 'n0', type: 'image', x: 1, y: 2, label: 'Icon', imageId: 'x', scaleX: 1.65, rotation: 45 };
 		const out = generateTikz({ nodes: [node], edges: [] });
 		expect(out).toContain('\\begin{scope}[shift={(1,2)}, xscale={1.65}, yscale={1}, rotate={45}]'); // NO transform shape on the scope
-		expect(out).toContain('\\node[transform shape, minimum width=24mm, minimum height=15mm] (n0) at (0,0) {\\includegraphics[width=24mm, height=15mm, keepaspectratio]{tikzimg_n0.png}};');
+		expect(out).toContain('\\node[transform shape, inner sep=0, minimum width=24mm, minimum height=15mm] (n0) at (0,0) {\\includegraphics[width=24mm, height=15mm, keepaspectratio]{tikzimg_n0.png}};');
 		expect(out).not.toContain('draw, dashed'); // the phase-9 stopgap box is gone
 		expect(out).toContain('imageId'); // the model comment carries it for the note round-trip
 		// Round 19: the label below the icon uses the standard labelTextOptions —
@@ -285,7 +287,7 @@ describe('inspector v2 style options (phase 8a)', () => {
 	it('unresolved image nodes fall back to the dashed placeholder box', () => {
 		const node: CanvasNode = { id: 'n0', type: 'image', x: 0, y: 0, label: 'Icon', imageId: 'missing' };
 		const out = generateTikz({ nodes: [node], edges: [] }, ['n0']);
-		expect(out).toContain('\\node[draw, dashed, transform shape, minimum width=24mm, minimum height=15mm] (n0) at (0,0) {};');
+		expect(out).toContain('\\node[draw, dashed, transform shape, inner sep=0, minimum width=24mm, minimum height=15mm] (n0) at (0,0) {};');
 		expect(out).not.toContain('includegraphics');
 		// The legacy placeholder form still parses back as an image node.
 		const back = parseCanvasSource(out)!;
@@ -506,5 +508,42 @@ describe('style overrides export', () => {
 		expect(wide.w).toBeCloseTo(24); expect(wide.h).toBeCloseTo(12); // width-bound
 		const none = imageBoxMm({ id: 'i', type: 'image', x: 0, y: 0, label: '' });
 		expect(none.w).toBe(24); expect(none.h).toBe(15); // no aspect → old behaviour
+	});
+
+	// Fortinet icons letterbox to 15×15mm but the artwork only fills ~87.5%×73.5%
+	// of the viewBox — measured ink fractions must shrink the carrier further so
+	// edge tips land on the glyph (the "lines don't come close to R3" report).
+	const FORTINET_INK = { l: 0.0625, t: 0.1325, r: 0.9375, b: 0.8675 };
+	it('imageCarrierMm hugs the measured ink box inside the letterbox', () => {
+		const c = imageCarrierMm({ id: 'i', type: 'image', x: 0, y: 0, label: '', imgAspect: 1, imgInk: FORTINET_INK });
+		expect(c.w).toBeCloseTo(15 * (FORTINET_INK.r - FORTINET_INK.l)); // ≈13.13mm
+		expect(c.h).toBeCloseTo(15 * (FORTINET_INK.b - FORTINET_INK.t)); // ≈11.03mm
+	});
+	it('imageCarrierMm falls back to imageBoxMm without valid ink', () => {
+		const base: CanvasNode = { id: 'i', type: 'image', x: 0, y: 0, label: '', imgAspect: 1 };
+		expect(imageCarrierMm(base)).toEqual(imageBoxMm(base));
+		expect(imageCarrierMm({ ...base, imgInk: { l: 0.5, t: 0.5, r: 0.5, b: 0.5 } })).toEqual(imageBoxMm(base)); // degenerate
+		expect(imageCarrierMm({ ...base, imgInk: FORTINET_INK }).w).toBeLessThan(imageBoxMm(base).w);
+	});
+	it('cropSvgViewBox rewrites the viewBox to the ink rect', () => {
+		const src = '<svg viewBox="0 0 192 192"><path d="M0 0"/></svg>';
+		const out = cropSvgViewBox(src, FORTINET_INK);
+		expect(out).toContain('viewBox="12 25.44 168 141.12"');
+		expect(out).toContain('<path d="M0 0"/></svg>'); // artwork untouched
+	});
+	it('cropSvgViewBox honours a non-zero viewBox origin and passes through bad input', () => {
+		const src = '<svg viewBox="10 20 100 50"><rect/></svg>';
+		expect(cropSvgViewBox(src, { l: 0.5, t: 0.5, r: 1, b: 1 })).toContain('viewBox="60 45 50 25"');
+		expect(cropSvgViewBox(src, undefined)).toBe(src);
+		expect(cropSvgViewBox('<svg><rect/></svg>', FORTINET_INK)).toBe('<svg><rect/></svg>'); // no viewBox
+	});
+	it('generated embed snippet uses the ink carrier so edges clip onto the glyph', () => {
+		const out = generateTikz({
+			nodes: [{ id: 'r3', type: 'image', x: 0, y: 0, label: 'R3', imageId: 'atk', imgAspect: 1, imgInk: FORTINET_INK }],
+			edges: [],
+		});
+		expect(out).toContain('minimum width=13.13mm');
+		expect(out).toContain('minimum height=11.03mm');
+		expect(out).toContain('\\includegraphics[width=13.13mm, height=11.03mm, keepaspectratio]{tikzimg_r3.png}');
 	});
 });

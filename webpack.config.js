@@ -306,15 +306,17 @@ function resolveExtraScriptPath(name) {
 	s.pop();
 	const nameNoExt = s.join('.');
 
+	// .ts extra scripts are Joplin plugin modules loaded through a CommonJS
+	// context (module/exports exist). Plain .js extras like canvasView.js run as
+	// bare <script> tags inside the webview — a commonjs library target appends an
+	// `exports.default=…` interop trailer that throws ReferenceError at the end of
+	// every load there. No consumer requires them, so emit plain bundles instead.
+	const isModuleEntry = relativePath.endsWith('.ts');
 	return {
 		entry: relativePath,
-		output: {
-			filename: `${nameNoExt}.js`,
-			path: distDir,
-			library: 'default',
-			libraryTarget: 'commonjs',
-			libraryExport: 'default',
-		},
+		output: isModuleEntry
+			? { filename: `${nameNoExt}.js`, path: distDir, library: 'default', libraryTarget: 'commonjs', libraryExport: 'default' }
+			: { filename: `${nameNoExt}.js`, path: distDir },
 	};
 }
 

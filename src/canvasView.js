@@ -387,17 +387,24 @@
 		// set) — the old fixed NODE_DEFS guess made selection/resize boxes miss.
 		if (n.type === 'text') { var tmx = textBoxMetrics(n); return { rx: tmx.w / 2, ry: tmx.h / 2 }; }
 		if (n.type === 'image') {
-			// Mirror tikzGen.imageBoxMm EXACTLY: the carrier box shrinks to the
-			// letterboxed visible glyph when the SVG aspect is known, so edge
-			// clipping lands on the artwork in canvas AND note alike (the old
-			// fixed 40×25px box disagreed with the export's 24×15mm carrier —
-			// "lines don't come close to the icon").
+			// Mirror tikzGen.imageCarrierMm EXACTLY: letterbox the viewBox box to
+			// the SVG aspect, then shrink further to the measured INK box. Library
+			// icons (Fortinet & co.) carry transparent padding INSIDE their viewBox,
+			// so a viewBox-sized carrier still left line tips ~1-3mm short of the
+			// glyph in both views; hugging the ink makes edges clip onto the artwork.
 			var bw = (n.minW !== undefined ? n.minW : 24) * PX_PER_CM / 10;
 			var bh = (n.minH !== undefined ? n.minH : 15) * PX_PER_CM / 10;
 			var a = n.imgAspect;
-			if (!a || a <= 0) return { rx: bw / 2, ry: bh / 2 };
-			if (bw / bh > a) return { rx: (bh * a) / 2, ry: bh / 2 };
-			return { rx: bw / 2, ry: (bw / a) / 2 };
+			var rx, ry;
+			if (!a || a <= 0) { rx = bw / 2; ry = bh / 2; }
+			else if (bw / bh > a) { rx = (bh * a) / 2; ry = bh / 2; }
+			else { rx = bw / 2; ry = (bw / a) / 2; }
+			var ink = n.imgInk;
+			if (ink && ink.r - ink.l > 0.001 && ink.b - ink.t > 0.001) {
+				rx *= Math.min(1, ink.r - ink.l);
+				ry *= Math.min(1, ink.b - ink.t);
+			}
+			return { rx: rx, ry: ry };
 		}
 		var d = NODE_DEFS[n.type] || NODE_DEFS.box;
 		if (!n.pts) return d;
@@ -609,16 +616,25 @@
 			// grabbable even where the SVG itself is transparent. The <image>
 			// tag with a data URI is scriptless in the dialog, so arbitrary
 			// user SVGs can't run anything.
-			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-hitbox' }));
+			// Geometry comes from nodeExtents (the ink-hugging carrier), NOT the
+			// fixed NODE_DEFS.image box: the old fixed 80×50px draw disagreed with
+			// both the edge clipping and the export — half of the "canvas view vs
+			// rendered picture" mismatch. Letterbox/ink math lives in nodeExtents.
+			var de = nodeExtents(n);
+			g.appendChild(el('rect', { x: -de.rx, y: -de.ry, width: 2 * de.rx, height: 2 * de.ry, 'class': 'glyph-hitbox' }));
 			var item = findImportedItem(n.imageId);
 			if (item && item.src) {
+				// When the ink box is known, crop the viewBox so the <image> shows
+				// ONLY the artwork — it then fills the (ink-sized) extents exactly,
+				// matching what the export renders with the cropped PNG.
+				var drawSrc = n.imgInk ? cropSvgToInk(item.src, n.imgInk) : item.src;
 				var im = el('image', {
-					x: -d.rx, y: -d.ry,
-					width: 2 * d.rx, height: 2 * d.ry,
+					x: -de.rx, y: -de.ry,
+					width: 2 * de.rx, height: 2 * de.ry,
 					preserveAspectRatio: 'xMidYMid meet',
 				});
-				im.setAttribute('href', svgDataUri(item.src));
-				im.setAttribute('xlink:href', svgDataUri(item.src));
+				im.setAttribute('href', svgDataUri(drawSrc));
+				im.setAttribute('xlink:href', svgDataUri(drawSrc));
 				g.appendChild(im);
 			} else {
 				var hint = el('text', { y: 4, 'class': 'image-missing' });
@@ -991,6 +1007,92 @@
 		return undefined;
 	}
 
+	// Rewrite an SVG's viewBox to its ink sub-rectangle (mirror of tikzGen.
+	// cropSvgViewBox — canvasView ships standalone, so the logic is duplicated).
+	function cropSvgToInk(src, ink) {
+		if (!src || !ink) return src;
+		var m = /viewBox\s*=\s*["']\s*([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s*["']/.exec(src);
+		if (!m) return src;
+		var x = parseFloat(m[1]), y = parseFloat(m[2]), w = parseFloat(m[3]), h = parseFloat(m[4]);
+		if (!(w > 0 && h > 0)) return src;
+		var fw = ink.r - ink.l, fh = ink.b - ink.t;
+		if (!(fw > 0.001 && fh > 0.001)) return src;
+		var f = function (v) { return Math.round(v * 1e4) / 1e4; };
+		return src.replace(/viewBox\s*=\s*["'][^"']*["']/i,
+			'viewBox="' + f(x + ink.l * w) + ' ' + f(y + ink.t * h) + ' ' + f(fw * w) + ' ' + f(fh * h) + '"');
+	}
+
+	// Rasterize the SVG offscreen and scan alpha for the artwork's ink box as
+	// viewBox fractions {l,t,r,b}. Async via Image.onload; cb(null) on ANY failure
+	// (no viewBox, tainted canvas, decode error) so callers keep the old
+	// viewBox-sized behaviour. Fortinet-style SVGs ship without width/height attrs,
+	// so a pixel size is injected first — otherwise Chromium defaults to 300x150.
+	function measureInkBox(src, cb) {
+		// No Image/canvas support (jsdom harnesses, exotic webviews) → no ink info;
+		// callers keep the viewBox-sized carrier instead of crashing.
+		if (typeof Image === 'undefined' || typeof document.createElement !== 'function') { cb(null); return; }
+		var m = /viewBox\s*=\s*["']\s*([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s*["']/.exec(src);
+		if (!m) { cb(null); return; }
+		var vw = parseFloat(m[3]), vh = parseFloat(m[4]);
+		if (!(vw > 0 && vh > 0)) { cb(null); return; }
+		var scale = 256 / Math.max(vw, vh);
+		var meas = src.replace(/<svg([^>]*)>/i, function (all, attrs) {
+			return '<svg' + attrs
+				.replace(/\swidth\s*=\s*["'][^"']*["']/i, '')
+				.replace(/\sheight\s*=\s*["'][^"']*["']/i, '')
+				+ ' width="' + Math.max(1, Math.round(vw * scale)) + '" height="' + Math.max(1, Math.round(vh * scale)) + '">';
+		});
+		var img = new Image();
+		img.onload = function () {
+			try {
+				var w0 = img.naturalWidth || Math.round(vw * scale);
+				var h0 = img.naturalHeight || Math.round(vh * scale);
+				var cv = document.createElement('canvas');
+				cv.width = w0; cv.height = h0;
+				var ctx = cv.getContext('2d');
+				ctx.drawImage(img, 0, 0, w0, h0);
+				var data = ctx.getImageData(0, 0, w0, h0).data;
+				var minx = w0, miny = h0, maxx = -1, maxy = -1;
+				for (var y = 0; y < h0; y++) {
+					for (var x = 0; x < w0; x++) {
+						if (data[(y * w0 + x) * 4 + 3] > 10) {
+							if (x < minx) minx = x;
+							if (x > maxx) maxx = x;
+							if (y < miny) miny = y;
+							if (y > maxy) maxy = y;
+						}
+					}
+				}
+				if (maxx < 0) { cb(null); return; }
+				var r4 = function (v) { return Math.round(v * 1e4) / 1e4; };
+				cb({ l: r4(minx / w0), t: r4(miny / h0), r: r4((maxx + 1) / w0), b: r4((maxy + 1) / h0) });
+			} catch (e) { cb(null); }
+		};
+		img.onerror = function () { cb(null); };
+		img.src = svgDataUri(meas);
+	}
+
+	// Kick off an ink measurement for a node (idempotent per node id). On success
+	// the node gains imgInk and the canvas repaints with the tight carrier; on
+	// failure nothing changes (old viewBox-sized behaviour).
+	var inkPending = {};
+	function measureInkAsync(node, srcHint) {
+		if (!node || inkPending[node.id]) return;
+		var src = srcHint;
+		if (!src && node.imageId) {
+			var it = findImportedItem(node.imageId);
+			if (it && it.src) src = it.src;
+		}
+		if (!src) return;
+		inkPending[node.id] = true;
+		measureInkBox(src, function (ink) {
+			delete inkPending[node.id];
+			if (!ink) return;
+			var live = nodeById(node.id);
+			if (live && !live.imgInk) { live.imgInk = ink; render(); }
+		});
+	}
+
 	function findImportedItem(itemId) {
 		for (var i = 0; i < importedLibraries.length; i++) {
 			var lib = importedLibraries[i];
@@ -1014,6 +1116,9 @@
 				var hitItem = findImportedItem(hn.imageId);
 				if (hitItem && hitItem.src) hn.imgAspect = svgAspect(hitItem.src);
 			}
+			// Ink-box backfill for icons placed before imgInk existed (async; the
+			// repaint when it lands tightens the carrier so edges touch the glyph).
+			if (hn.type === 'image' && hn.imageId && !hn.imgInk) measureInkAsync(hn, null);
 		}
 		clearEl(nodeLayer);
 		model.nodes.forEach(function (n) { nodeLayer.appendChild(buildNodeG(n)); });
@@ -2822,6 +2927,7 @@
 		if (tool !== 'select') setTool('select');
 		selected = { kind: 'node', id: node.id };
 		render();
+		measureInkAsync(node, item.src);
 	}
 
 	function viewCenterCm() {
