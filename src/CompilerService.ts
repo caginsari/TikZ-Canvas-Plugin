@@ -220,6 +220,27 @@ export class CompilerService {
 		// Support diagnostics embedded in failure messages (screenshot = ground truth).
 		const diag = `\n[diag] work=${workDir} staged=[${assets.map((f) => `${path.basename(f.name)}:${f.data.length}B`).join(', ')}] bin=${this.binDir}`;
 
+		// Re-verify staged assets immediately before spawn. On managed machines EDR/
+		// AV can lock or quarantine a freshly-written file in the window between our
+		// write and XeTeX's read; naming it here beats an opaque TeX transcript line
+		// (renderNote's degrade-and-retry also keys off this message).
+		for (const f of assets) {
+			const dest = path.join(workDir, path.basename(f.name));
+			let ok = false;
+			try {
+				const st = fs.statSync(dest);
+				ok = st.isFile() && st.size > 0;
+			} catch {
+				ok = false;
+			}
+			if (!ok) {
+				throw new CompileError(
+					`TikZ Renderer: staged asset ${path.basename(f.name)} disappeared before compile (${dest}) — security software may have removed or locked it.`,
+					'io',
+				);
+			}
+		}
+
 		try {
 			await this.runTectonic(mainTex, workDir, headerLines, settings.timeoutSec);
 			const pdfPath = path.join(workDir, 'main.pdf');
@@ -241,6 +262,16 @@ export class CompilerService {
 			});
 			return { svgPath, pdfPath, logText: safeRead(path.join(workDir, 'main.log')), elapsedMs: Date.now() - start };
 		} catch (err) {
+			// Attach staging diagnostics to ANY compile error that lacks them (e.g. a
+			// non-zero Tectonic exit): the dialog screenshot is then ground truth —
+			// work dir, staged names+sizes, and whether the files were still on disk
+			// when we looked (AV/EDR quarantine shows up as MISSING).
+			if (err instanceof CompileError && !err.message.includes('[diag]')) {
+				const present = assets
+					.map((f) => `${path.basename(f.name)}:${fs.existsSync(path.join(workDir, f.name)) ? 'present' : 'MISSING'}`)
+					.join(' ');
+				err.message += diag + `\n[diag2] at-failure: ${present || '(no assets)'}`;
+			}
 			if (err instanceof ConvertError || err instanceof CompileError) throw err;
 			throw new CompileError(`TikZ Renderer: unexpected failure: ${(err as Error).message}${diag}`);
 		} finally {
