@@ -6,3 +6,5 @@ src/bin/
 .spike/
 *.log
 .npm-cache/
+probe/
+probe*.js

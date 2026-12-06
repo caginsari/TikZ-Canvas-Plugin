@@ -128,7 +128,9 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .toolbar .spacer, .spacer { flex:1 1 auto; }
 .tbtn { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border-radius:6px; background:var(--btn-bg); border:1px solid var(--btn-border); color:var(--btn-text); font-size:12.5px; white-space:nowrap; cursor:pointer; transition:background .1s ease,border-color .1s ease; }
 .tbtn:hover:not(.active):not(.primary):not(:disabled) { background:#343943; border-color:#454b55; }
-.tbtn.active { background:var(--accent-dim); border-color:#5a7cc0; color:#eaf1ff; }
+.tbtn.active { background:var(--accent-dim); border-color:#5a7cc0; color:#eaf1ff; box-shadow:inset 0 -2px 0 var(--accent); }
+/* Sticky active-tool underline (v0.3.10): the inset accent bar stays visible
+   even when the button loses hover, so the current tool is readable at a glance. */
 .tbtn.ghost { background:transparent; border-color:transparent; color:#c9cdd3; }
 .tbtn.ghost:hover:not(.active):not(:disabled) { background:var(--hover); border-color:var(--border); }
 .tbtn.primary { background:var(--accent); border-color:#8fb0ff; color:#10141c; font-weight:600; }
@@ -380,7 +382,7 @@ textarea.label-input { resize:none; line-height:1.4; font-family:inherit; white-
 #inspSnippet { width:calc(100% - 20px); margin:4px 10px; min-height:110px; resize:vertical; box-sizing:border-box; font-family:"Cascadia Code", Consolas, monospace; font-size:11px; line-height:1.45; padding:5px 7px; border:1px solid var(--btn-border); border-radius:5px; background:var(--code-bg); color:var(--text); }
 .insp-note { padding:0 12px; font-size:10px; color:var(--faint); font-style:italic; }
 .insp-actions { display:flex; gap:8px; padding:9px 10px; }
-.insp-actions button { border:1px solid var(--btn-border); background:var(--btn-bg); color:var(--btn-text); border-radius:6px; padding:4px 11px; cursor:pointer; font-size:12px; }
+.insp-actions button { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--btn-border); background:var(--btn-bg); color:var(--btn-text); border-radius:6px; padding:4px 11px; cursor:pointer; font-size:12px; }
 .insp-actions button:hover { border-color:var(--accent); }
 #inspDelete:hover { border-color:#ff8f85; color:#ff8f85; }
 
@@ -492,14 +494,14 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
     <!-- Tool buttons are built by canvasView.js from its TOOLS registry -->
     <span id="toolButtons"></span>
     <span class="sep"></span>
-    <button id="zoomFit" class="tbtn" title="Fit to window — or double-click the canvas background">⛶ Fit</button>
+    <button id="zoomFit" class="tbtn" title="Fit to window — or double-click the canvas background"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></span>Fit</button>
     <button id="zoom100" class="tbtn ghost" title="Zoom to 100%">100%</button>
     <button id="zoomOut" class="tbtn icon-only" title="Zoom out — or mouse wheel over the canvas">−</button>
     <span id="zoomPct" class="zoom-readout">100%</span>
     <button id="zoomIn" class="tbtn icon-only" title="Zoom in — or mouse wheel over the canvas">+</button>
     <span class="sep"></span>
-    <button id="undoBtn" class="tbtn" disabled title="Undo — Ctrl+Z">↶ Undo</button>
-    <button id="redoBtn" class="tbtn" disabled title="Redo — Ctrl+Shift+Z (or Ctrl+Y)">↷ Redo</button>
+    <button id="undoBtn" class="tbtn" disabled title="Undo — Ctrl+Z"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></span>Undo</button>
+    <button id="redoBtn" class="tbtn" disabled title="Redo — Ctrl+Shift+Z (or Ctrl+Y)"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg></span>Redo</button>
     <span class="sep"></span>
     <!-- Exports moved into File ▸ Export (phase 10); the buttons stay in the
          DOM (hidden) so the menu entries and tests drive the same handlers. -->
@@ -510,7 +512,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
     <button id="insertBtn" class="tbtn primary" hidden title="Insert the diagram as a tikz code block at the cursor (same as Apply & insert)">✓ Insert into note</button>
   </div>
   <div id="formatBar" class="toolbar">
-    <button id="styleToggleBtn" class="tbtn ghost icon-only" title="Show the style panel — switches the right panel to the Inspector tab">▤</button>
+    <button id="styleToggleBtn" class="tbtn ghost icon-only" title="Show the style panel — switches the right panel to the Inspector tab"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg></span></button>
     <span class="dd" title="Object style — not wired yet (mockup placeholder)"><select id="objStyleDd" disabled><option>Default Shape</option><option>Network Device</option><option>Basic Shape</option><option>Label</option></select></span>
     <span class="sep"></span>
     <span class="dd" title="Label font family — applies to the selected element"><select id="labelFontDd" style="max-width:130px"><option value="">Default font</option><option value="sffamily">Sans (sffamily)</option><option value="rmfamily">Serif (rmfamily)</option><option value="ttfamily">Mono (ttfamily)</option></select></span>
@@ -530,18 +532,18 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
     <button id="alignTopBtn" class="tbtn icon-only" title="Align the selected element to the top edge of the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 2h10M4 5v9M8 5v6M12 5v8"/></svg></button>
     <button id="alignMiddleVBtn" class="tbtn icon-only" title="Center the selected element vertically on the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8h10M4 2v12M8 4v8M12 3v10"/></svg></button>
     <span class="sep"></span>
-    <button id="bringFwdBtn" class="tbtn icon-only" title="Bring the selected element one step forward (draw on top)">↑</button>
-    <button id="sendBwdBtn" class="tbtn icon-only" title="Send the selected element one step backward">↓</button>
+    <button id="bringFwdBtn" class="tbtn icon-only" title="Bring the selected element one step forward (draw on top)"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></span></button>
+    <button id="sendBwdBtn" class="tbtn icon-only" title="Send the selected element one step backward"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M19 12l-7 7-7-7"/></svg></span></button>
     <span class="sep"></span>
     <span class="color-btn" title="Canvas background colour of this figure"><input type="color" id="bgColorInput" class="swatch-input" value="#191b1f"><span class="hex">Canvas</span></span>
-    <button id="bgDefaultBtn" class="tbtn ghost icon-only" title="Reset the canvas background to the figure default (clears the custom colour)">⟲</button>
+    <button id="bgDefaultBtn" class="tbtn ghost icon-only" title="Reset the canvas background to the figure default (clears the custom colour)"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></span></button>
     <span class="spacer"></span>
-    <button id="snapBtn" class="tbtn ghost active" title="Snap placements and drawn endpoints to the 0.25 cm grid — click to toggle">⊞ Snap</button>
-    <button id="gridBtn" class="tbtn ghost active" title="Show or hide the canvas grid">▦ Grid</button>
+    <button id="snapBtn" class="tbtn ghost active" title="Snap placements and drawn endpoints to the 0.25 cm grid — click to toggle"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4v8a7 7 0 0 0 14 0V4"/><path d="M5 9h4"/><path d="M15 9h4"/></svg></span>Snap</button>
+    <button id="gridBtn" class="tbtn ghost active" title="Show or hide the canvas grid"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/></svg></span>Grid</button>
   </div>
   <div id="main">
     <div id="leftPanel" class="panel">
-      <div class="panel-header"><span class="panel-title">Source</span><span><button id="srcCopyBtn" title="Copy the generated TikZ to the clipboard">⧉</button><button id="srcEditBtn" title="Edit the TikZ source — Ctrl+Enter applies, Esc cancels">✎ Edit</button><button class="panel-toggle" data-panel="leftPanel" title="Collapse / expand the Source panel">«</button></span></div>
+      <div class="panel-header"><span class="panel-title">Source</span><span><button id="srcCopyBtn" title="Copy the generated TikZ to the clipboard"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span></button><button id="srcEditBtn" title="Edit the TikZ source — Ctrl+Enter applies, Esc cancels"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></span>Edit</button><button class="panel-toggle" data-panel="leftPanel" title="Collapse / expand the Source panel">«</button></span></div>
       <div class="panel-body">
         <div id="sourceView"></div>
       </div>
@@ -615,51 +617,131 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
       <div class="help-body">
         <div class="help-article" id="help-getting-started">
           <h3>Getting started</h3>
-          <p>Pick an element from the <b>Library</b> (right panel) — click a card to place it at the canvas center, or drag it onto the canvas. Draw connectors and strokes with the toolbar tools. When you are done, press <b>✓ Apply &amp; insert</b> (top right) to write the diagram back into your note as a <b>tikz</b> code block.</p>
+          <p>The canvas turns mouse work into real TikZ code. The workflow is always the same four steps:</p>
+          <ul>
+            <li><b>1 · Place</b> — click a card in the <b>Library</b> (right panel) to drop it at the canvas centre, or drag it onto the canvas where you want it. Draw connectors and strokes with the toolbar tools.</li>
+            <li><b>2 · Style</b> — select an element and use the formatting row or the Inspector (fill, stroke, fonts, colours, size).</li>
+            <li><b>3 · Check the source</b> — the left panel shows the exact TikZ that will be written; it stays in sync with every change.</li>
+            <li><b>4 · Apply &amp; insert</b> — writes the diagram back into your note as a <b>tikz</b> code block at the cursor (or replaces the block this figure came from).</li>
+          </ul>
+          <p>After applying, run <b>Render TikZ</b> (toolbar or Tools menu) to compile every tikz block in the note into a picture. The first compile downloads the TeX package cache once; later renders are fast and skip unchanged blocks.</p>
         </div>
         <div class="help-article" id="help-canvas">
-          <h3>Canvas</h3>
+          <h3>Canvas &amp; tools</h3>
           <ul>
-            <li><b>Select</b> — click an element to select it; drag to move; drag the handles to resize, the round handle to rotate.</li>
-            <li><b>Rename</b> — <b>double-click an element</b> and type a new name; <kbd>Enter</kbd> applies, <kbd>Esc</kbd> cancels.</li>
-            <li><b>Duplicate</b> — <kbd>Ctrl</kbd>+<kbd>D</kbd>. <b>Delete</b> — <kbd>Del</kbd>/<kbd>Backspace</kbd>. Nudge with arrow keys (<kbd>Shift</kbd> = 10 px).</li>
-            <li><b>Zoom</b> — mouse wheel over the canvas, or the −/+/Fit/100% buttons. <b>Pan</b> — hold <kbd>Space</kbd> and drag, or drag with the middle mouse button.</li>
-            <li><b>Draw</b> — Line/Arrow/Curve: drag on the canvas; endpoints snap to element boundaries. Text: click, then type. Links: drag from a source element to a target.</li>
-            <li><b>Figure tabs</b> — double-click a tab to rename it (Enter applies, Esc cancels); <b>×</b> closes a tab after a confirmation. Renamed figures keep their name in the note.</li>
-            <li><b>⊞ Snap</b> — placements and drawn endpoints align to the 0.25 cm grid. <b>▦ Grid</b> — shows/hides the grid.</li>
+            <li><b>Select</b> — click an element to select it, drag to move. Eight handles resize (corners scale both axes), the round handle above rotates.</li>
+            <li><b>Multi-select</b> — Ctrl/Cmd+click adds or removes elements; move, align or delete the whole group together.</li>
+            <li><b>Drawing tools</b> — Line / Arrow / Curve: drag on empty canvas; endpoints snap to element boundaries. Link / eBGP: drag from a source element onto a target (or click both). Text and Equation: click, then type.</li>
+            <li><b>Keyboard</b> — every tool button shows its single-key shortcut in the tooltip (V, M, N, B, L, A, C, T, X). Arrow keys nudge the selection (Shift = bigger step).</li>
+            <li><b>View</b> — mouse wheel zooms around the cursor; hold <kbd>Space</kbd> or use the middle mouse button to pan; double-click empty canvas background fits everything; <b>Snap</b> locks placements to the 0.25 cm grid, <b>Grid</b> shows/hides the grid.</li>
+            <li><b>Delete tool</b> — click elements to remove them (selection + Del/Backspace also works).</li>
+          </ul>
+        </div>
+        <div class="help-article" id="help-figures">
+          <h3>Figure tabs</h3>
+          <p>A note can hold several diagrams. Each tikz block the canvas finds becomes a <b>figure tab</b>; the <b>+</b> button adds a new one (inserted as a fresh tikz block at the cursor when you Apply).</p>
+          <ul>
+            <li><b>Rename</b> — double-click a tab and type; Enter or clicking away commits, Esc cancels. The name is stored inside the figure's TikZ model comment, so it survives Apply → note → reopen.</li>
+            <li><b>Close</b> — the × on each tab asks for confirmation first (with an extra warning when the figure has changes that were never applied). Closing the active tab switches to its neighbour; the last remaining tab cannot be closed.</li>
+            <li><b>Apply semantics</b> — only figures you actually changed are rewritten; untouched blocks stay as they are. Each tab keeps its own undo history (200 steps) and its own zoom/pan position.</li>
+          </ul>
+        </div>
+        <div class="help-article" id="help-text">
+          <h3>Text, labels &amp; equations</h3>
+          <ul>
+            <li><b>Rename an element</b> — double-click it and type. For text boxes the editor grows with your lines.</li>
+            <li><b>Move while editing</b> — hold Alt and drag inside the open label box to reposition the element without closing the editor.</li>
+            <li><b>Wrapping</b> — a text box wraps at its <i>Text width</i>; drag its side handles to change the wrap width instead of stretching the font.</li>
+            <li><b>Equations</b> — the equation tool places a math label (<code>$$…$$</code>). The canvas previews it with KaTeX while you type; the note renders real LaTeX math after Apply + Render.</li>
+            <li><b>Typography</b> — font family, size, bold/italic, underline and text colour live in the formatting row and mirrored in the Inspector; they apply to whatever is selected.</li>
           </ul>
         </div>
         <div class="help-article" id="help-source">
           <h3>Source code panel</h3>
-          <p>The left panel shows the exact TikZ source that Apply will insert. It is <b>read-only</b> until you press the <b>✎</b> button in its header — then you can edit the code directly. <kbd>Ctrl</kbd>+<kbd>Enter</kbd> applies your edit back onto the canvas, <kbd>Esc</kbd> discards it. Hand-written TikZ must parse as canvas elements (shapes, links, text); anything the canvas cannot represent is kept verbatim on that element.</p>
+          <p>The left panel shows the exact TikZ source that Apply will insert, with line numbers and syntax colouring. It is <b>read-only</b> until you press <b>Edit</b>: then you can modify the code directly. <kbd>Ctrl</kbd>+<kbd>Enter</kbd> applies your edit back onto the canvas, <kbd>Esc</kbd> discards it.</p>
+          <p>Hand-written TikZ is parsed into canvas elements whenever it matches a known shape/link pattern; anything the canvas cannot represent is kept verbatim as that element's snippet and re-emitted unchanged on export.</p>
         </div>
         <div class="help-article" id="help-library">
           <h3>Library &amp; import</h3>
           <ul>
-            <li><b>Search</b> — the box above the cards filters both built-in and imported elements.</li>
-            <li><b>＋ Import</b> — import SVG files or a whole folder as a reusable library. Leave the name empty to file them under <b>Ungrouped</b>.</li>
-            <li><b>Sections</b> — click a section title to collapse/expand it. Imported libraries can be renamed with the <b>✎</b> next to their title (the Ungrouped bucket keeps its name).</li>
-            <li>Imported SVGs are placed as borderless icons on the canvas; the exported TikZ shows a labelled placeholder box for them (SVG cannot be embedded in TikZ).</li>
+            <li><b>Built-in sets</b> — Network (router, switch, firewall, server, host, cloud, box) and Basic shapes. Click a section title to collapse/expand it.</li>
+            <li><b>Search</b> — the box above the cards filters built-in and imported elements at once.</li>
+            <li><b>Import</b> — load SVG files or a whole folder as a named library. Libraries persist in the plugin's data directory, so they are there next time you open the canvas (on this machine).</li>
+            <li><b>Manage</b> — click an imported section title to collapse it; the pencil button renames the library.</li>
+            <li><b>Placement</b> — imported icons keep their own artwork colours (fill/stroke controls apply to built-in shapes, text and strokes). On a machine where an imported item is missing, the export draws a labelled dashed placeholder and a toast tells you which ids were unresolved.</li>
+          </ul>
+        </div>
+        <div class="help-article" id="help-format">
+          <h3>Formatting row</h3>
+          <p>All controls act on the current selection (or the canvas background, for the two right-most controls):</p>
+          <ul>
+            <li><b>B / I / U</b> — bold, italic and underline toggles for the selected label.</li>
+            <li><b>Text colour</b> — opens a palette with real colour chips (named TikZ colours); the swatch mirrors the selection.</li>
+            <li><b>Fill / stroke colour + stroke width</b> — shape bodies, text boxes and drawn strokes; edges use the stroke colour.</li>
+            <li><b>Align</b> — left/centre/right and top/middle/bottom against the visible canvas (works on multi-selections too).</li>
+            <li><b>Layer order</b> — bring forward / send backward to change draw order.</li>
+            <li><b>Canvas background</b> — colour picker plus a reset button; the export fills the diagram rectangle with it.</li>
+            <li>The panel button opens the Inspector tab, which mirrors every control above plus shape swap, inner sep and the raw snippet box.</li>
           </ul>
         </div>
         <div class="help-article" id="help-export">
           <h3>Export (File menu)</h3>
           <ul>
-            <li><b>TikZ</b> — copies the generated source to the clipboard; paste it into any TikZ renderer.</li>
-            <li><b>SVG / PNG</b> — compiles the current figure and saves a vector .svg or a 300 dpi .png into a folder you pick.</li>
+            <li><b>TikZ</b> — copies the generated source to the clipboard; paste it into any LaTeX document or TikZ renderer.</li>
+            <li><b>SVG</b> — compiles the current figure and saves a vector file into a folder you pick.</li>
+            <li><b>PNG</b> — same, as a 300 dpi raster image.</li>
+          </ul>
+          <p>Filenames follow <code>tikz-&lt;figure-label&gt;.svg|png</code>. Exports use the same compiler as the note render, so what you export is exactly what the note shows.</p>
+        </div>
+        <div class="help-article" id="help-render">
+          <h3>Rendering &amp; settings</h3>
+          <ul>
+            <li><b>Render TikZ</b> compiles every tikz block of the open note with a bundled Tectonic + MuPDF toolchain and replaces each block with its picture.</li>
+            <li><b>Caching</b> — blocks whose content (and compiler settings) did not change are skipped, so re-rendering a big note is cheap. The first compile downloads the TeX package cache and can take about a minute; a pre-warm runs shortly after Joplin starts.</li>
+            <li><b>Settings</b> (Tools → Options → TikZ Renderer): <i>Extra LaTeX packages</i> (one per line, e.g. pgfplots), <i>Fixed preamble</i> (raw lines before \begin{document}), <i>Compile timeout</i> in seconds.</li>
+            <li><b>Known gap</b> — shading features (\shade, colour gradients) are not supported by the bundled toolchain; the render toast tells you when a block used them.</li>
           </ul>
         </div>
-        <div class="help-article" id="help-format">
-          <h3>Formatting row</h3>
-          <p><b>B</b>/<b>I</b> toggle bold/italic on the selected element (mutually exclusive — the TikZ model stores one font weight). The <b>text color</b> chip sets the label color of the selection (named TikZ colors, same list as the Inspector). <b>▤</b> opens the Inspector tab; <b>▦ Grid</b> toggles the grid. The remaining controls (object style, font/size, underline, fill/stroke, alignment, layer order, canvas background) are placeholders for a future version.</p>
+        <div class="help-article" id="help-tips">
+          <h3>Tips &amp; tricks</h3>
+          <ul>
+            <li>Double-click empty canvas = fit to window. Wheel-zoom keeps the point under the cursor fixed.</li>
+            <li><kbd>Ctrl</kbd>+<kbd>D</kbd> duplicates with a small offset — handy for repeated devices; drag the copy straight into place.</li>
+            <li>Arrow keys nudge by one pixel, Shift+arrows by ten — precise alignment without touching the mouse.</li>
+            <li><kbd>Esc</kbd> always unwinds: menus → help → tab confirmations → colour popups → label editor → multi-selection → tool → selection.</li>
+            <li>Snap on + 0.25 cm grid gives clean, consistent spacing for network diagrams without measuring anything.</li>
+            <li>Rename your tabs (e.g. "Core", "Edge", "DC1") when a note holds several topologies — the names travel with the figure.</li>
+          </ul>
+        </div>
+        <div class="help-article" id="help-troubleshoot">
+          <h3>Troubleshooting</h3>
+          <ul>
+            <li><b>Compile errors</b> — the dialog quotes Tectonic's message plus the offending line of <i>your</i> TikZ block, so you can fix the source directly.</li>
+            <li><b>Debug log</b> — every compile and canvas action is appended to <code>debug.log</code> inside the plugin's data directory; its full path is printed in error dialogs.</li>
+            <li><b>"binaries are missing"</b> — the plugin needs a Tectonic + MuPDF pair matching your OS/architecture (win32-x64, linux-x64, darwin-arm64…). Install the platform-matched build or run the repo's <code>npm run download-binaries</code> before building.</li>
+            <li><b>First render is slow</b> — expected: Tectonic downloads its package cache once. Later renders reuse it.</li>
+            <li><b>Timeouts</b> — very large documents can exceed the default 60 s; raise <i>Compile timeout</i> in the settings.</li>
+            <li><b>Managed / locked-down machines</b> — binaries are copied into the plugin data directory on first use so renders keep working even when the install directory is read-only.</li>
+          </ul>
         </div>
         <div class="help-article" id="help-shortcuts">
           <h3>Keyboard shortcuts</h3>
+          <p><b>Tools (single key)</b></p>
           <ul>
-            <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> — undo / redo</li>
-            <li><kbd>Ctrl</kbd>+<kbd>D</kbd> — duplicate · <kbd>Del</kbd> — delete · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> — apply source edit</li>
-            <li><kbd>Esc</kbd> — cancel the current gesture / close menus &amp; dialogs</li>
-            <li><kbd>Space</kbd> + drag — pan · mouse wheel — zoom · arrows — nudge</li>
+            <li><kbd>V</kbd> Select · <kbd>M</kbd> Equation · <kbd>N</kbd> Link · <kbd>B</kbd> eBGP link</li>
+            <li><kbd>L</kbd> Line · <kbd>A</kbd> Arrow · <kbd>C</kbd> Curve · <kbd>T</kbd> Text · <kbd>X</kbd> Delete tool</li>
+          </ul>
+          <p><b>Editing</b></p>
+          <ul>
+            <li><kbd>Del</kbd>/<kbd>Backspace</kbd> delete selection · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> undo · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> redo (per figure)</li>
+            <li>Arrow keys nudge · <kbd>Shift</kbd>+arrows = bigger step</li>
+            <li><kbd>Enter</kbd> / double-click — rename element or tab · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> apply source edit</li>
+          </ul>
+          <p><b>View &amp; gestures</b></p>
+          <ul>
+            <li><kbd>Space</kbd>+drag or middle-drag — pan · mouse wheel — zoom · double-click background — fit</li>
+            <li><kbd>Esc</kbd> — cancel the current gesture / close menus, help and dialogs</li>
           </ul>
         </div>
       </div>

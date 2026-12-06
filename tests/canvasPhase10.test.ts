@@ -141,7 +141,7 @@ describe('phase 10 (library search, menus, help, apply/cancel)', () => {
 
 		fire(registry['menuHelp'] as El, 'click', {});
 		const entries = (registry['menuLayer'] as El).children.filter((c: El) => c._classes.has('menu-entry'));
-		expect(entries.length).toBe(7);
+		expect(entries.length).toBe(12); // v0.3.10: 5 new help articles
 		fire(entries[0], 'click', {}); // Getting started
 		expect(helpOverlay.hidden).toBe(false);
 

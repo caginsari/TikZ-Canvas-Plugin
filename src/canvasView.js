@@ -1782,8 +1782,8 @@
 			'<textarea id="inspSnippet" spellcheck="false"></textarea>' +
 			(n.snippet ? '<div class="insp-note">custom snippet — the canvas shows the standard glyph, the export uses your code verbatim</div>' : '') +
 			'<div class="insp-actions">' +
-				'<button id="inspDelete" title="Delete this element">🗑 Delete</button>' +
-				'<button id="inspDuplicate" title="Duplicate this element">⧉ Duplicate</button>' +
+				'<button id="inspDelete" title="Delete this element · Del"><span class="tbtn-ic">' + IC + '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></span>Delete</button>' +
+				'<button id="inspDuplicate" title="Duplicate this element · Ctrl+D"><span class="tbtn-ic">' + IC + '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>Duplicate</button>' +
 			'</div>';
 		document.getElementById('inspSnippet').value = tikzGen.nodeSnippet(n);
 		wireInspector(n);
@@ -1998,16 +1998,19 @@
 	// up the button's text colour for free.
 	var IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">';
 	var TOOLS = [
-		{ id: 'select', icon: IC + '<path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>', label: 'Select', section: 'select', title: 'Select / move — Esc deselects' },
-		{ id: 'equation', icon: IC + '<path d="M18 4H6l7 8-7 8h12"/></svg>', label: 'Equation', section: 'select', title: 'Place a LaTeX math equation — click the canvas, then type TeX between the $$ markers · the note render shows the real math' },
-		{ id: 'edge', icon: IC + '<path d="M10 13a5 5 0 0 0 7.54-.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>', label: 'Link', section: 'link', title: 'Solid link — drag from a source node to a target (or click both)' },
-		{ id: 'edgeDashed', icon: IC + '<path d="M3 12c2-3.5 4-3.5 6 0s4 3.5 6 0 4-3.5 6 0"/></svg>', label: 'eBGP', section: 'link', title: 'Dashed BGP link — drag from a source node to a target' },
-		{ id: 'line', icon: IC + '<path d="M5 19L19 5"/></svg>', label: 'Line', section: 'draw', title: 'Draw a straight line — drag on the canvas, release commits · endpoints snap to nodes' },
-		{ id: 'arrow', icon: IC + '<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>', label: 'Arrow', section: 'draw', title: 'Draw an arrow — drag from tail to head · endpoints snap to nodes' },
-		{ id: 'curve', icon: IC + '<path d="M4 18Q12 4 20 18"/></svg>', label: 'Curve', section: 'draw', title: 'Draw a Bézier curve — drag from start to end (auto bend) · endpoints snap to nodes' },
-		{ id: 'text', icon: IC + '<path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/></svg>', label: 'Text', section: 'draw', title: 'Place free text — click on the canvas, then type' },
-		{ id: 'delete', icon: IC + '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>', label: 'Delete', section: 'edit', title: 'Delete a node or edge — Del/Backspace deletes the selection' },
+		{ id: 'select', key: 'v', icon: IC + '<path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>', label: 'Select', section: 'select', title: 'Select / move — Esc deselects' },
+		{ id: 'equation', key: 'm', icon: IC + '<path d="M18 4H6l7 8-7 8h12"/></svg>', label: 'Equation', section: 'select', title: 'Place a LaTeX math equation — click the canvas, then type TeX between the $$ markers · the note render shows the real math' },
+		{ id: 'edge', key: 'n', icon: IC + '<path d="M10 13a5 5 0 0 0 7.54-.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>', label: 'Link', section: 'link', title: 'Solid link — drag from a source node to a target (or click both)' },
+		{ id: 'edgeDashed', key: 'b', icon: IC + '<path d="M3 12c2-3.5 4-3.5 6 0s4 3.5 6 0 4-3.5 6 0"/></svg>', label: 'eBGP', section: 'link', title: 'Dashed BGP link — drag from a source node to a target' },
+		{ id: 'line', key: 'l', icon: IC + '<path d="M5 19L19 5"/></svg>', label: 'Line', section: 'draw', title: 'Draw a straight line — drag on the canvas, release commits · endpoints snap to nodes' },
+		{ id: 'arrow', key: 'a', icon: IC + '<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>', label: 'Arrow', section: 'draw', title: 'Draw an arrow — drag from tail to head · endpoints snap to nodes' },
+		{ id: 'curve', key: 'c', icon: IC + '<path d="M4 18Q12 4 20 18"/></svg>', label: 'Curve', section: 'draw', title: 'Draw a Bézier curve — drag from start to end (auto bend) · endpoints snap to nodes' },
+		{ id: 'text', key: 't', icon: IC + '<path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/></svg>', label: 'Text', section: 'draw', title: 'Place free text — click on the canvas, then type' },
+		{ id: 'delete', key: 'x', icon: IC + '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>', label: 'Delete', section: 'edit', title: 'Delete a node or edge — Del/Backspace deletes the selection' },
 	];
+	// Single-key tool activation (v0.3.10): lowercase key → tool id. Only plain
+	// keys qualify — Ctrl/Cmd/Alt combos keep their existing meanings.
+	var TOOL_KEYS = { v: 'select', m: 'equation', n: 'edge', b: 'edgeDashed', l: 'line', a: 'arrow', c: 'curve', t: 'text', x: 'delete' };
 
 	function buildToolbar() {
 		var tb = document.getElementById('toolButtons');
@@ -2024,7 +2027,8 @@
 			b.className = 'tbtn';
 			b.id = 'tool-' + t.id; // menus/tests drive tools by id
 			b.dataset.tool = t.id;
-			b.title = t.title;
+			// Shortcut hint in the tooltip (v0.3.10) — same keys as TOOL_KEYS below.
+			b.title = t.title + (t.key ? ' · ' + t.key.toUpperCase() : '');
 			var icWrap = document.createElement('span');
 			icWrap.className = 'tbtn-ic';
 			icWrap.innerHTML = t.icon; // real DOM parses the SVG; harness stores it
@@ -3011,11 +3015,16 @@
 		],
 		help: [
 			{ label: 'Getting started', act: function () { openHelpAt('help-getting-started'); } },
-			{ label: 'Canvas', act: function () { openHelpAt('help-canvas'); } },
+			{ label: 'Canvas & tools', act: function () { openHelpAt('help-canvas'); } },
+			{ label: 'Figure tabs', act: function () { openHelpAt('help-figures'); } },
+			{ label: 'Text, labels & equations', act: function () { openHelpAt('help-text'); } },
 			{ label: 'Source code panel', act: function () { openHelpAt('help-source'); } },
 			{ label: 'Library & import', act: function () { openHelpAt('help-library'); } },
-			{ label: 'Export', act: function () { openHelpAt('help-export'); } },
 			{ label: 'Formatting row', act: function () { openHelpAt('help-format'); } },
+			{ label: 'Export', act: function () { openHelpAt('help-export'); } },
+			{ label: 'Rendering & settings', act: function () { openHelpAt('help-render'); } },
+			{ label: 'Tips & tricks', act: function () { openHelpAt('help-tips'); } },
+			{ label: 'Troubleshooting', act: function () { openHelpAt('help-troubleshoot'); } },
 			{ label: 'Keyboard shortcuts', act: function () { openHelpAt('help-shortcuts'); } },
 		],
 	};
@@ -3834,6 +3843,13 @@
 		// inputs, snippet textarea, source editor).
 		var typing = labelEditor || (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'));
 		if (typing) return;
+
+		// Single-key tool activation (v0.3.10) — the hints shown in each tool
+		// button's tooltip and in Help ▸ Keyboard shortcuts.
+		if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+			var tk = TOOL_KEYS[String(ev.key || '').toLowerCase()];
+			if (tk) { ev.preventDefault(); setTool(tk); return; }
+		}
 
 		// Ctrl/Cmd+D: duplicate the selected node with a small offset.
 		if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'd' || ev.key === 'D')) {
