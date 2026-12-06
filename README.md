@@ -22,6 +22,11 @@ Joplin ≥ 3.7 and the **Markdown (CodeMirror 6) editor** — the default.
    and pick the downloaded `.jpl`.
 3. Restart Joplin.
 
+Supported builds: `linux-x64`, `win32-x64`, `darwin-arm64` (Apple Silicon).
+Intel Macs are not offered: GitHub retired the x64 macOS CI runners and we do
+not cross-compile MuPDF for them. The first render needs internet once, while
+Tectonic fetches its resource bundle; later renders work offline.
+
 ## Usage
 
 Write a TikZ block anywhere in a note:

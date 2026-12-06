@@ -3,6 +3,10 @@
 # pushed. Users install the .jpl matching their OS/arch.
 #
 # Toolchain pins live in build/checksums.json; everything here reads them.
+# Release notes: put a file named after the tag (e.g. v0.3.0.md) at the repo
+# root; the release job uses it as the body. Archives are renamed per platform
+# after `npm run dist` because every leg produces identical manifest-derived
+# filenames and the release job would otherwise overwrite all but one.
 
 name: release
 
@@ -22,9 +26,11 @@ jobs:
             platform: linux-x64
           - os: windows-latest
             platform: win32-x64
-          - os: macos-13
-            platform: darwin-x64
-          - os: macos-14
+          # No darwin-x64 leg: GitHub retired the x64 macOS runner images
+          # (macos-13 on 2025-12-04, macos-14 on 2026-11-02); only arm64
+          # images remain. Cross-compiling MuPDF for x86_64 on an arm64 runner
+          # is out of scope, so Intel Macs are not offered in releases.
+          - os: macos-15
             platform: darwin-arm64
     runs-on: ${{ matrix.os }}
     steps:
@@ -54,11 +60,31 @@ jobs:
         shell: powershell
         run: .\build\build-mutool.ps1
 
+      # Catches missing binaries, wrong arch and (on Windows) unresolved VC++
+      # runtime DLLs early: a dynamic-CRT tectonic.exe fails to start on a
+      # clean runner image with 0xc0000135 instead of printing its version.
+      - name: Smoke-test bundled toolchain
+        shell: bash
+        run: |
+          EXE=""
+          if [ "${{ matrix.platform }}" = "win32-x64" ]; then EXE=".exe"; fi
+          "./src/bin/${{ matrix.platform }}/tectonic$EXE" --version
+          "./src/bin/${{ matrix.platform }}/mutool$EXE" -v
+
       - name: Run unit tests
         run: npm test
 
       - name: Build plugin archive
         run: npm run dist
+
+      - name: Rename archive per platform
+        shell: bash
+        run: |
+          # Renaming does not change bytes, so the info JSON's _publish_hash
+          # (sha256 over the archive contents) stays valid.
+          cd publish
+          mv com.cagin.joplin-tikz.jpl "joplin-tikz-${{ matrix.platform }}.jpl"
+          mv com.cagin.joplin-tikz.json "joplin-tikz-${{ matrix.platform }}.json"
 
       - name: Upload .jpl artifact
         uses: actions/upload-artifact@v4
@@ -95,4 +121,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: release/*
-          generate_release_notes: true
+          body_path: ${{ github.ref_name }}.md
