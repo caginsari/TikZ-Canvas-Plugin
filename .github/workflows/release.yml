@@ -152,8 +152,29 @@ jobs:
           find artifacts -name '*.json' -exec cp {} release/ \;
           ls -la release/
 
-      - name: Create GitHub Release
+      # This job has no checkout (the repo is SHA-256 object format, which
+      # actions/checkout cannot handle), so fetch the notes file over raw HTTPS.
+      - name: Prepare release notes
+        id: notes
+        shell: bash
+        run: |
+          if curl -sfL -o "$GITHUB_REF_NAME.md" \
+            "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}/$GITHUB_REF_NAME.md"; then
+            echo "has=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::no $GITHUB_REF_NAME.md at repo root; using auto-generated notes"
+          fi
+
+      - name: Create GitHub Release (with notes file)
+        if: steps.notes.outputs.has == '1'
         uses: softprops/action-gh-release@v2
         with:
           files: release/*
           body_path: ${{ github.ref_name }}.md
+
+      - name: Create GitHub Release (auto notes fallback)
+        if: steps.notes.outputs.has != '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true
