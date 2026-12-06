@@ -10,6 +10,7 @@ import {
 	CANVAS_MODEL_PREFIX,
 	curveControls,
 	CANVAS_LIBRARY,
+	imageBoxMm,
 	canvasType,
 	CanvasModel,
 	CanvasNode,
@@ -483,5 +484,27 @@ describe('style overrides export', () => {
 		const arrowDraw = out.split('\n').find((l) => l.indexOf('line width=3pt') !== -1) || '';
 		expect(lineDraw).not.toContain('fill=');
 		expect(arrowDraw).not.toContain('fill=');
+	});
+	// Pic style-override variants: the default pics stay byte-identical and an
+	// extra .pic def bakes the colours in (verified against bundled Tectonic).
+	it('pic variants bake fill/stroke/width into extra .pic defs', () => {
+		const out = generateTikz({ nodes: [{ id: 'r1', type: 'router', x: 0, y: 0, label: 'R', fillColor: '#cc0000' }], edges: [] });
+		expect(out).toContain('routerv_tkcc0000_def_w0/.pic={');
+		expect(out).toContain('\\fill[tkcc0000] (-5mm,1mm)');
+		expect(out).toContain('\\pic at (0,0) {routerv_tkcc0000_def_w0};');
+		expect(out).toContain('router/.pic={'); // defaults still defined for unstyled nodes
+	});
+	it('edge colour + width reach the \\draw options', () => {
+		const out = generateTikz({ nodes: [], edges: [{ from: 'a', to: 'b', color: '#ff0000', width: 3 }] });
+		expect(out).toContain('\\definecolor{tkff0000}{HTML}{FF0000}');
+		expect(out).toContain('\\draw[link, draw=tkff0000, line width=3pt] (a) -- (b);');
+	});
+	it('imageBoxMm shrinks the carrier to the visible glyph', () => {
+		const sq = imageBoxMm({ id: 'i', type: 'image', x: 0, y: 0, label: '', imgAspect: 1 });
+		expect(sq.w).toBeCloseTo(15); expect(sq.h).toBeCloseTo(15); // height-bound in 24×15
+		const wide = imageBoxMm({ id: 'i', type: 'image', x: 0, y: 0, label: '', imgAspect: 2 });
+		expect(wide.w).toBeCloseTo(24); expect(wide.h).toBeCloseTo(12); // width-bound
+		const none = imageBoxMm({ id: 'i', type: 'image', x: 0, y: 0, label: '' });
+		expect(none.w).toBe(24); expect(none.h).toBe(15); // no aspect → old behaviour
 	});
 });

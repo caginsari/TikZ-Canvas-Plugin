@@ -16,10 +16,11 @@ default library categories collapsible.
   export `\fill[tk…]` replacing the hardcoded white rectangle.
 - **Library categories collapse** (Network / Basic) like the imported sections —
   title click toggles, session-only state; new static categories inherit it.
-- **Scope limit (deliberate)**: fill/stroke/width compile only for rect/circle/
-  diamond. Network icons export as `\pic` with fixed Cisco colours; recolouring
-  their canvas bodies would disagree with the note, so they stay untouched and
-  the status bar says why.
+- **Pic recolouring — DONE** (superseded the old scope limit): styled network
+  icons emit an extra variant `.pic` def with the colours baked in
+  (`routerv_tkcc0000_def_w0/.pic={…}`); default pics stay byte-identical.
+  Verified against the bundled Tectonic. Canvas paints `.glyph-silhouette`
+  inline to match. Only imported raster icons keep their artwork colours.
 
 ## Object Style dropdown (`objStyleDd`) — plan
 
@@ -65,11 +66,10 @@ dynamically added section must re-bind after render.
 
 ## Known limitations / follow-ups
 
-- **Pic recolouring**: network icons keep fixed colours in exports. Real fix =
-  redraw pics to inherit the current colour (scope `color=`), then extend the
-  canvas override + export opts to them.
-- **Stroke colours for edges** (`\draw[link]`): not wired yet — same definecolor
-  machinery would apply; needs an edge-level field + format-row target.
+- ~~Pic recolouring~~ — done via variant `.pic` defs (see above).
+- ~~Edge stroke colours/widths~~ — done: `CanvasEdge.color/.width` →
+  `\draw[link, draw=tk…, line width=…pt]`; canvas paints `.edge-line` inline;
+  format row targets the selected edge.
 - **Inspector fields** for fill/stroke/width: format row covers it today; adding
   them to the style section is cosmetic parity work.
 - Background is per-figure and survives undo (model snapshot) but the picker only

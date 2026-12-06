@@ -69,6 +69,10 @@ export interface CanvasNode {
 	strokeColor?: string;
 	/** Outline width in pt (TikZ `line width`); absent = the type's default. */
 	lineWidth?: number;
+	/** Intrinsic width/height of an imported SVG (viewBox ratio) — image nodes
+	    only. Lets canvas and export shrink the carrier box to the VISIBLE glyph
+	    so edge clipping lands on the artwork, not an oversized rectangle. */
+	imgAspect?: number;
 }
 
 export interface CanvasEdge {
@@ -76,6 +80,10 @@ export interface CanvasEdge {
 	to: string;
 	label?: string;
 	dashed?: boolean;
+	/** Stroke colour (CSS hex) — the link's \draw option. */
+	color?: string;
+	/** Stroke width in pt — overrides `link/.style={thick}`. */
+	width?: number;
 }
 
 export interface CanvasModel {
@@ -198,6 +206,95 @@ const STYLE_HEADER = String.raw`\begin{tikzpicture}[
 
 /** Libraries the canvas styles rely on (diamond + cloud node shapes). */
 const LIBRARY_HEADER = '\\usetikzlibrary{shapes.geometric,shapes.symbols}';
+
+/**
+ * Pic style-override variants (user report: "stroke colour/width do nothing"
+ * on network icons). The default pics in STYLE_HEADER stay byte-identical;
+ * when a node carries fill/stroke/lineWidth we emit an EXTRA pic definition
+ * with the colours baked in and reference that instead. Path data mirrors
+ * STYLE_HEADER — keep the two in sync (a unit test pins the defaults).
+ */
+interface PicSpec {
+	kind: 'fillbody' | 'borderbody' | 'nodeshape';
+	faces?: string[];          // fillbody: silhouette faces, filled by default
+	path?: string;             // borderbody: outlined rectangle path
+	details?: string[];        // detail marks (white arrows etc.), verbatim
+}
+const PIC_SPEC: Partial<Record<CanvasNodeType, PicSpec>> = {
+	router: { kind: 'fillbody', faces: ['(-5mm,1mm) -- (-5mm,-1mm) arc (180:360:5mm and 2mm) -- (5mm,1mm) arc (0:180:5mm and 2mm) -- cycle'], details: ['\\draw[white, ->] (-0.8mm,2.1mm) -- (-3.6mm,2.1mm);', '\\draw[white, ->] (0.8mm,2.1mm) -- (3.6mm,2.1mm);', '\\draw[white, ->] (-3.6mm,0.6mm) -- (-0.8mm,0.6mm);', '\\draw[white, ->] (3.6mm,0.6mm) -- (-0.8mm,0.6mm);'] },
+	switch: { kind: 'fillbody', faces: ['(-5mm,-2.5mm) rectangle (5mm,2.5mm)'], details: ['\\draw[white, ->] (-4mm,1.2mm) -- (-0.8mm,1.2mm);', '\\draw[white, ->] (0.8mm,1.2mm) -- (4mm,1.2mm);', '\\draw[white, ->] (4mm,-1.2mm) -- (0.8mm,-1.2mm);', '\\draw[white, ->] (-0.8mm,-1.2mm) -- (-4mm,-1.2mm);'] },
+	firewall: { kind: 'borderbody', path: '(-3.5mm,-5mm) rectangle (3.5mm,5mm)', details: ['\\draw (-3.5mm,-2.5mm) -- (3.5mm,-2.5mm);', '\\draw (-3.5mm,0mm) -- (3.5mm,0mm);', '\\draw (-3.5mm,2.5mm) -- (3.5mm,2.5mm);', '\\draw (0mm,2.5mm) -- (0mm,5mm);', '\\draw (-1.75mm,0mm) -- (-1.75mm,2.5mm);', '\\draw (1.75mm,0mm) -- (1.75mm,2.5mm);', '\\draw (0mm,-2.5mm) -- (0mm,0mm);', '\\draw (-1.75mm,-5mm) -- (-1.75mm,-2.5mm);', '\\draw (1.75mm,-5mm) -- (1.75mm,-2.5mm);'] },
+	server: { kind: 'fillbody', faces: ['(-2.5mm,-5mm) rectangle (2.5mm,5mm)', '(-2.5mm,5mm) -- (-1.2mm,6.6mm) -- (3.8mm,6.6mm) -- (2.5mm,5mm) -- cycle', '(2.5mm,5mm) -- (3.8mm,6.6mm) -- (3.8mm,-3.4mm) -- (2.5mm,-5mm) -- cycle'], details: ['\\draw[white] (-1.5mm,2.5mm) -- (1.5mm,2.5mm);', '\\draw[white] (-1.5mm,1mm) -- (1.5mm,1mm);', '\\draw[white] (-1.5mm,-0.5mm) -- (1.5mm,-0.5mm);', '\\fill[white] (0mm,-2.5mm) circle (0.4mm);'] },
+	host: { kind: 'fillbody', faces: ['(-4mm,-2.5mm) rectangle (4mm,2.5mm)', '(-4mm,2.5mm) -- (-2mm,4.5mm) -- (6mm,4.5mm) -- (4mm,2.5mm) -- cycle', '(4mm,2.5mm) -- (6mm,4.5mm) -- (6mm,-0.5mm) -- (4mm,-2.5mm) -- cycle'], details: ['\\draw[white] (-3mm,1.2mm) -- (3mm,1.2mm);', '\\draw[white] (-3mm,-0.2mm) -- (3mm,-0.2mm);'] },
+	cloud: { kind: 'nodeshape' },
+	box: { kind: 'borderbody', path: '(-5mm,-3mm) rectangle (5mm,3mm)' },
+};
+
+function hasStyleOverrides(node: CanvasNode): boolean {
+	return !!(node.fillColor || node.strokeColor || node.lineWidth !== undefined);
+}
+
+/** Deterministic variant pic name from a node's override trio. */
+export function picVariantName(type: string, fill?: string, stroke?: string, lw?: number): string {
+	const f = HEX_RE.test(fill || '') ? customColorName(fill!) : 'def';
+	const st = HEX_RE.test(stroke || '') ? customColorName(stroke!) : 'def';
+	const w = lw !== undefined ? 'l' + String(round2(lw)).replace('.', '_') : 'w0';
+	return `${type}v_${f}_${st}_${w}`;
+}
+
+/** One variant pic definition, indented for the STYLE_HEADER [ ... ] list. */
+function variantPicDef(name: string, node: CanvasNode): string {
+	const spec = PIC_SPEC[node.type];
+	if (!spec) return '';
+	const fC = HEX_RE.test(node.fillColor || '') ? customColorName(node.fillColor!) : null;
+	const sC = HEX_RE.test(node.strokeColor || '') ? customColorName(node.strokeColor!) : null;
+	const lwOpt = node.lineWidth !== undefined ? `line width=${round2(node.lineWidth)}pt` : null;
+	const body: string[] = [];
+	if (spec.kind === 'fillbody') {
+		(spec.faces || []).forEach((f) => body.push(`\\fill${fC ? '[' + fC + ']' : ''} ${f};`));
+		if (sC || lwOpt) {
+			(spec.faces || []).forEach((f) => body.push(`\\draw[${[sC, lwOpt].filter(Boolean).join(', ')}] ${f};`));
+		}
+		(spec.details || []).forEach((d) => body.push(d));
+	} else if (spec.kind === 'borderbody') {
+		const opts: string[] = [];
+		if (sC) opts.push(sC);
+		if (lwOpt) opts.push(lwOpt); else opts.push('thick');
+		opts.push(`fill=${fC || 'white'}`);
+		body.push(`\\draw[${opts.join(', ')}] ${spec.path};`);
+		(spec.details || []).forEach((d) => body.push(d));
+	} else {
+		// nodeshape (cloud): \node[cloud, draw, ...] — colours as node options.
+		const o = ['cloud'];
+		o.push(sC ? `draw=${sC}` : 'draw');
+		if (lwOpt) o.push(lwOpt);
+		if (fC) o.push(`fill=${fC}`);
+		o.push('minimum width=20mm', 'minimum height=12mm', 'cloud puffs=10');
+		body.push(`\\node[${o.join(', ')}] {};`);
+	}
+	return `  ${name}/.pic={\n    ${body.join('\n    ')}\n  },`;
+}
+
+/** All variant pic defs the model needs (deduped, deterministic order). */
+export function collectPicVariants(model: CanvasModel): string[] {
+	const seen: Record<string, true> = {};
+	const defs: string[] = [];
+	for (const n of model.nodes) {
+		if (!ICON_PICS[n.type] || !hasStyleOverrides(n)) continue;
+		const name = picVariantName(n.type, n.fillColor, n.strokeColor, n.lineWidth);
+		if (seen[name]) continue;
+		seen[name] = true;
+		defs.push(variantPicDef(name, n));
+	}
+	return defs.filter(Boolean);
+}
+
+/** STYLE_HEADER with variant pic defs spliced in before the shape styles. */
+export function buildStyleHeader(variants: string[]): string {
+	if (!variants.length) return STYLE_HEADER;
+	const i = STYLE_HEADER.indexOf('  brect/.style=');
+	return STYLE_HEADER.slice(0, i) + variants.join('\n') + '\n' + STYLE_HEADER.slice(i);
+}
 
 /** Scale/rotation defaults for a node (fields optional for older v1 models). */
 function nodeTransform(node: CanvasNode): { sx: number; sy: number; rot: number } {
@@ -400,7 +497,7 @@ export function nodeSnippet(node: CanvasNode): string {
 			// transform shape: the invisible carrier must follow the scale so
 			// edge endpoints keep clipping to the glyph's visual boundary.
 			`\\node[transform shape, ${carrierOpts.join(', ')}] (${node.id}) at (0,0) {};`,
-			`\\pic at (0,0) {${icon.pic}};`,
+			`\\pic at (0,0) {${hasStyleOverrides(node) ? picVariantName(node.type, node.fillColor, node.strokeColor, node.lineWidth) : icon.pic}};`,
 			`\\node[${labelTextOptions(node).join(', ')}] at (0,${icon.labelYmm}mm) {${label}};`,
 		].join('\n');
 	}
@@ -475,7 +572,16 @@ function imageLabel(node: CanvasNode): string {
 
 /** Default carrier box (mm) for an imported icon when the Inspector didn't override it. */
 export function imageBoxMm(node: CanvasNode): { w: number; h: number } {
-	return { w: node.minW !== undefined ? node.minW : 24, h: node.minH !== undefined ? node.minH : 15 };
+	const bw = node.minW !== undefined ? node.minW : 24;
+	const bh = node.minH !== undefined ? node.minH : 15;
+	// Imported icons letterbox inside the carrier box (preserveAspectRatio
+	// meet). When the SVG aspect is known, shrink the box to the VISIBLE glyph
+	// size so TikZ edge clipping lands on the artwork instead of an oversized
+	// invisible rectangle — the canvas view mirrors this exact computation.
+	const a = node.imgAspect;
+	if (!a || a <= 0) return { w: bw, h: bh };
+	if (bw / bh > a) return { w: bh * a, h: bh };
+	return { w: bw, h: bw / a };
 }
 
 /**
@@ -511,7 +617,7 @@ export function imagePlaceholderSnippet(node: CanvasNode): string {
 }
 
 export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string[]): string {
-	const lines: string[] = [LIBRARY_HEADER, STYLE_HEADER];
+	const lines: string[] = [LIBRARY_HEADER, buildStyleHeader(collectPicVariants(model))];
 
 	// Custom colors (background / fill / stroke hexes) become named TikZ colors
 	// right after the headers — xcolor ships with TikZ, so \definecolor always
@@ -522,6 +628,9 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 	model.nodes.forEach((n) => {
 		if (HEX_RE.test(n.fillColor || '')) customHexes.push(n.fillColor!);
 		if (HEX_RE.test(n.strokeColor || '')) customHexes.push(n.strokeColor!);
+	});
+	model.edges.forEach((e) => {
+		if (HEX_RE.test(e.color || '')) customHexes.push(e.color!);
 	});
 	const seenNames: string[] = [];
 	customHexes.forEach((hex) => {
@@ -558,7 +667,9 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 	}
 
 	for (const edge of model.edges) {
-		const style = edge.dashed ? 'link, dashed' : 'link';
+		let style = edge.dashed ? 'link, dashed' : 'link';
+		if (HEX_RE.test(edge.color || '')) style += `, draw=${customColorName(edge.color!)}`;
+		if (edge.width !== undefined) style += `, line width=${round2(edge.width)}pt`;
 		const labelPart = edge.label
 			? ` node[midway, above, font=\\scriptsize] {${escapeLatex(edge.label)}}`
 			: '';

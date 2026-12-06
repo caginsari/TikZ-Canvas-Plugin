@@ -22,7 +22,7 @@ const MODEL = {
     { id: 'n3', type: 'text',   x: 5, y: 1.5, label: 'hello world', minW: 40, minH: 30 },
     { id: 'n4', type: 'arrow',  x: 8, y: 1.5, label: '' },
   ],
-  edges: [],
+  edges: [{ from: 'n1', to: 'n2' }],
 };
 const INIT = { figures: [{ model: MODEL, dirty: false }], active: 0, isNew: false, hadModel: true, build: 'probe20' };
 
@@ -170,14 +170,34 @@ async function main() {
         })()`);
         check('rect label colour paints (computed)', cs === 'rgb(224, 82, 82)', 'computed=' + cs);
 
-        // ---- ROUTER: fill is a deliberate no-op, but feedback must exist ----
+        // ---- ROUTER (pic): fill/stroke now paint the silhouette via variants ----
         p = await nodePos('n2'); await click(p.x, p.y);
-        const beforeRouter = await bodyStyle('n2', '.glyph-body', 'fill');
         await setAndFire(`var i=document.getElementById('fillColorInput'); i.value='#ff00ff'; i.dispatchEvent(new Event('change',{bubbles:true}));`);
-        const afterRouter = await bodyStyle('n2', '.glyph-body', 'fill');
-        const hint = await ev(`(document.getElementById('stHint')||{}).textContent||''`);
-        check('router fill unchanged (by design)', beforeRouter === afterRouter, beforeRouter + ' -> ' + afterRouter);
-        check('router fill shows explanatory hint', /rect|circle|diamond|Cisco/i.test(hint), 'hint="' + hint.slice(0, 90) + '"');
+        cs = await bodyStyle('n2', '.glyph-silhouette', 'fill');
+        m = await model();
+        check('router fill paints silhouette (computed)', cs === 'rgb(255, 0, 255)', 'computed=' + cs);
+        check('router fill in model', m.nodes.find((x) => x.id === 'n2').fillColor === '#ff00ff', '');
+        await setAndFire(`var i=document.getElementById('strokeColorInput'); i.value='#00ff88'; i.dispatchEvent(new Event('change',{bubbles:true}));`);
+        cs = await bodyStyle('n2', '.glyph-silhouette', 'stroke');
+        check('router stroke paints silhouette (computed)', cs === 'rgb(0, 255, 136)', 'computed=' + cs);
+
+        // ---- EDGE: click the line midpoint, then restyle it ----
+        const mid = await ev(`(function(){
+          var a=document.querySelector('g.node[data-id="n1"]').getBoundingClientRect();
+          var b=document.querySelector('g.node[data-id="n2"]').getBoundingClientRect();
+          return {x:(a.left+a.width/2+b.left+b.width/2)/2, y:(a.top+a.height/2+b.top+b.height/2)/2};
+        })()`);
+        await click(mid.x, mid.y);
+        const edgeSel = await ev(`!!document.querySelector('g.edge.selected')`);
+        check('edge selectable by click', edgeSel, '');
+        await setAndFire(`var i=document.getElementById('strokeColorInput'); i.value='#ff0000'; i.dispatchEvent(new Event('change',{bubbles:true}));`);
+        cs = await ev(`(function(){
+          var l=document.querySelector('g.edge.selected .edge-line')||document.querySelector('.edge-line');
+          return l?getComputedStyle(l).stroke:null;
+        })()`);
+        m = await model();
+        check('edge stroke paints (computed)', cs === 'rgb(255, 0, 0)', 'computed=' + cs);
+        check('edge colour in model', m.edges[0] && m.edges[0].color === '#ff0000', JSON.stringify(m.edges[0]));
 
         // ---- TEXT BOX: fill/stroke should style the dashed frame ----
         p = await nodePos('n3'); await click(p.x, p.y);

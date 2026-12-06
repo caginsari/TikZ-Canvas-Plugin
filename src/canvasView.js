@@ -386,6 +386,19 @@
 		// Text boxes size to their wrapped content (+ the minW box width when
 		// set) — the old fixed NODE_DEFS guess made selection/resize boxes miss.
 		if (n.type === 'text') { var tmx = textBoxMetrics(n); return { rx: tmx.w / 2, ry: tmx.h / 2 }; }
+		if (n.type === 'image') {
+			// Mirror tikzGen.imageBoxMm EXACTLY: the carrier box shrinks to the
+			// letterboxed visible glyph when the SVG aspect is known, so edge
+			// clipping lands on the artwork in canvas AND note alike (the old
+			// fixed 40×25px box disagreed with the export's 24×15mm carrier —
+			// "lines don't come close to the icon").
+			var bw = (n.minW !== undefined ? n.minW : 24) * PX_PER_CM / 10;
+			var bh = (n.minH !== undefined ? n.minH : 15) * PX_PER_CM / 10;
+			var a = n.imgAspect;
+			if (!a || a <= 0) return { rx: bw / 2, ry: bh / 2 };
+			if (bw / bh > a) return { rx: (bh * a) / 2, ry: bh / 2 };
+			return { rx: bw / 2, ry: (bw / a) / 2 };
+		}
 		var d = NODE_DEFS[n.type] || NODE_DEFS.box;
 		if (!n.pts) return d;
 		var s = strokeSamplesWorld(n);
@@ -640,11 +653,16 @@
 			var shapeBody = n.type === 'rect' || n.type === 'circle' || n.type === 'diamond';
 			var textFrame = n.type === 'text';
 			var strokeEl = n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve';
-			var allowFill = shapeBody || textFrame;
+			// Pic-exported icons (incl. box): silhouette faces carry glyph-body
+			// and/or glyph-silhouette; detail marks (white arrows, bricks) are
+			// left alone — the export variants keep them too.
+			var iconBody = ICON_TYPES[n.type] && n.type !== 'image';
+			var allowFill = shapeBody || textFrame || iconBody;
 			for (var bi = 0; bi < g.children.length; bi++) {
 				var bEl = g.children[bi];
 				var bCls = String(bEl.getAttribute ? bEl.getAttribute('class') || '' : '');
 				var hit = (shapeBody && bCls.indexOf('glyph-body') !== -1)
+					|| (iconBody && (bCls.indexOf('glyph-body') !== -1 || bCls.indexOf('glyph-silhouette') !== -1))
 					|| (textFrame && bCls.indexOf('glyph-textbox') !== -1)
 					|| (strokeEl && (bCls.indexOf('glyph-fg') !== -1 || bCls.indexOf('glyph-arrowhead') !== -1));
 				if (!hit) continue;
@@ -660,7 +678,9 @@
 	// recoloring them is planned, see UI_PLAN.md.
 	function styleableNodeType(t) {
 		return t === 'rect' || t === 'circle' || t === 'diamond' || t === 'text'
-			|| t === 'arrow' || t === 'bentarrow' || t === 'line' || t === 'curve';
+			|| t === 'arrow' || t === 'bentarrow' || t === 'line' || t === 'curve'
+			|| t === 'router' || t === 'switch' || t === 'firewall' || t === 'server'
+			|| t === 'host' || t === 'cloud' || t === 'box';
 	}
 
 	function nodeById(id) {
@@ -936,7 +956,13 @@
 				startLabelEdit('edge', idx, mx, my - 14);
 			});
 			g.appendChild(hit);
-			g.appendChild(line(c1[0], c1[1], c2[0], c2[1], { 'class': 'edge-line' }));
+			var fgL = line(c1[0], c1[1], c2[0], c2[1], { 'class': 'edge-line' });
+			// Edge stroke overrides paint inline (beats .edge-line CSS; the
+			// .edge.selected highlight has no !important, so user colours win
+			// even while selected — same lesson as the node fix).
+			if (e.color) fgL.style.stroke = e.color;
+			if (e.width !== undefined) fgL.style.strokeWidth = String(e.width);
+			g.appendChild(fgL);
 			if (e.label) {
 				var t = el('text', { x: (c1[0] + c2[0]) / 2, y: (c1[1] + c2[1]) / 2 - 6, 'class': 'edge-label' });
 				t.textContent = e.label;
@@ -944,6 +970,25 @@
 			}
 			edgeLayer.appendChild(g);
 		});
+	}
+
+	// Intrinsic width/height ratio of an SVG source (viewBox, else width/height
+	// attrs). Stored on image nodes so canvas and export can shrink the carrier
+	// box to the visible glyph — undefined falls back to the old behaviour.
+	function svgAspect(src) {
+		if (!src) return undefined;
+		var m = /viewBox\s*=\s*["']\s*[-+0-9.eE]+\s+[-+0-9.eE]+\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s*["']/.exec(src);
+		if (m) {
+			var vw = parseFloat(m[1]), vh = parseFloat(m[2]);
+			if (vw > 0 && vh > 0) return Math.round((vw / vh) * 1e4) / 1e4;
+		}
+		var mw = /<svg[^>]*\swidth\s*=\s*["']([\d.]+)(?:px)?["']/i.exec(src);
+		var mh = /<svg[^>]*\height\s*=\s*["']([\d.]+)(?:px)?["']/i.exec(src);
+		if (mw && mh) {
+			var aw = parseFloat(mw[1]), ah = parseFloat(mh[1]);
+			if (aw > 0 && ah > 0) return Math.round((aw / ah) * 1e4) / 1e4;
+		}
+		return undefined;
 	}
 
 	function findImportedItem(itemId) {
@@ -960,6 +1005,16 @@
 	}
 
 	function renderNodes() {
+		// Self-heal: image nodes placed before imgAspect existed get their SVG
+		// ratio backfilled here (idempotent, cheap) so the carrier-box fix also
+		// repairs existing diagrams on the next Apply.
+		for (var hi = 0; hi < model.nodes.length; hi++) {
+			var hn = model.nodes[hi];
+			if (hn.type === 'image' && !hn.imgAspect && hn.imageId) {
+				var hitItem = findImportedItem(hn.imageId);
+				if (hitItem && hitItem.src) hn.imgAspect = svgAspect(hitItem.src);
+			}
+		}
 		clearEl(nodeLayer);
 		model.nodes.forEach(function (n) { nodeLayer.appendChild(buildNodeG(n)); });
 	}
@@ -2271,27 +2326,53 @@
 	var strokeColorInput = document.getElementById('strokeColorInput');
 	var strokeWidthDdEl = document.getElementById('strokeWidthDd');
 	var bgColorInput = document.getElementById('bgColorInput');
+	function selectedEdge() {
+		if (!selected || selected.kind !== 'edge') return null;
+		return model.edges[selected.index] || null;
+	}
 	function applyRowStyle(key, v) {
 		var n = selectedStyleNode();
-		if (!n) { stHint.textContent = 'Select an element first — style controls apply to the selection.'; syncFormatRow(); return; }
-		recordStep();
-		if (v) n[key] = v; else delete n[key];
-		render();
-		styleHintIfNotStyleable(n);
+		if (n) {
+			recordStep();
+			if (v) n[key] = v; else delete n[key];
+			render();
+			styleHintIfNotStyleable(n);
+			return;
+		}
+		var e = selectedEdge();
+		if (e) {
+			if (key === 'fillColor') { stHint.textContent = 'Edges have no fill — use the stroke colour.'; syncFormatRow(); return; }
+			recordStep();
+			var ek = key === 'strokeColor' ? 'color' : key;
+			if (v) e[ek] = v; else delete e[ek];
+			render();
+			return;
+		}
+		stHint.textContent = 'Select an element first — style controls apply to the selection.'; syncFormatRow();
 	}
 	function applyRowLineWidth(v) {
 		var n = selectedStyleNode();
-		if (!n) { stHint.textContent = 'Select an element first — stroke width applies to the selection.'; syncFormatRow(); return; }
-		recordStep();
-		if (v === '') delete n.lineWidth; else n.lineWidth = parseFloat(v);
-		render();
-		styleHintIfNotStyleable(n);
+		if (n) {
+			recordStep();
+			if (v === '') delete n.lineWidth; else n.lineWidth = parseFloat(v);
+			render();
+			styleHintIfNotStyleable(n);
+			return;
+		}
+		var e = selectedEdge();
+		if (e) {
+			recordStep();
+			if (v === '') delete e.width; else e.width = parseFloat(v);
+			render();
+			return;
+		}
+		stHint.textContent = 'Select an element first — stroke width applies to the selection.'; syncFormatRow();
 	}
 	// Honest feedback: only rect/circle/diamond compile fill/stroke/width today
 	// (network icons are fixed-colour \pic exports — recoloring is planned).
 	function styleHintIfNotStyleable(n) {
 		if (n && !styleableNodeType(n.type)) {
-			stHint.textContent = 'Fill/stroke/width apply to rect/circle/diamond, text boxes and lines/arrows — icons keep their fixed colours (recoloring is planned).';
+			stHint.textContent = 'Imported icons keep their artwork colours — fill/stroke/width apply to built-in shapes, text boxes, lines/arrows and network icons.';
 		}
 	}
 	// 'change' (not 'input') so dragging inside the OS colour picker doesn't spam
@@ -2411,8 +2492,9 @@
 		if (labelFontDd) labelFontDd.value = (n && n.fontFamily) || '';
 		if (labelSizeDd) labelSizeDd.value = (n && n.fontSize) || '';
 		if (fillColorInput) fillColorInput.value = (n && n.fillColor) || '#2f6fed';
-		if (strokeColorInput) strokeColorInput.value = (n && n.strokeColor) || '#f0b429';
-		if (strokeWidthDdEl) strokeWidthDdEl.value = (n && n.lineWidth !== undefined) ? String(n.lineWidth) : '';
+		var eSel = selectedEdge();
+		if (strokeColorInput) strokeColorInput.value = (n && n.strokeColor) || (eSel && eSel.color) || '#f0b429';
+		if (strokeWidthDdEl) strokeWidthDdEl.value = (n && n.lineWidth !== undefined) ? String(n.lineWidth) : ((eSel && eSel.width !== undefined) ? String(eSel.width) : '');
 		if (bgColorInput) bgColorInput.value = model.background || '#191b1f';
 		if (styleToggleBtn) styleToggleBtn.classList.toggle('active', rightTab === 'inspector');
 		// Immediate feedback: selecting a fixed-colour pic/image explains up front
@@ -2734,7 +2816,7 @@
 	// source resolves via the library registry at render time.
 	function placeImage(item, cm) {
 		recordStep();
-		var node = { id: nextId(), type: 'image', x: cm[0], y: cm[1], label: item.label, imageId: item.id, scaleX: 1, scaleY: 1, rotation: 0 };
+		var node = { id: nextId(), type: 'image', x: cm[0], y: cm[1], label: item.label, imageId: item.id, scaleX: 1, scaleY: 1, rotation: 0, imgAspect: svgAspect(item.src) };
 		model.nodes.push(node);
 		trace('placed image ' + item.id + ' as ' + node.id + ' at (' + cm[0] + ',' + cm[1] + ')');
 		if (tool !== 'select') setTool('select');
