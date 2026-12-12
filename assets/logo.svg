@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="#1b1e22" stroke="#3a4049" stroke-width="1.5"/>
+  <!-- diagram motif: box, diamond and box joined by edges -->
+  <line x1="28" y1="19" x2="38" y2="18" stroke="#8b93a1" stroke-width="2"/>
+  <line x1="45" y1="26" x2="41" y2="30" stroke="#8b93a1" stroke-width="2"/>
+  <rect x="12" y="14" width="16" height="10" rx="2.5" fill="#e8eaed"/>
+  <polygon points="45,11.5 52.5,19 45,26.5 37.5,19" fill="#e8eaed"/>
+  <rect x="30" y="30" width="17" height="10" rx="2.5" fill="#e8eaed"/>
+  <!-- pen accent: the freehand tool's stroke in guide pink, own lane -->
+  <path d="M12 52 C 18 46, 24 58, 30 51 S 42 46, 52 52" fill="none" stroke="#ff4f9a" stroke-width="3" stroke-linecap="round"/>
+</svg>

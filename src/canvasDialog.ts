@@ -113,6 +113,12 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .menubar { height:32px; flex:0 0 auto; background:#1b1e22; border-bottom:1px solid var(--border); display:flex; align-items:center; padding:0 10px; gap:2px; }
 .menubar .app { display:flex; align-items:center; gap:7px; font-weight:600; font-size:12.5px; margin-right:14px; color:#dfe3e8; }
 .menubar .app .dot { width:10px; height:10px; border-radius:3px; background:linear-gradient(135deg,#7aa2ff,#4a6fd6); }
+.menubar .app svg { display:block; flex:0 0 auto; }
+/* File ▸ Full screen (F11): pin the dialog page to the viewport so the canvas
+   owns every pixel of the Joplin window. Joplin's plugin API exposes no
+   detached OS window for dialogs — this is the closest equivalent, and the
+   menu item / F11 toggle it back. */
+body.fs { position:fixed; inset:0; width:100vw; height:100vh; overflow:hidden; margin:0; }
 .menu-item { padding:5px 9px; border-radius:5px; color:#c9cdd3; font-size:12.5px; cursor:default; }
 .menu-item:hover { background:var(--hover); color:#fff; }
 
@@ -246,7 +252,9 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .lib-head svg { filter:invert(1) hue-rotate(180deg); opacity:.9; }
 .lib-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lib-preview { margin-top:5px; height:44px; display:flex; align-items:center; justify-content:center; overflow:hidden; border-radius:6px; background:#eef0f3; }
-.lib-preview svg { width:100%; height:100%; display:block; }
+/* Natural aspect, centred on both axes: stretching to 100%/100% distorted
+   the thumbnails and left the icon off-centre inside the light box. */
+.lib-preview svg { max-width:100%; max-height:100%; width:auto; height:auto; display:block; margin:auto; }
 .lib-preview img { max-width:100%; max-height:40px; width:auto; height:auto; display:block; }
 /* Imported SVGs are usually light-on-dark art (user icon sets) — no light chip. */
 .lib-imported-section .lib-preview { background:transparent; }
@@ -505,7 +513,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
 <body>
   <div id="banner"></div>
   <div id="menubar" class="menubar">
-    <span class="app"><span class="dot"></span>TikZ Canvas</span>
+    <span class="app"><svg width="18" height="18" viewBox="0 0 64 64" aria-hidden="true"><line x1="28" y1="19" x2="38" y2="18" stroke="#8b93a1" stroke-width="2.5"/><line x1="45" y1="26" x2="41" y2="30" stroke="#8b93a1" stroke-width="2.5"/><rect x="12" y="14" width="16" height="10" rx="2.5" fill="#dfe3e8"/><polygon points="45,11.5 52.5,19 45,26.5 37.5,19" fill="#dfe3e8"/><rect x="30" y="30" width="17" height="10" rx="2.5" fill="#dfe3e8"/><path d="M12 52 C 18 46, 24 58, 30 51 S 42 46, 52 52" fill="none" stroke="#ff4f9a" stroke-width="4" stroke-linecap="round"/></svg>TikZ Canvas</span>
     <button id="menuFile" class="menu-item" type="button" data-menu="file">File</button><button id="menuEdit" class="menu-item" type="button" data-menu="edit">Edit</button><button id="menuView" class="menu-item" type="button" data-menu="view">View</button><button id="menuInsert" class="menu-item" type="button" data-menu="insert">Insert</button><button id="menuFormat" class="menu-item" type="button" data-menu="format">Format</button><button id="menuTools" class="menu-item" type="button" data-menu="tools">Tools</button><button id="menuHelp" class="menu-item" type="button" data-menu="help">Help</button>
     <span class="spacer"></span>
     <button id="applyBtn" class="tbtn primary" title="Apply & insert — writes the diagrams back as tikz code blocks (same as Joplin's Apply)">✓ Apply &amp; insert</button>
@@ -708,6 +716,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
             <li><b>Text colour</b> — opens a palette with real colour chips (named TikZ colours); the swatch mirrors the selection.</li>
             <li><b>Fill / stroke colour + stroke width</b> — shape bodies, text boxes and drawn strokes; edges use the stroke colour.</li>
             <li><b>Align &amp; distribute</b> — left/centre/right and top/middle/bottom against the visible canvas (works on multi-selections too); with 3+ elements selected the two distribute buttons space them with equal gaps.</li>
+            <li><b>Full screen</b> — File ▸ <i>Full screen canvas</i> (or <kbd>F11</kbd>) pins the canvas to the whole Joplin window. Source and Library start collapsed; the «/» strips on the window edges bring them back.</li>
             <li><b>Layer order</b> — bring forward / send backward to change draw order.</li>
             <li><b>Canvas background</b> — colour picker plus a reset button; the export fills the diagram rectangle with it.</li>
             <li>The panel button opens the Inspector tab, which mirrors every control above plus shape swap, inner sep and the raw snippet box.</li>
@@ -811,7 +820,7 @@ function miniGlyph(type: string, color: string): string {
 		case 'switch': inner = `<rect x="1" y="3" width="10" height="6" fill="#222"/>`; break;
 		case 'firewall': inner = `<rect x="3" y="1" width="6" height="10" fill="none" stroke="#222"/><path d="M3,4.3 H9 M3,7.6 H9 M6,1 V4.3 M4.5,4.3 V7.6 M7.5,4.3 V7.6 M6,7.6 V11" stroke="#222" stroke-width="0.7" fill="none"/>`; break;
 		case 'server': inner = `<rect x="3" y="1" width="6" height="10" fill="#222"/>`; break;
-		case 'host': inner = `<rect x="1" y="4" width="8" height="5" fill="#222"/><polygon points="1,4 3,2 11,2 9,4" fill="#222"/><polygon points="9,4 11,2 11,7 9,9" fill="#222"/>`; break;
+		case 'host': inner = `<rect x="1" y="4.5" width="8" height="5" fill="#222"/><polygon points="1,4.5 3,2.5 11,2.5 9,4.5" fill="#222"/><polygon points="9,4.5 11,2.5 11,7.5 9,9.5" fill="#222"/>`; break;
 		case 'cloud': inner = `<ellipse cx="6" cy="6" rx="6" ry="4" fill="none" stroke="#222"/>`; break;
 		case 'box': inner = `<rect x="1" y="2" width="10" height="8" fill="none" stroke="#222"/>`; break;
 		case 'circle': inner = `<circle cx="6" cy="6" r="5" fill="${color}" stroke="#333"/>`; break;

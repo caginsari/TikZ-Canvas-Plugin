@@ -229,7 +229,7 @@ for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode
 	'toolbar', 'canvasSettings', 'setIconOnly', 'setGrid', 'setSnap', 'settingsCloseBtn',
 	'styleToggleBtn', 'boldBtn', 'italicBtn', 'underlineBtn', 'fmtTextColorBtn',
 	'textColorSwatch', 'gridBtn', 'footerZoom', 'lnCol', 'rightPanel',
-	'tabConfirm', 'tabConfirmMsg', 'tabConfirmSub', 'tabConfirmCancel', 'tabConfirmOk',
+	'tabConfirm', 'tabConfirmMsg', 'tabConfirmSub', 'tabConfirmCancel', 'tabConfirmOk', 'leftPanel',
 	'libSearch', 'menuLayer', 'helpOverlay', 'helpCloseBtn', 'applyBtn', 'cancelBtn', 'labelFontDd', 'labelSizeDd',
 	'alignLeftBtn', 'alignCenterHBtn', 'alignRightBtn', 'alignTopBtn', 'alignMiddleVBtn', 'distHBtn', 'distVBtn', 'bringFwdBtn', 'sendBwdBtn', 'overlayLayer', 'mathLayer',
 	'canvasCancel', 'menuFile', 'menuEdit', 'menuView', 'menuInsert', 'menuFormat',

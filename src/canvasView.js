@@ -3311,6 +3311,7 @@
 				{ label: 'PNG — save a raster file…', act: function () { clickBtn('exportPngBtn'); } },
 			] },
 			{ sep: true },
+			{ label: 'Full screen canvas', mk: 'F11', act: function () { toggleFullscreen(); } },
 			{ label: 'Canvas settings…', act: function () { openCanvasSettings(); } },
 			{ sep: true },
 			{ label: 'Close (cancel)', mk: 'Esc', act: function () { submitCanvasForm(true); } },
@@ -3713,10 +3714,13 @@
 	function drawPenPreview() {
 		removeDrawPreview();
 		if (!penDrag || penDrag.pts.length < 2) return;
+		// edgeLayer lives INSIDE the pan/zoom-transformed viewport group, so the
+		// samples go in as raw world px — pre-transforming here double-applies
+		// pan/zoom and throws the preview far from the cursor.
 		var d = '';
 		for (var i = 0; i < penDrag.pts.length; i++) {
 			var p = penDrag.pts[i];
-			d += (i === 0 ? 'M' : ' L') + Math.round(p[0] * zoom + panX) + ',' + Math.round(p[1] * zoom + panY);
+			d += (i === 0 ? 'M' : ' L') + Math.round(p[0]) + ',' + Math.round(p[1]);
 		}
 		edgeLayer.appendChild(el('path', { d: d, 'class': 'edge-line connect-preview', fill: 'none' }));
 	}
@@ -3926,7 +3930,10 @@
 			var anchorNode = nodeAtWorld(dwx, dwy); // start on a node → snap to it
 			drawDrag = {
 				type: tool, sx: ev.clientX, sy: ev.clientY,
-				cm: toCm(ev.clientX, ev.clientY), px: null, moved: false,
+				// svgPoint (rect-corrected) local px — NOT raw client coords: in
+				// Joplin the canvas svg sits below the menu/toolbar/format rows, so
+				// clientX/Y would offset every drawn element by the svg's position.
+				cm: toCm(dp[0], dp[1]), px: null, moved: false,
 				anchorId: anchorNode ? anchorNode.id : null,
 				flip: false,
 			};
@@ -4459,6 +4466,11 @@
 			return;
 		}
 
+		if (ev.key === 'F11') {
+			ev.preventDefault();
+			toggleFullscreen();
+			return;
+		}
 		if ((ev.key === 'Delete' || ev.key === 'Backspace') && selected) {
 			deleteSelected();
 		}
@@ -4639,6 +4651,24 @@
 			updatePanelToggles();
 		});
 	});
+	// Start with Source and Library collapsed so the canvas owns the whole
+	// window on open; the « / » strip buttons bring either panel back.
+	['leftPanel', 'rightPanel'].forEach(function (pid) {
+		var p = document.getElementById(pid);
+		if (p) p.classList.add('collapsed');
+	});
+	updatePanelToggles();
+
+	// File ▸ Full screen (F11): pin the page to the viewport — Joplin's plugin
+	// API has no detached OS window for dialogs, this is the equivalent.
+	function toggleFullscreen(force) {
+		var on = typeof force === 'boolean' ? force : !document.body.classList.contains('fs');
+		document.body.classList.toggle('fs', on);
+		updateView();
+		stHint.textContent = on
+			? 'Full screen canvas — press F11 or File ▸ Full screen to exit'
+			: 'Full screen off';
+	}
 
 	// Initial view of the ACTIVE figure: fit its content, else center origin.
 	if (model.nodes.length) {

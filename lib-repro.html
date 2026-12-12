@@ -1,0 +1,487 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+/* ---------------------------------------------------------------------------
+   Writer-style dark UI (mockup-faithful). The dialog carries its OWN palette
+   (self-contained dark theme) instead of Joplin theme variables, so it looks
+   identical in every Joplin theme. Canvas glyphs keep their "paper" palette
+   (they mirror the compiled TikZ output, which stays light); labels/edges that
+   sit directly on the dark canvas are light. Chrome-only — the exported TikZ
+   and the compiled note render are untouched.
+--------------------------------------------------------------------------- */
+:root {
+  color-scheme: dark;
+  --bg:#1f2227; --panel:#24272d; --toolbar:#212429;
+  --border:#34383f; --border-soft:#2e3239;
+  --text:#e8eaed; --muted:#9aa0a6; --faint:#6b7078;
+  --accent:#7aa2ff; --accent-dim:#3d5a94;
+  --hover:#2c3037; --code-bg:#1e2126;
+  --btn-bg:#2b2f36; --btn-border:#3a3f47; --btn-text:#dfe3e8;
+  --canvas-bg:#191b1f; --ruler-bg:#202329;
+}
+* { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:rgba(148,155,163,.45) transparent; }
+html, body { margin:0; padding:0; width:100%; height:100vh; min-height:0; overflow:hidden; }
+/* CRITICAL (real-dialog scroll fix): Joplin injects this HTML via innerHTML
+   into #joplin-plugin-content > #joplin-plugin-content-root wrapper divs of
+   its UserWebviewIndex host page, whose html is overflow:hidden and whose
+   wrappers have AUTO height. Without bounding them, the layout grows past
+   the viewport and is silently clipped — panels never overflow internally
+   (no scrollbars, no wheel scroll, focus jumps scroll the clipped host with
+   no way back). This <style> applies document-wide, so bound the wrappers
+   here. Do NOT remove. Inert in standalone/harness contexts (ids absent). */
+#joplin-plugin-content-root, #joplin-plugin-content { height:100% !important; min-height:0 !important; }
+body { display:flex; flex-direction:column; font-family:"Segoe UI", system-ui, -apple-system, sans-serif; font-size:13px; color:var(--text); background:var(--bg); }
+button { font-family:inherit; color:inherit; background:none; border:none; cursor:pointer; }
+.icon { width:15px; height:15px; flex:0 0 auto; display:inline-block; vertical-align:-2px; }
+
+/* Visible neutral scrollbars (both themes) */
+::-webkit-scrollbar { width:12px; height:12px; }
+::-webkit-scrollbar-track { background:rgba(128,128,128,0.12); border-radius:6px; }
+::-webkit-scrollbar-thumb { background:rgba(148,155,163,0.45); border-radius:6px; border:2px solid transparent; background-clip:content-box; }
+::-webkit-scrollbar-thumb:hover { background:rgba(148,155,163,0.75); background-clip:content-box; border:2px solid transparent; }
+::-webkit-scrollbar-thumb:active { background:rgba(148,155,163,0.95); background-clip:content-box; }
+
+/* ---------- menubar (decorative, per mockup) ---------- */
+.menubar { height:32px; flex:0 0 auto; background:#1b1e22; border-bottom:1px solid var(--border); display:flex; align-items:center; padding:0 10px; gap:2px; }
+.menubar .app { display:flex; align-items:center; gap:7px; font-weight:600; font-size:12.5px; margin-right:14px; color:#dfe3e8; }
+.menubar .app .dot { width:10px; height:10px; border-radius:3px; background:linear-gradient(135deg,#7aa2ff,#4a6fd6); }
+.menu-item { padding:5px 9px; border-radius:5px; color:#c9cdd3; font-size:12.5px; cursor:default; }
+.menu-item:hover { background:var(--hover); color:#fff; }
+
+/* ---------- banner ---------- */
+#banner { flex:0 0 auto; background:var(--toolbar); padding:6px 10px; color:var(--muted); font-size:12px; border-bottom:1px solid var(--border-soft); }
+#banner:empty { display:none; }
+#banner.warn { background:#4a2c2a; color:#ffb4ab; }
+#banner button { margin-left:6px; border:1px solid var(--btn-border); background:var(--btn-bg); color:var(--accent); border-radius:4px; padding:1px 8px; cursor:pointer; font-size:12px; }
+
+/* ---------- toolbars (two rows) ---------- */
+.toolbar { display:flex; align-items:center; gap:6px; padding:6px 10px; background:var(--toolbar); border-bottom:1px solid var(--border); flex:0 0 auto; overflow-x:auto; scrollbar-width:thin; }
+/* Icon-only mode (v0.3.12): hides tool labels so the row compacts on narrow
+   windows; the horizontal scroll above is the safety net when it still overflows. */
+.toolbar.icon-only .tbtn-lb { display:none; }
+/* Keyboard focus ring (v0.3.13) — visible only for keyboard navigation. */
+.tbtn:focus-visible, .fig-tab:focus-visible, .dd-toggle:focus-visible, .color-opt:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.color-opt.kbd { outline:1px solid var(--accent); }
+/* Canvas settings dialog (v0.3.14) — File ▸ Canvas settings… */
+.settings-body { margin-top:12px; display:flex; flex-direction:column; gap:9px; }
+.set-row { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--text); cursor:pointer; }
+.set-row input { accent-color:var(--accent); width:14px; height:14px; cursor:pointer; }
+.toolbar .sep, .sep { width:1px; height:24px; background:var(--border); margin:0 5px; flex:0 0 auto; }
+.toolbar .spacer, .spacer { flex:1 1 auto; }
+.tbtn { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border-radius:6px; background:var(--btn-bg); border:1px solid var(--btn-border); color:var(--btn-text); font-size:12.5px; white-space:nowrap; cursor:pointer; transition:background .1s ease,border-color .1s ease; }
+.tbtn:hover:not(.active):not(.primary):not(:disabled) { background:#343943; border-color:#454b55; }
+.tbtn.active { background:var(--accent-dim); border-color:#5a7cc0; color:#eaf1ff; box-shadow:inset 0 -2px 0 var(--accent); }
+/* Sticky active-tool underline (v0.3.10): the inset accent bar stays visible
+   even when the button loses hover, so the current tool is readable at a glance. */
+.tbtn.ghost { background:transparent; border-color:transparent; color:#c9cdd3; }
+.tbtn.ghost:hover:not(.active):not(:disabled) { background:var(--hover); border-color:var(--border); }
+.tbtn.primary { background:var(--accent); border-color:#8fb0ff; color:#10141c; font-weight:600; }
+.tbtn.primary:hover { filter:brightness(1.08); }
+.tbtn:disabled { opacity:.38; cursor:not-allowed; }
+.tbtn.icon-only { padding:6px; }
+.zoom-readout { min-width:52px; text-align:center; color:#c9cdd3; font-variant-numeric:tabular-nums; font-size:12.5px; }
+.dd { position:relative; display:inline-flex; }
+.dd select { appearance:none; -webkit-appearance:none; background:var(--btn-bg); border:1px solid var(--btn-border); color:var(--text); border-radius:6px; padding:6px 26px 6px 10px; font-size:12.5px; cursor:pointer; outline:none; max-width:190px; }
+.dd select:hover:not(:disabled) { border-color:#4a515c; }
+.dd select:disabled { opacity:.38; cursor:not-allowed; }
+.dd::after { content:"▾"; position:absolute; right:9px; top:50%; transform:translateY(-54%); font-size:10px; color:var(--muted); pointer-events:none; }
+.color-btn { display:inline-flex; align-items:center; gap:7px; padding:5px 8px; border-radius:6px; background:var(--btn-bg); border:1px solid var(--btn-border); }
+.color-btn.inert { opacity:.55; }
+.color-btn .swatch { width:16px; height:16px; border-radius:4px; border:1px solid rgba(255,255,255,.25); flex:0 0 auto; }
+.color-btn .hex { font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.color-btn select { appearance:none; -webkit-appearance:none; background:transparent; border:none; color:var(--text); font-size:11.5px; cursor:pointer; outline:none; max-width:96px; padding:0 2px; }
+
+/* ---------- figure tabs (phase 8c — kept ABOVE the toolbars) ---------- */
+#figureTabs { flex:0 0 auto; display:flex; align-items:center; gap:4px; padding:4px 10px 0; background:var(--bg); overflow-x:auto; overscroll-behavior:contain; }
+#figureTabs:empty { display:none; }
+.fig-tab, .fig-add { border:1px solid var(--btn-border); background:var(--btn-bg); color:var(--btn-text); border-radius:6px 6px 0 0; padding:3px 10px; cursor:pointer; font-size:12px; }
+.fig-tab:hover:not(.active) { background:#343943; }
+.fig-tab.active { background:var(--accent-dim); border-color:#5a7cc0; color:#eaf1ff; font-weight:600; }
+.fig-add { min-width:26px; }
+/* Figure-tab close button + inline rename (v0.3.9) */
+.fig-tab { display:inline-flex; align-items:center; gap:4px; }
+.fig-close { margin-left:2px; padding:0 3px; border-radius:4px; color:var(--muted); font-size:11px; line-height:1.5; opacity:.65; cursor:pointer; }
+.fig-close:hover { background:#3a2c2e; color:#ff8f85; opacity:1; }
+.fig-rename { width:96px; border:1px solid var(--accent); border-radius:4px; background:var(--btn-bg); color:var(--text); font-size:12px; padding:1px 4px; outline:none; }
+
+/* Custom colour dropdown (v0.3.9) — replaces the native <select>, whose popup
+   is drawn by the OS/webview chrome: on some platforms it comes back white with
+   washed-out labels, which made the named TikZ colours unreadable. The popup
+   uses the dialog's own dark palette + real colour chips, identical everywhere. */
+.dd-toggle { display:inline-flex; align-items:center; gap:6px; border:none; background:transparent; color:var(--text); font-size:11.5px; cursor:pointer; padding:0 2px; max-width:96px; }
+.color-pop { position:fixed; z-index:90; min-width:150px; background:var(--panel); border:1px solid var(--btn-border); border-radius:8px; box-shadow:0 10px 26px rgba(0,0,0,.55); padding:5px; }
+.color-pop[hidden] { display:none; }
+.color-opt { display:flex; align-items:center; gap:8px; width:100%; text-align:left; padding:5px 8px; border-radius:5px; color:var(--text); font-size:12px; cursor:pointer; border:none; background:none; white-space:nowrap; }
+.color-opt:hover { background:var(--accent-dim); color:#eaf1ff; }
+.color-opt.current { outline:1px solid var(--accent); }
+.co-chip { width:14px; height:14px; border-radius:4px; border:1px solid rgba(255,255,255,.3); flex:0 0 auto; }
+
+/* Tool-button icon slot — unified monochrome SVG glyphs (v0.3.9). Emoji render
+   with different metrics/colours per OS (Segoe UI Emoji vs Noto vs Apple Color),
+   which is what made the tool row look uneven across platforms. */
+.tbtn-ic { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; flex:0 0 auto; }
+.tbtn-ic svg { width:14px; height:14px; display:block; }
+
+/* Tab-close confirmation — an in-dialog modal, because window.confirm() is
+   blocked/ugly inside Joplin's injected webview (and platform-dependent). */
+#tabConfirm { position:absolute; inset:0; z-index:80; background:rgba(10,12,15,.66); display:flex; align-items:center; justify-content:center; }
+#tabConfirm[hidden] { display:none; }
+.confirm-panel { width:min(380px, 90%); background:var(--panel); border:1px solid var(--btn-border); border-radius:10px; box-shadow:0 12px 30px rgba(0,0,0,.55); padding:16px 18px 14px; }
+.confirm-msg { font-size:13px; font-weight:600; color:var(--text); }
+.confirm-sub { margin-top:6px; font-size:12px; color:var(--muted); line-height:1.5; }
+.confirm-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+.tbtn.danger { background:#8f3a35; border-color:#b0554e; color:#ffe9e7; font-weight:600; }
+.tbtn.danger:hover { filter:brightness(1.12); }
+
+/* ---------- main layout ---------- */
+#main { flex:1 1 auto; min-height:0; display:flex; }
+.panel { flex:0 0 auto; display:flex; flex-direction:column; min-height:0; background:var(--panel); }
+#leftPanel { width:360px; border-right:1px solid var(--border); }
+#rightPanel { width:300px; border-left:1px solid var(--border); }
+.panel.collapsed { width:30px; }
+/* ID selectors (#leftPanel/#rightPanel width) outrank .panel.collapsed —
+   the collapsed width must be re-declared at ID specificity (a plain
+   .panel.collapsed{width} silently loses and the strip never shrinks). */
+#leftPanel.collapsed, #rightPanel.collapsed { width:30px; }
+.panel.collapsed .panel-body { display:none; }
+.panel-header { flex:0 0 auto; height:38px; display:flex; align-items:center; justify-content:space-between; padding:0 12px; border-bottom:1px solid var(--border-soft); font-size:12.5px; font-weight:600; }
+.panel.collapsed .panel-header { justify-content:center; padding:5px 0; border-bottom:none; height:auto; }
+.panel.collapsed .panel-title { display:none; }
+.panel.collapsed .rp-tabs { display:none; }
+.panel.collapsed .lib-head-tools #libImportBtn { display:none; }
+.panel-toggle { border:none; background:transparent; color:var(--muted); cursor:pointer; font-size:12px; padding:2px 4px; border-radius:4px; }
+.panel-toggle:hover { color:#fff; background:var(--hover); }
+.panel-body { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+.lib-head-tools { display:flex; align-items:center; gap:2px; }
+#libImportBtn { border:none; background:transparent; color:var(--accent); cursor:pointer; font-size:10.5px; padding:2px 6px; border-radius:4px; }
+#libImportBtn:hover { color:#eaf1ff; background:var(--hover); }
+
+/* ---------- right panel tabs ---------- */
+.rp-tabs { display:flex; }
+.rp-tab { border:none; background:transparent; color:var(--muted); cursor:pointer; font-size:12.5px; font-weight:600; padding:2px 2px 8px; margin-right:16px; border-bottom:2px solid transparent; }
+.rp-tab:hover { color:#fff; }
+.rp-tab.active { color:#fff; border-bottom-color:var(--accent); }
+
+/* ---------- library ---------- */
+.section-title { padding:8px 12px 4px; font-size:10.5px; text-transform:uppercase; letter-spacing:.14em; color:var(--faint); }
+#libraryWrap { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding-bottom:14px; }
+/* minmax(0,1fr): plain 1fr inflates a column to a long label's min-content
+   (imported icon names are long) — cards then effectively stack one per row. */
+.lib-grid { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:9px; padding:6px 12px; }
+.lib-grid[hidden] { display:none; }
+.lib-card { background:#2a2e35; border:1px solid #363b43; border-radius:8px; padding:8px 6px 7px; cursor:grab; transition:border-color .12s ease, background .12s ease; }
+.lib-card:hover { border-color:#4a5160; background:#2f343d; }
+.lib-card:active { cursor:grabbing; }
+.lib-head { display:flex; align-items:center; gap:5px; font-size:11.5px; color:#b9bec6; }
+/* Mini glyphs are drawn with dark ink (#222) for light surfaces — invert them
+   for the dark card (hue-rotate keeps the pastel shape fills recognizable). */
+.lib-head svg { filter:invert(1) hue-rotate(180deg); opacity:.9; }
+.lib-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lib-preview { margin-top:5px; height:44px; display:flex; align-items:center; justify-content:center; overflow:hidden; border-radius:6px; background:#eef0f3; }
+.lib-preview svg { width:100%; height:100%; display:block; }
+.lib-preview img { max-width:100%; max-height:40px; width:auto; height:auto; display:block; }
+/* Imported SVGs are usually light-on-dark art (user icon sets) — no light chip. */
+.lib-imported-section .lib-preview { background:transparent; }
+.lib-noprev { font-size:10px; color:#8a8f98; font-style:italic; }
+.lib-sub { font-size:8.5px; color:var(--faint); letter-spacing:.06em; text-transform:uppercase; text-align:center; margin-top:2px; }
+
+/* Imported-section title = collapse toggle; ✎ = rename */
+.lib-imported-section .section-title.lib-section-title { display:flex; align-items:center; justify-content:space-between; gap:6px; padding-right:12px; }
+.lib-section-title { cursor:pointer; user-select:none; }
+.lib-section-title:hover .lib-section-name { color:var(--text); }
+.lib-section-title-left { display:flex; align-items:center; gap:6px; min-width:0; }
+.lib-caret { flex:0 0 auto; font-size:8px; color:var(--muted); }
+.lib-section-name { font-weight:600; color:var(--muted); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* Default library categories collapse like the imported-library sections. */
+.lib-section > .section-title.lib-collapsible { cursor:pointer; user-select:none; display:flex; align-items:center; gap:5px; }
+.lib-section > .section-title.lib-collapsible::before { content:"▾"; font-size:9px; color:var(--muted); }
+.lib-section.collapsed > .section-title.lib-collapsible::before { content:"▸"; }
+.lib-section.collapsed .lib-grid { display:none; }
+/* Native colour pickers styled as format-row swatches. */
+.swatch-input { width:26px; height:20px; padding:0 1px; border:1px solid var(--btn-border); border-radius:4px; background:none; cursor:pointer; }
+.lib-rename { border:none; background:transparent; cursor:pointer; color:var(--muted); font-size:10px; padding:1px 5px; border-radius:4px; }
+.lib-rename:hover { color:#fff; background:var(--hover); }
+.lib-rename[hidden] { display:none; }
+.lib-rename-input { flex:1 1 auto; min-width:60px; border:1px solid var(--btn-border); border-radius:4px; padding:1px 6px; font-size:11px; background:var(--btn-bg); color:var(--text); }
+.lib-rename-input:focus { outline:1px solid var(--accent); }
+
+/* ---------- import bar (phase 9) ---------- */
+#libImportBar { padding:8px 10px; border-bottom:1px solid var(--border-soft); display:flex; flex-direction:column; gap:6px; background:var(--toolbar); }
+#libImportBar[hidden] { display:none; }
+.import-hint { font-size:11px; color:var(--muted); min-height:14px; }
+.import-hint.err { color:#ff8f85; }
+.import-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+#importNameInput { flex:1 1 130px; min-width:100px; border:1px solid var(--btn-border); border-radius:6px; padding:5px 8px; font-size:12px; background:var(--btn-bg); color:var(--text); }
+#importNameInput:focus { outline:1px solid var(--accent); }
+.import-row .mini-btn { border:1px solid var(--btn-border); background:var(--btn-bg); color:var(--btn-text); border-radius:6px; padding:5px 9px; cursor:pointer; font-size:11.5px; white-space:nowrap; }
+.import-row .mini-btn:hover:not(:disabled) { background:#343943; border-color:#454b55; }
+.import-row .mini-btn:disabled { opacity:.38; cursor:default; }
+
+/* ---------- source panel ---------- */
+#sourceView { flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; background:var(--code-bg); padding:10px 0 12px; font-family:"Cascadia Code", Consolas, "SF Mono", monospace; font-size:12.5px; line-height:1.65; user-select:text; }
+.srcline { display:flex; white-space:pre; }
+.srcline .ln { flex:0 0 38px; padding-right:12px; text-align:right; color:#4b5058; user-select:none; }
+.srcline .lc { flex:1 1 auto; padding-right:10px; white-space:pre-wrap; overflow-wrap:anywhere; color:#c9cdd3; }
+.tk-cmd { color:#6cb6ff; }
+.tk-num { color:#d19a66; }
+.tk-com { color:#6a737d; font-style:italic; }
+.source-empty { flex:1 1 auto; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--faint); font-size:12px; font-style:italic; padding:0 20px; user-select:none; }
+#srcEditBtn, #srcCopyBtn { border:none; background:transparent; color:var(--muted); cursor:pointer; font-size:12px; padding:2px 6px; border-radius:4px; }
+#srcCopyBtn:hover, #srcEditBtn:hover { color:#fff; background:var(--hover); }
+#sourceEdit { flex:1 1 auto; min-height:0; resize:none; border:none; outline:none; padding:10px 12px; background:var(--code-bg); color:var(--text); font-family:"Cascadia Code", Consolas, "SF Mono", monospace; font-size:12.5px; line-height:1.65; }
+
+/* ---------- canvas ---------- */
+#canvasWrap { flex:1 1 auto; min-width:0; position:relative; overflow:hidden; background:var(--canvas-bg); }
+#canvas { display:block; width:100%; height:100%; background:var(--canvas-bg); }
+#canvas.crosshair { cursor:crosshair; }
+#canvas.pan-ready { cursor:grab; }
+#canvas.panning { cursor:grabbing; }
+#rulerTop { position:absolute; top:0; left:24px; right:0; height:24px; pointer-events:none; z-index:5; background:var(--ruler-bg); border-bottom:1px solid var(--border); }
+#rulerLeft { position:absolute; top:24px; left:0; bottom:0; width:24px; pointer-events:none; z-index:5; background:var(--ruler-bg); border-right:1px solid var(--border); }
+#rulerCorner { position:absolute; top:0; left:0; width:24px; height:24px; z-index:6; pointer-events:none; background:var(--ruler-bg); border-right:1px solid var(--border); border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:center; font-size:8px; color:var(--muted); }
+.ruler-tick { stroke:#5c636e; stroke-width:0.7; }
+.ruler-num { font-size:8.5px; fill:#9aa0a6; font-family:"Segoe UI", system-ui, sans-serif; stroke:none; }
+.grid { stroke:rgba(255,255,255,.07); stroke-width:1; pointer-events:none; }
+.grid-axis { stroke:rgba(255,255,255,.22); stroke-width:1; pointer-events:none; }
+#emptyState { position:absolute; left:24px; top:24px; right:0; bottom:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; pointer-events:none; z-index:4; color:var(--faint); font-size:14px; text-align:center; }
+#emptyState .sub { font-size:12px; opacity:.85; }
+
+/* Canvas glyphs: "paper" palette (mirrors the compiled TikZ output — the
+   note render stays light). Details that sit ON the dark canvas are light. */
+.glyph-arrowhead { fill:#e8eaed; stroke:none; pointer-events:none; }
+.glyph-arrowhead-w { fill:#fff; stroke:none; pointer-events:none; }
+.connect-preview { stroke:var(--accent) !important; stroke-dasharray:5 4; pointer-events:none; }
+.edge-line { stroke:#e8eaed; stroke-width:1.6; fill:none; pointer-events:none; }
+.edge-hit { stroke:transparent; stroke-width:10; fill:none; cursor:pointer; }
+.edge-dashed .edge-line { stroke-dasharray:6 4; }
+.edge.selected .edge-line { stroke:#e67e22; stroke-width:2.4; }
+.edge-label { fill:#9aa0a6; font-size:9px; pointer-events:none; text-anchor:middle; }
+.node .glyph-fg, .node .glyph-fg-thin, .node .glyph-dot, .node .glyph-thin { stroke:#333; }
+.node .glyph-fg { stroke-width:1.6; pointer-events:none; }
+.node .glyph-fg-thin { stroke-width:1.2; pointer-events:none; }
+.node .glyph-thin { stroke-width:0.8; pointer-events:none; }
+.node .glyph-dot { fill:#333; stroke:none; pointer-events:none; }
+.node .glyph-dashed { stroke-dasharray:5 3; }
+.node-label { fill:#e8eaed; font-size:11px; text-anchor:middle; stroke:none; }
+.node-label.node-math { fill:#e8c46a; font-family:Consolas, "Cascadia Code", monospace; }
+.node-label.label-sans { font-family:"Segoe UI", system-ui, sans-serif; }
+.node-label.label-serif { font-family:Georgia, "Times New Roman", serif; }
+.node-label.label-mono { font-family:Consolas, "Cascadia Code", monospace; }
+.math-overlay { position:absolute; color:#e8eaed; font-size:14px; transform:translate(-50%,-50%); white-space:nowrap; text-shadow:0 1px 2px rgba(0,0,0,.6); }
+.math-hit { fill:transparent; pointer-events:all; }
+.node-label.on-paper { fill:#2b2f36; }
+.fill-router { fill:#e0e0ff; stroke:#222; stroke-width:1.4; }
+.fill-switch { fill:#e0ffe0; stroke:#222; stroke-width:1.4; }
+.fill-fw { fill:#ffe6e6; stroke:#222; stroke-width:1.4; }
+.fill-server { fill:#ffecd9; stroke:#222; stroke-width:1.4; }
+.fill-host { fill:#ebebff; stroke:#222; stroke-width:1.4; }
+.fill-cloud { fill:#f0f0f0; stroke:#222; stroke-width:1.4; }
+.fill-box { fill:#f6ebfb; stroke:#222; stroke-width:1.4; }
+.fill-basic { fill:#f5f5f5; stroke:#222; stroke-width:1.4; }
+.glyph-hitline { stroke:transparent; stroke-width:8; fill:none; }
+.glyph-hitbox { fill:transparent; stroke:none; }
+.glyph-text-empty { fill:none; stroke:var(--faint); stroke-width:1; stroke-dasharray:3 3; pointer-events:none; }
+.glyph-textbox { fill:none; stroke:var(--faint); stroke-width:1; stroke-dasharray:4 3; pointer-events:none; }
+.glyph-silhouette { fill:#3a3f47; stroke:none; }
+.glyph-fg-w { stroke:#fff; stroke-width:1.1; fill:none; pointer-events:none; }
+.glyph-brick { stroke:#222; stroke-width:0.8; fill:none; pointer-events:none; }
+.glyph-whitebody { fill:#fff; stroke:#222; stroke-width:1.4; }
+/* AP wifi arcs + dot (v0.4.0): silhouette-family marks OUTSIDE the body — a
+   lighter gray so they read on the dark canvas (the export draws them black
+   on paper, where white would vanish). */
+.glyph-arc { stroke:#8b93a1; stroke-width:2; fill:none; pointer-events:none; }
+.glyph-arc-dot { fill:#8b93a1; stroke:none; pointer-events:none; }
+.image-missing { fill:#ff8f85; font-size:10px; text-anchor:middle; }
+.glyph-missingbox { fill:none; stroke:#ff8f85; stroke-width:1; stroke-dasharray:4 3; }
+/* No !important here: the style controls only work WHILE a node is selected,
+   so an important declaration would beat every user fill/stroke/width inline
+   override (probe20 caught exactly this — "stroke colour does nothing").
+   Specificity (0,2,0) still beats the base .glyph-body/.fill-basic classes,
+   so unstyled nodes keep their orange selection highlight. */
+.node.selected .glyph-body { stroke:#e67e22; stroke-width:2.4; }
+.node.edge-source .glyph-body { stroke:#27ae60; stroke-width:2.2; }
+.sel-box { fill:none; stroke:var(--accent); stroke-width:1.2; stroke-dasharray:4 3; pointer-events:none; }
+.sel-handle { fill:#fff; stroke:var(--accent); stroke-width:1.2; }
+.sel-rot-line { stroke:var(--accent); stroke-width:1; pointer-events:none; }
+.sel-rot { fill:#fff; stroke:var(--accent); stroke-width:1.2; cursor:grab; }
+.sel-rot-arrow { fill:var(--accent); stroke:none; font-size:7px; pointer-events:none; }
+/* Vertex-editing handles for drawn strokes (v0.4.0): endpoints = squares,
+   curve control points = circles, arms = dashed lines back to the endpoint.
+   Same screen-space overlay layer as .sel-handle → constant size at any zoom. */
+.sel-vtx { fill:#fff; stroke:var(--accent); stroke-width:1.2; }
+.sel-ctrl { fill:#fff; stroke:var(--accent); stroke-width:1.4; }
+.sel-arm { stroke:var(--accent); stroke-width:1; stroke-dasharray:3 2; opacity:0.75; pointer-events:none; }
+/* PowerPoint-style smart guides while a move snaps onto another element. */
+.snap-guide { stroke:#f472b6; stroke-width:1; pointer-events:none; }
+.label-input { position:absolute; border:1px solid var(--btn-border); border-radius:4px; font-size:12px; padding:2px 5px; z-index:10; background:var(--btn-bg); color:var(--text); outline:none; }
+.label-input:focus { border-color:var(--accent); }
+textarea.label-input { resize:none; line-height:1.4; font-family:inherit; white-space:pre; }
+/* In-place text-box editing: transparent over the canvas copy (which is hidden
+   while editing), dashed accent frame mirrors the box, centred like the export. */
+.label-input.inline-edit { background:transparent; border:1px dashed var(--accent); color:var(--text); text-align:center;
+  box-sizing:border-box; padding:0; white-space:pre-wrap; overflow-wrap:break-word; }
+
+/* ---------- inspector ---------- */
+#inspectorBody { flex:1 1 auto; min-height:0; padding:2px 0 12px; overflow:auto; overscroll-behavior:contain; }
+#inspectorBody[hidden] { display:none; }
+.insp-row { display:flex; justify-content:space-between; gap:10px; padding:5px 12px; border-bottom:1px dotted var(--border-soft); font-size:12px; }
+.insp-k { color:var(--muted); }
+.insp-v { text-align:right; word-break:break-all; }
+.insp-empty { color:var(--faint); font-style:italic; padding:8px 12px; }
+.insp-section { padding:9px 12px 3px; font-size:10.5px; text-transform:uppercase; letter-spacing:.14em; color:var(--faint); }
+.insp-form { display:grid; grid-template-columns:auto 1fr; gap:8px; padding:5px 10px; align-items:center; }
+.insp-form label { font-size:11px; color:var(--muted); }
+.insp-form input, .insp-form select { width:100%; box-sizing:border-box; font-size:12px; padding:3px 6px; border:1px solid var(--btn-border); border-radius:5px; background:var(--btn-bg); color:var(--text); }
+.insp-form input:focus, .insp-form select:focus { outline:1px solid var(--accent); }
+.insp-form select { cursor:pointer; }
+#inspSnippet { width:calc(100% - 20px); margin:4px 10px; min-height:110px; resize:vertical; box-sizing:border-box; font-family:"Cascadia Code", Consolas, monospace; font-size:11px; line-height:1.45; padding:5px 7px; border:1px solid var(--btn-border); border-radius:5px; background:var(--code-bg); color:var(--text); }
+.insp-note { padding:0 12px; font-size:10px; color:var(--faint); font-style:italic; }
+.insp-actions { display:flex; gap:8px; padding:9px 10px; }
+.insp-actions button { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--btn-border); background:var(--btn-bg); color:var(--btn-text); border-radius:6px; padding:4px 11px; cursor:pointer; font-size:12px; }
+.insp-actions button:hover { border-color:var(--accent); }
+#inspDelete:hover { border-color:#ff8f85; color:#ff8f85; }
+
+/* ---------- library search (phase 10) ---------- */
+#libSearchRow { flex:0 0 auto; padding:7px 10px; border-bottom:1px solid var(--border-soft); }
+#libSearch { width:100%; box-sizing:border-box; background:var(--btn-bg); border:1px solid var(--btn-border); border-radius:6px; padding:5px 10px; color:var(--text); font-size:12px; outline:none; }
+#libSearch:focus { border-color:var(--accent); }
+#libSearch::placeholder { color:var(--faint); }
+/* Filter results: cards/sections that don't match the search */
+.filtered-out { display:none !important; }
+
+/* ---------- menubar dropdown menus (phase 10) ---------- */
+.menubar .spacer { flex:1 1 auto; }
+.menu-item.open { background:var(--accent-dim); color:#fff; }
+#menuLayer { position:absolute; z-index:60; min-width:240px; background:var(--panel); border:1px solid var(--btn-border); border-radius:8px; box-shadow:0 10px 26px rgba(0,0,0,.55); padding:5px; }
+#menuLayer[hidden] { display:none; }
+.menu-entry { display:flex; width:100%; text-align:left; align-items:center; gap:8px; padding:7px 10px; border-radius:5px; color:var(--text); font-size:12.5px; cursor:pointer; border:none; background:none; white-space:nowrap; }
+.menu-entry:hover { background:var(--accent-dim); color:#eaf1ff; }
+.menu-entry .mk { margin-left:auto; padding-left:14px; color:var(--faint); font-size:11px; }
+.menu-entry:hover .mk { color:#c9d8ff; }
+.menu-entry.sub { padding-left:24px; }
+.menu-entry .arrow { margin-left:auto; color:var(--faint); font-size:10px; }
+.menu-sep { height:1px; background:var(--border-soft); margin:5px 6px; }
+.menu-sub[hidden] { display:none; }
+
+/* ---------- help overlay (phase 10) ---------- */
+#helpOverlay { position:absolute; inset:0; z-index:70; background:rgba(10,12,15,.66); display:flex; align-items:center; justify-content:center; }
+#helpOverlay[hidden] { display:none; }
+.help-panel { width:min(720px, 92%); max-height:84%; display:flex; flex-direction:column; background:var(--panel); border:1px solid var(--btn-border); border-radius:10px; box-shadow:0 12px 30px rgba(0,0,0,.55); }
+.help-head { display:flex; align-items:center; justify-content:space-between; padding:10px 14px; border-bottom:1px solid var(--border-soft); font-weight:600; font-size:13px; }
+#helpCloseBtn { color:var(--muted); font-size:13px; padding:2px 8px; border-radius:4px; }
+#helpCloseBtn:hover { color:#fff; background:var(--hover); }
+.help-body { overflow:auto; overscroll-behavior:contain; padding:2px 18px 16px; font-size:12.5px; line-height:1.55; }
+.help-article h3 { font-size:13px; color:var(--accent); margin:16px 0 6px; }
+.help-article p, .help-article li { color:#c9cdd3; margin:4px 0; }
+.help-article ul { padding-left:18px; margin:6px 0; }
+.help-article b { color:var(--text); }
+.help-article kbd { background:var(--btn-bg); border:1px solid var(--btn-border); border-radius:4px; padding:0 5px; font-family:Consolas, monospace; font-size:11px; color:var(--text); }
+
+.tbtn[hidden] { display:none; }
+
+/* ---------- footer (mockup status strip; Joplin renders Apply/Cancel below) ---------- */
+#footer { flex:0 0 auto; min-height:36px; display:flex; align-items:center; justify-content:space-between; gap:14px; padding:0 14px; background:var(--panel); border-top:1px solid var(--border); font-size:11.5px; color:var(--faint); }
+#footer .status { display:flex; gap:16px; align-items:center; min-width:0; }
+#footer .status b { color:var(--muted); font-weight:500; }
+#footer .fsep { width:1px; height:14px; background:var(--border); flex:0 0 auto; }
+#lnCol, #footerZoom { font-variant-numeric:tabular-nums; }
+#stMode, #stSel, #stEl, #stPerf { white-space:nowrap; }
+#stHint { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
+#stOk { color:#7ee2a8; font-weight:600; white-space:nowrap; }
+#stOk.err { color:#ff8f85; }
+#stBuild { color:var(--faint); font-size:10px; white-space:nowrap; }
+</style></head><body><div id="rightPanel" class="panel"><div class="panel-header"><div class="rp-tabs"><button class="rp-tab active">Library</button><button class="rp-tab">Inspector</button></div></div><div class="panel-body"><div class="lib-section"><div class="section-title">Network</div><div class="lib-grid"><div class="lib-card" data-lib="x"><div class="lib-head"><svg width="14" height="14" viewBox="0 0 12 12"><rect x="1" y="3" width="10" height="6" fill="#222"/></svg><span>Router</span></div><div class="lib-preview"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" version="1.1" width="34.76" height="31.44" viewBox="0 0 34.76 31.44">
+<path transform="matrix(1,0,0,-1,19.03968,15.717876)" d="M11.33871 0C11.33871 6.26227 6.26227 11.33871 0 11.33871-6.26227 11.33871-11.33871 6.26227-11.33871 0-11.33871-6.26227-6.26227-11.33871 0-11.33871 6.26227-11.33871 11.33871-6.26227 11.33871 0ZM0 0" fill="#f5f5f5"/>
+<path transform="matrix(1,0,0,-1,19.03968,15.717876)" stroke-width=".79701" stroke-linecap="butt" stroke-miterlimit="10" stroke-linejoin="miter" fill="none" stroke="#000000" d="M11.33871 0C11.33871 6.26227 6.26227 11.33871 0 11.33871-6.26227 11.33871-11.33871 6.26227-11.33871 0-11.33871-6.26227-6.26227-11.33871 0-11.33871 6.26227-11.33871 11.33871-6.26227 11.33871 0ZM0 0"/>
+</svg>
+</div></div><div class="lib-card" data-lib="x"><div class="lib-head"><svg width="14" height="14" viewBox="0 0 12 12"><rect x="1" y="3" width="10" height="6" fill="#222"/></svg><span>Switch</span></div><div class="lib-preview"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" version="1.1" width="36.25" height="22.94" viewBox="0 0 36.25 22.94">
+<defs>
+<path id="font_1_83" d="M.6409912 .49668885C.6409912 .5956421 .5379944 .6826172 .39898683 .6826172H.039993287V.6516113H.06298828C.13999939 .6516113 .14199829 .64060977 .14199829 .6036377V.0789032C.14199829 .041915895 .13999939 .030929566 .06298828 .030929566H.039993287V0C.084991458 .0029296876 .14099121 .0029296876 .18699646 .0029296876 .23298645 .0029907227 .2889862 .0029907227 .33399964 0V.0309906H.31098939C.23399353 .0309906 .23199463 .041992189 .23199463 .07896423V.31378175H.39898683C.5389862 .31378175 .6409912 .40075685 .6409912 .4967041V.49668885M.5389862 .4967041C.5389862 .4517212 .5389862 .34179688 .37298585 .34179688H.22898865V.6106262C.22898865 .64460757 .23098755 .6516113 .27799989 .6516113H.37399293C.5389862 .6516113 .5389862 .54167178 .5389862 .4967041Z"/>
+<path id="font_1_42" d="M.6839905 .23170471C.6839905 .24171448 .6839905 .25073243 .66999819 .25073243 .6569977 .25073243 .6569977 .24372864 .6559906 .2347107 .647995 .082595828 .5279999 .008529663 .4249878 .008529663 .33999635 .008529663 .15899658 .061569215 .15899658 .34179688 .15899658 .6210327 .34098817 .67407229 .42399598 .67407229 .522995 .67407229 .6279907 .5990143 .6519928 .4368744 .6539917 .4238739 .6549988 .41886903 .66799929 .41886903 .6839905 .41886903 .6839905 .4238739 .6839905 .44488526V.67907717C.6839905 .69607546 .6839905 .7050781 .6719971 .7050781 .6649933 .7050781 .6619873 .70207217 .6559906 .69306948L.6049957 .61802676C.57299807 .64904788 .5159912 .7050781 .4149933 .7050781 .22099304 .7050781 .056991579 .5439606 .056991579 .34179688 .056991579 .13563538 .22299195-.022460938 .4149933-.022460938 .58099368-.022460938 .6839905 .11462402 .6839905 .23170471Z"/>
+<path id="font_1_82" d="M.43199159 0V.0309906H.3999939C.30699159 .0309906 .3039856 .042999269 .3039856 .08001709V.63912966C.3039856 .6640167 .30299378 .6660156 .27799989 .6660156 .21598816 .60227969 .12399292 .60227969 .09298706 .60227969V.57128909C.11199951 .57128909 .17298889 .57128909 .22698975 .5972748V.08001709C.22698975 .042999269 .22399903 .0309906 .1309967 .0309906H.09899902V0C.1349945 .0029907227 .22399903 .0029907227 .2649994 .0029907227 .30599977 .0029907227 .3959961 .0029907227 .43199159 0Z"/>
+</defs>
+<path transform="matrix(1,0,0,-1,19.78627,11.469837)" d="M-12.08531-7.08669H12.08531V7.0866806H-12.08531Z" fill="#ebebff"/>
+<path transform="matrix(1,0,0,-1,19.78627,11.469837)" stroke-width=".79701" stroke-linecap="butt" stroke-miterlimit="10" stroke-linejoin="miter" fill="none" stroke="#000000" d="M-12.08531-7.08669H12.08531V7.0866806H-12.08531Z"/>
+<use data-text="P" xlink:href="#font_1_83" transform="matrix(8.966376,0,0,-8.966376,11.02153,14.53191)"/>
+<use data-text="C" xlink:href="#font_1_42" transform="matrix(8.966376,0,0,-8.966376,17.289029,14.53191)"/>
+<use data-text="1" xlink:href="#font_1_82" transform="matrix(8.966376,0,0,-8.966376,23.942078,14.53191)"/>
+</svg>
+</div></div><div class="lib-card" data-lib="x"><div class="lib-head"><svg width="14" height="14" viewBox="0 0 12 12"><rect x="1" y="3" width="10" height="6" fill="#222"/></svg><span>Firewall</span></div><div class="lib-preview"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" version="1.1" width="70.82" height="59.71" viewBox="0 0 70.82 59.71">
+<defs>
+<path id="font_1_76" d="M.7319946 .6516113V.6826172C.6779938 .680603 .6629944 .6796112 .61499026 .6796112 .56599429 .6796112 .5529938 .680603 .49699403 .6826172V.6516113C.598999 .6516113 .598999 .6036377 .598999 .5766449V.1499176L.23599243 .6706085C.22799683 .6826172 .22499085 .6826172 .20599365 .6826172H.037994386V.6516113H.06599426C.11399841 .6516113 .13999939 .64460757 .13999939 .64460757V.10594177C.13999939 .07896423 .13999939 .0309906 .037994386 .0309906V0C.09298706 .0019989014 .10699463 .0029907227 .1559906 .0029907227 .20399475 .0029907227 .21899414 .0019989014 .272995 0V.0309906C.17098999 .0309906 .17098999 .07896423 .17098999 .10594177V.6216278L.59599307 .011993408C.60398867 0 .60899356 0 .6139984 0 .6299896 0 .6299896 .0079956059 .6299896 .026992798V.5766449C.6299896 .6036377 .6299896 .6516113 .7319946 .6516113Z"/>
+<path id="font_1_49" d="M.6689911 .2579193H.6409912C.6159973 .10296631 .58999636 .0309906 .4189911 .0309906H.2789917C.23199463 .0309906 .22999573 .037994386 .22999573 .07197571V.33789063H.32299806C.42099 .33789063 .43299867 .30690003 .43299867 .220932H.46099855V.48606874H.43299867C.43299867 .39994813 .42099 .36888124 .32299806 .36888124H.22999573V.6077728C.22999573 .6416931 .23199463 .64868167 .2789917 .64868167H.41299439C.56900027 .64868167 .5970001 .59480288 .61299136 .45507813H.6409912L.61299136 .6796875H.037994386V.64868167H.06098938C.13798523 .64868167 .13999939 .6377106 .13999939 .60079959V.07899475C.13999939 .041992189 .13798523 .0309906 .06098938 .0309906H.037994386V0H.6259918L.6689911 .2579193Z"/>
+<path id="font_1_104" d="M.70399478 .451828 .6839905 .6767578H.056991579L.036987306 .451828H.06498718C.07899475 .61676028 .09899902 .64575198 .24899292 .64575198 .2679901 .64575198 .29699708 .64575198 .30699159 .64375308 .32499696 .63975527 .32598878 .6297455 .32598878 .60476687V.07997131C.32598878 .04598999 .32598878 .0309906 .22099304 .0309906H.18199158V0C.21798706 .0029907227 .32798768 .0029907227 .37098695 .0029907227 .4139862 .0029907227 .5239868 .0029907227 .55999758 0V.0309906H.5209961C.41600038 .0309906 .41600038 .04598999 .41600038 .07997131V.60476687C.41600038 .63075259 .4169922 .63975527 .43699647 .64375308 .44699098 .64575198 .47399903 .64575198 .49198915 .64575198 .6419983 .64575198 .6619873 .61676028 .6759949 .451828H.70399478Z"/>
+<path id="font_1_82" d="M.43199159 0V.0309906H.3999939C.30699159 .0309906 .3039856 .042999269 .3039856 .08001709V.63912966C.3039856 .6640167 .30299378 .6660156 .27799989 .6660156 .21598816 .60227969 .12399292 .60227969 .09298706 .60227969V.57128909C.11199951 .57128909 .17298889 .57128909 .22698975 .5972748V.08001709C.22698975 .042999269 .22399903 .0309906 .1309967 .0309906H.09899902V0C.1349945 .0029907227 .22399903 .0029907227 .2649994 .0029907227 .30599977 .0029907227 .3959961 .0029907227 .43199159 0Z"/>
+</defs>
+<path transform="matrix(1,0,0,-1,37.06638,22.413277)" stroke-width=".3985" stroke-linecap="butt" stroke-miterlimit="10" stroke-linejoin="miter" fill="none" stroke="#000000" d="M8.35199 10.60043C7.40373 14.1393 3.66368 17.0086 0 17.00859-3.66368 17.0086-7.40373 14.1393-8.35199 10.60043-9.97694 13.23343-13.6977 14.64792-16.66154 13.75981-19.62541 12.87167-21.9564 9.6441-21.86565 6.55135-23.54634 7.2729-25.82684 6.69275-26.95883 5.25609-28.09077 3.81938-28.1221 1.4652-27.02731 0-28.1221-1.4652-28.09174-3.81816-26.9598-5.25488-25.8278-6.69154-23.54634-7.2729-21.86565-6.55135-21.9564-9.6441-19.62653-12.8715-16.66266-13.75964-13.6988-14.64775-9.97694-13.23343-8.35199-10.60043-7.40373-14.1393-3.66368-17.0086 0-17.00859 3.66368-17.0086 7.40373-14.1393 8.35199-10.60043 9.97694-13.23343 13.6977-14.64792 16.66154-13.75981 19.62541-12.87167 21.9564-9.6441 21.86565-6.55135 23.54634-7.2729 25.82684-6.69275 26.95883-5.25609 28.09077-3.81938 28.1221-1.4652 27.02731 0 28.1221 1.4652 28.09174 3.81816 26.9598 5.25488 25.8278 6.69154 23.54634 7.2729 21.86565 6.55135 21.9564 9.6441 19.62653 12.8715 16.66266 13.75964 13.6988 14.64775 9.97694 13.23343 8.35199 10.60043Z"/>
+<use data-text="N" xlink:href="#font_1_76" transform="matrix(8.966376,0,0,-8.966376,24.84507,52.404794)"/>
+<use data-text="E" xlink:href="#font_1_49" transform="matrix(8.966376,0,0,-8.966376,31.758147,52.404794)"/>
+<use data-text="T" xlink:href="#font_1_104" transform="matrix(8.966376,0,0,-8.966376,38.025644,52.404794)"/>
+<use data-text="1" xlink:href="#font_1_82" transform="matrix(8.966376,0,0,-8.966376,44.678697,52.404794)"/>
+</svg>
+</div></div><div class="lib-card" data-lib="x"><div class="lib-head"><svg width="14" height="14" viewBox="0 0 12 12"><rect x="1" y="3" width="10" height="6" fill="#222"/></svg><span>Server</span></div><div class="lib-preview"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" version="1.1" width="36.35" height="20.78" viewBox="0 0 36.35 20.78">
+<defs>
+<path id="font_1_104" d="M.70399478 .451828 .6839905 .6767578H.056991579L.036987306 .451828H.06498718C.07899475 .61676028 .09899902 .64575198 .24899292 .64575198 .2679901 .64575198 .29699708 .64575198 .30699159 .64375308 .32499696 .63975527 .32598878 .6297455 .32598878 .60476687V.07997131C.32598878 .04598999 .32598878 .0309906 .22099304 .0309906H.18199158V0C.21798706 .0029907227 .32798768 .0029907227 .37098695 .0029907227 .4139862 .0029907227 .5239868 .0029907227 .55999758 0V.0309906H.5209961C.41600038 .0309906 .41600038 .04598999 .41600038 .07997131V.60476687C.41600038 .63075259 .4169922 .63975527 .43699647 .64375308 .44699098 .64575198 .47399903 .64575198 .49198915 .64575198 .6419983 .64575198 .6619873 .61676028 .6759949 .451828H.70399478Z"/>
+<path id="font_1_50" d="M.4269867 .11936951C.4269867 .12637329 .42199708 .13237 .41299439 .13237 .40299989 .13237 .3999939 .12536621 .39898683 .12136841 .36499024 .019256592 .27598573 .01725769 .26098634 .01725769 .21299744 .01725769 .17199707 .044281007 .14898682 .078323367 .115997318 .12736511 .114990238 .18743897 .114990238 .22949219H.3999939C.42199708 .22949219 .4269867 .22949219 .4269867 .25048829 .4269867 .35333253 .37098695 .4482422 .24299622 .4482422 .12298584 .4482422 .0289917 .3443451 .0289917 .22047425 .0289917 .08932495 .13398743-.0107421879 .2559967-.0107421879 .37799073-.0107421879 .4269867 .096343997 .4269867 .11936951M.35899354 .253479H.115997318C.125 .40725709 .21499634 .42323304 .24299622 .42323304 .2979889 .42323304 .35798646 .38130189 .35899354 .253479Z"/>
+<path id="font_1_116" d="M.5279999 0V.0309906C.48799134 .0309906 .45799256 .0309906 .43598939 .05897522L.30499269 .22491455C.2979889 .23390198 .2979889 .23590088 .2979889 .23590088 .2979889 .23590088 .37599183 .33285523 .38398744 .3408661 .4149933 .37483216 .44898988 .39866639 .5099945 .3996582V.43066407C.48098756 .42765809 .45399476 .42765809 .4249878 .42765809 .3869934 .42765809 .36898805 .42765809 .32899476 .43066407V.3996582C.34399415 .39767457 .35699464 .38972474 .35699464 .3698578 .35699464 .35386659 .34799195 .342865 .34298707 .3368683L.2789917 .2578888 .20098877 .3568573C.19400025 .36586 .19198609 .3678589 .19198609 .37483216 .19198609 .38674928 .20298767 .39866639 .22599793 .3996582V.43066407C.18798828 .4286499 .1619873 .42765809 .116989139 .42765809 .116989139 .42765809 .057998659 .42765809 .018997193 .43066407V.3996582C.08799744 .3996582 .08999634 .39767457 .13598633 .3388672L.23899842 .20991516 .14199829 .0929718C.09199524 .032989503 .034988405 .0309906 .01399231 .0309906V0C.042999269 .0029907227 .069992069 .0029907227 .09899902 .0029907227 .1309967 .0029907227 .16299439 .0019989014 .19499207 0V.0309906C.16999817 .033996583 .16699219 .050979616 .16699219 .06097412 .16699219 .0639801 .16699219 .07797241 .18199158 .095962528 .20599365 .12695313 .23199463 .15693665 .25698854 .18692017L.33599855 .08596802C.35499574 .0639801 .35499574 .0619812 .35499574 .055984498 .35499574 .04498291 .34498597 .03199768 .32099916 .0309906V0C.36299134 .0019989014 .3869934 .0029907227 .42999269 .0029907227 .42999269 .0029907227 .4889984 .0029907227 .5279999 0Z"/>
+<path id="font_1_105" d="M.34199525 .12408447V.18099976H.31399537V.1270752C.31399537 .05319214 .2829895 .01725769 .24699402 .01725769 .17999268 .01725769 .17999268 .1051178 .17999268 .12309265V.3996582H.32499696V.43066407H.17999268V.6142578H.1519928C.15098572 .5304413 .115997318 .42765809 .018997193 .4246521V.3996582H.10598755V.12408447C.10598755 .012252808 .18699646-.0107421879 .23999024-.0107421879 .30699159-.011001587 .34199525 .052993776 .34199525 .12399292V.12408447Z"/>
+</defs>
+<use data-text="T" xlink:href="#font_1_104" transform="matrix(8.966376,0,0,-8.966376,10.623032,13.375832)"/>
+<use data-text="e" xlink:href="#font_1_50" transform="matrix(8.966376,0,0,-8.966376,16.513943,13.375832)"/>
+<use data-text="x" xlink:href="#font_1_116" transform="matrix(8.966376,0,0,-8.966376,20.611577,13.375832)"/>
+<use data-text="t" xlink:href="#font_1_105" transform="matrix(8.966376,0,0,-8.966376,25.471352,13.375832)"/>
+</svg>
+</div></div><div class="lib-card" data-lib="x"><div class="lib-head"><svg width="14" height="14" viewBox="0 0 12 12"><rect x="1" y="3" width="10" height="6" fill="#222"/></svg><span>Host</span></div><div class="lib-preview"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" version="1.1" width="68.78" height="8.77" viewBox="0 0 68.78 8.77">
+<path transform="matrix(1,0,0,-1,7.701111,4.386444)" stroke-width=".79701" stroke-linecap="butt" stroke-miterlimit="10" stroke-linejoin="miter" fill="none" stroke="#000000" d="M0 0H56.69362"/>
+</svg>
+</div></div><div class="lib-card" data-lib="x"><div class="lib-head"><svg width="14" height="14" viewBox="0 0 12 12"><rect x="1" y="3" width="10" height="6" fill="#222"/></svg><span>Cloud</span></div><div class="lib-preview"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" version="1.1" width="46.1" height="31.44" viewBox="0 0 46.1 31.44">
+<defs>
+<path id="font_1_34" d="M.66999819 .18199158C.66999819 .27198792 .58299258 .34498597 .47200013 .35699464 .57099917 .37677003 .6409912 .43974305 .6409912 .51368716 .6409912 .6016388 .54499819 .6826172 .41299439 .6826172H.040985109V.6516113H.06399536C.14099121 .6516113 .14299011 .64060977 .14299011 .6036377V.07896423C.14299011 .041992189 .14099121 .0309906 .06399536 .0309906H.040985109V0H.44099427C.57598879-.00022888184 .66999819 .088760379 .66999819 .1817627V.18199158M.54499819 .51368716C.54499819 .4367218 .47799684 .36776734 .38398744 .36776734H.22698975V.6106262C.22698975 .64460757 .22898865 .6516113 .27598573 .6516113H.4059906C.5039978 .6517639 .54499819 .573761 .54499819 .5137634V.51368716M.57099917 .18388367C.57099917 .106933597 .5109863 .0309906 .4079895 .0309906H.27598573C.22898865 .0309906 .22698975 .037994386 .22698975 .07196045V.34277345H.41600038C.5319977 .34298707 .57099917 .24499512 .57099917 .18399048V.18388367Z"/>
+<path id="font_1_80" d="M.7409973 .3387909C.7409973 .54296877 .58599856 .7050781 .39898683 .7050781 .21199036 .7050781 .056991579 .54196169 .056991579 .3387909 .056991579 .13563538 .21299744-.022460938 .39898683-.022460938 .58499148-.022460938 .7409973 .13563538 .7409973 .3387909M.6389923 .35380555C.6389923 .09559631 .5 .007537842 .39898683 .007537842 .2979889 .007537842 .15899658 .09559631 .15899658 .35380555 .15899658 .5980072 .3019867 .677063 .39898683 .677063 .49598695 .677063 .6389923 .5980072 .6389923 .35380555Z"/>
+<path id="font_1_115" d="M.74398806 0V.0309906H.72698977C.67900088 .0309906 .6539917 .034957887 .6329956 .06567383L.41299439 .3844757 .5549927 .5863495C.59999087 .65060427 .6799927 .6516113 .70098879 .6516113V.6826172C.6499939 .6796112 .61299136 .6796112 .58999636 .6796112L.46398927 .6826172V.6516113C.5059967 .65060427 .5239868 .6254425 .5239868 .6063385 .5239868 .5973511 .5209961 .5903473 .5130005 .5793457L.3939972 .41145326 .2599945 .6043396C.25698854 .6083374 .2519989 .6153717 .2519989 .6214142 .2519989 .631485 .269989 .65060427 .31498719 .6516113V.6826172C.27398683 .6796112 .21299744 .6796112 .16999817 .6796112L.039993287 .6826172V.6516113H.056991579C.12599182 .6516113 .13398743 .63952639 .1539917 .61035159L.34298707 .33850099 .17298889 .09667969C.1269989 .031982423 .04899597 .0309906 .025985718 .0309906V0C.07699585 .0029907227 .115997318 .0029907227 .13798523 .0029907227L.2630005 0V.0309906C.21699524 .032974245 .20298767 .06071472 .20298767 .075668338 .20298767 .08666992 .20799256 .093673709 .21299744 .10066223L.3619995 .31152345 .5239868 .075668338C.5319977 .06567383 .5319977 .063690189 .5319977 .06071472 .5319977 .048828126 .5099945 .031982423 .46998597 .0309906V0C.5149994 .0029907227 .56799319 .0029907227 .6139984 .0029907227L.74398806 0Z"/>
+<path id="font_1_82" d="M.43199159 0V.0309906H.3999939C.30699159 .0309906 .3039856 .042999269 .3039856 .08001709V.63912966C.3039856 .6640167 .30299378 .6660156 .27799989 .6660156 .21598816 .60227969 .12399292 .60227969 .09298706 .60227969V.57128909C.11199951 .57128909 .17298889 .57128909 .22698975 .5972748V.08001709C.22698975 .042999269 .22399903 .0309906 .1309967 .0309906H.09899902V0C.1349945 .0029907227 .22399903 .0029907227 .2649994 .0029907227 .30599977 .0029907227 .3959961 .0029907227 .43199159 0Z"/>
+</defs>
+<path transform="matrix(1,0,0,-1,24.70897,15.717876)" d="M-17.00807-11.33871H17.00809V11.338719H-17.00807Z" fill="#f5ebf5"/>
+<path transform="matrix(1,0,0,-1,24.70897,15.717876)" stroke-width=".79701" stroke-linecap="butt" stroke-miterlimit="10" stroke-linejoin="miter" fill="none" stroke="#000000" d="M-17.00807-11.33871H17.00809V11.338719H-17.00807Z"/>
+<use data-text="B" xlink:href="#font_1_34" transform="matrix(8.966376,0,0,-8.966376,12.232101,18.77995)"/>
+<use data-text="O" xlink:href="#font_1_80" transform="matrix(8.966376,0,0,-8.966376,18.759625,18.77995)"/>
+<use data-text="X" xlink:href="#font_1_115" transform="matrix(8.966376,0,0,-8.966376,25.672703,18.77995)"/>
+<use data-text="1" xlink:href="#font_1_82" transform="matrix(8.966376,0,0,-8.966376,32.585779,18.77995)"/>
+</svg>
+</div></div><div class="lib-card" data-lib="x"><div class="lib-head"><svg width="14" height="14" viewBox="0 0 12 12"><rect x="1" y="3" width="10" height="6" fill="#222"/></svg><span>Database</span></div><div class="lib-preview"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" version="1.1" width="48.14" height="51.4" viewBox="0 0 48.14 51.4">
+<defs>
+<path id="font_1_83" d="M.6409912 .49668885C.6409912 .5956421 .5379944 .6826172 .39898683 .6826172H.039993287V.6516113H.06298828C.13999939 .6516113 .14199829 .64060977 .14199829 .6036377V.0789032C.14199829 .041915895 .13999939 .030929566 .06298828 .030929566H.039993287V0C.084991458 .0029296876 .14099121 .0029296876 .18699646 .0029296876 .23298645 .0029907227 .2889862 .0029907227 .33399964 0V.0309906H.31098939C.23399353 .0309906 .23199463 .041992189 .23199463 .07896423V.31378175H.39898683C.5389862 .31378175 .6409912 .40075685 .6409912 .4967041V.49668885M.5389862 .4967041C.5389862 .4517212 .5389862 .34179688 .37298585 .34179688H.22898865V.6106262C.22898865 .64460757 .23098755 .6516113 .27799989 .6516113H.37399293C.5389862 .6516113 .5389862 .54167178 .5389862 .4967041Z"/>
+<path id="font_1_42" d="M.6839905 .23170471C.6839905 .24171448 .6839905 .25073243 .66999819 .25073243 .6569977 .25073243 .6569977 .24372864 .6559906 .2347107 .647995 .082595828 .5279999 .008529663 .4249878 .008529663 .33999635 .008529663 .15899658 .061569215 .15899658 .34179688 .15899658 .6210327 .34098817 .67407229 .42399598 .67407229 .522995 .67407229 .6279907 .5990143 .6519928 .4368744 .6539917 .4238739 .6549988 .41886903 .66799929 .41886903 .6839905 .41886903 .6839905 .4238739 .6839905 .44488526V.67907717C.6839905 .69607546 .6839905 .7050781 .6719971 .7050781 .6649933 .7050781 .6619873 .70207217 .6559906 .69306948L.6049957 .61802676C.57299807 .64904788 .5159912 .7050781 .4149933 .7050781 .22099304 .7050781 .056991579 .5439606 .056991579 .34179688 .056991579 .13563538 .22299195-.022460938 .4149933-.022460938 .58099368-.022460938 .6839905 .11462402 .6839905 .23170471Z"/>
+<path id="font_1_82" d="M.43199159 0V.0309906H.3999939C.30699159 .0309906 .3039856 .042999269 .3039856 .08001709V.63912966C.3039856 .6640167 .30299378 .6660156 .27799989 .6660156 .21598816 .60227969 .12399292 .60227969 .09298706 .60227969V.57128909C.11199951 .57128909 .17298889 .57128909 .22698975 .5972748V.08001709C.22698975 .042999269 .22399903 .0309906 .1309967 .0309906H.09899902V0C.1349945 .0029907227 .22399903 .0029907227 .2649994 .0029907227 .30599977 .0029907227 .3959961 .0029907227 .43199159 0Z"/>
+</defs>
+<path transform="matrix(1,0,0,-1,25.727799,18.158005)" d="M-11.33871-7.08669V7.08669H11.33871V-7.08669ZM11.33871 7.08669"/>
+<path transform="matrix(1,0,0,-1,25.727799,18.158005)" d="M-11.33871 7.08669-5.66934 12.75604H17.00807L11.33871 7.08669Z"/>
+<path transform="matrix(1,0,0,-1,25.727799,18.158005)" d="M11.33871 7.08669 17.00807 12.75604V-1.41731L11.33871-7.08669Z"/>
+<path transform="matrix(1,0,0,-1,25.727799,18.158005)" stroke-width=".3985" stroke-linecap="butt" stroke-miterlimit="10" stroke-linejoin="miter" fill="none" stroke="#ffffff" d="M-8.50403 3.4016H8.50403"/>
+<path transform="matrix(1,0,0,-1,25.727799,18.158005)" stroke-width=".3985" stroke-linecap="butt" stroke-miterlimit="10" stroke-linejoin="miter" fill="none" stroke="#ffffff" d="M-8.50403-.56693H8.50403"/>
+<use data-text="P" xlink:href="#font_1_83" transform="matrix(8.966376,0,0,-8.966376,16.963059,43.897523)"/>
+<use data-text="C" xlink:href="#font_1_42" transform="matrix(8.966376,0,0,-8.966376,23.230557,43.897523)"/>
+<use data-text="1" xlink:href="#font_1_82" transform="matrix(8.966376,0,0,-8.966376,29.883606,43.897523)"/>
+</svg>
+</div></div><div class="lib-card" data-lib="x"><div class="lib-head"><svg width="14" height="14" viewBox="0 0 12 12"><rect x="1" y="3" width="10" height="6" fill="#222"/></svg><span>Monitor</span></div><div class="lib-preview"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" version="1.1" width="41.12" height="28.61" viewBox="0 0 41.12 28.61">
+<defs>
+<clipPath id="clip_1">
+<path transform="matrix(1,0,0,-1,22.220639,14.305195)" d="M-14.5197-9.92137H14.51971V9.92137H-14.5197Z"/>
+</clipPath>
+<path id="font_2_97" d="M.5130005 .18504334C.5130005 .24205017 .49198915 .28604127 .46798707 .31604005 .4249878 .37104798 .37998963 .38204957 .31498719 .39704896L.22698975 .41804505C.14698792 .43804933 .12098694 .5020447 .12098694 .546051 .12098694 .6130676 .1749878 .677063 .25898744 .677063 .3880005 .677063 .43998719 .5810547 .45399476 .4800415 .45700074 .4610443 .45799256 .4560547 .46998597 .4560547 .48399354 .4560547 .48399354 .4630432 .48399354 .48405458V.677063C.48399354 .69706729 .48399354 .7050781 .47200013 .7050781 .46499635 .7050781 .46398927 .70407107 .45700074 .69207766 .44400025 .67407229 .45399476 .68707278 .42099 .6350708 .4039917 .6550751 .35198976 .7050781 .2579956 .7050781 .14099121 .7047119 .056991579 .6137085 .056991579 .51171877 .056991579 .4336853 .10398865 .38565064 .10899353 .38064576 .1539917 .33662416 .17199707 .33161927 .29100038 .30360414 .37199403 .28459168 .3809967 .28259278 .4139862 .24856568 .4139862 .24856568 .44898988 .21055603 .44898988 .1515503 .44898988 .08354187 .3999939 .008529663 .30899049 .008529663 .23199463 .008529663 .09298706 .040542604 .084991458 .20555115 .083999637 .22055054 .083999637 .2265625 .070999149 .2265625 .056991579 .2265625 .056991579 .21855164 .056991579 .19854737V.0055389406C.056991579-.014465332 .056991579-.022460938 .068984989-.022460938 .07598877-.022460938 .07699585-.021469117 .083999637-.009475708 .09700012 .008529663 .08699036-.004470825 .11999512 .047531129 .18199158-.012466431 .26098634-.022460938 .30999757-.022460938 .43199159-.022460938 .5130005 .07752991 .5130005 .18452454V.18504334Z"/>
+<path id="font_2_95" d="M.7519989 .088897708C.7519989 .09489441 .7519989 .10687256 .73799136 .10687256 .72499087 .10687256 .72499087 .09788513 .723999 .08988953 .71899417 .026992798 .6879883 .0029907227 .6569977 .0029907227 .625 .0029907227 .6139984 .022994996 .60598757 .039978029 .5970001 .061935426 .58799746 .12983704 .58200076 .17475891 .57398989 .23666382 .5649872 .3035431 .45399476 .33850099 .548996 .36550904 .6269989 .42453004 .6269989 .5025635 .6269989 .601593 .5059967 .6826172 .35899354 .6826172H.039993287V.6516113H.06298828C.13999939 .6516113 .14199829 .64060977 .14199829 .6035919V.07891846C.14199829 .04197693 .13999939 .0309906 .06298828 .0309906H.039993287V0C.08699036 .0029907227 .13699341 .0029907227 .18499756 .0029907227 .23298645 .0029907227 .2829895 .0029907227 .33099366 0V.0309906H.30799867C.23098755 .0309906 .22898865 .04197693 .22898865 .07891846V.32850648H.34899903C.42099 .32850648 .45298768 .29057313 .45700074 .28657533 .4869995 .24963379 .4869995 .23466492 .4869995 .16377259 .4869995 .09687805 .4869995 .052963258 .5349884 .01499939 .58200076-.022003174 .6419983-.022003174 .6529999-.022003174 .7369995-.022003174 .7519989 .064941409 .7519989 .088897708M.5249939 .5025635C.5249939 .41653443 .48098756 .35351563 .34498597 .35351563H.22898865V.6105957C.22898865 .63661196 .23098755 .6456146 .25 .6496124 .25898744 .6516113 .29100038 .6516113 .31199647 .6516113 .397995 .6516113 .5249939 .6516113 .5249939 .5025635Z"/>
+<path id="font_2_111" d="M.75 .6516113V.6826172C.71499636 .6796112 .6859894 .6796112 .6519928 .6796112L.5399933 .6826172V.6516113C.58898928 .65060427 .61099246 .6274109 .61099246 .6013031 .61099246 .59329226 .6100006 .59129336 .60598757 .5812988L.4149933 .09648132 .21499634 .6022949C.20999146 .61431887 .20999146 .6213684 .20999146 .6213684 .20999146 .6516113 .26098634 .6516113 .2899933 .6516113V.6826172C.24499512 .6796112 .19400025 .6796112 .147995 .6796112L.019989014 .6826172V.6516113C.09298706 .6516113 .10398865 .647583 .117996219 .6123047L.3600006-.00047302247C.3659973-.015472412 .36898805-.022460938 .3849945-.022460938 .40098573-.022460938 .4039917-.016464234 .40899659-.0024719239L.6409912 .58428958C.6619873 .63749697 .7029877 .6516113 .75 .6516113Z"/>
+<path id="font_2_82" d="M.43199159 0V.0309906H.3999939C.30699159 .0309906 .3039856 .042999269 .3039856 .08001709V.63912966C.3039856 .6640167 .30299378 .6660156 .27799989 .6660156 .21598816 .60227969 .12399292 .60227969 .09298706 .60227969V.57128909C.11199951 .57128909 .17298889 .57128909 .22698975 .5972748V.08001709C.22698975 .042999269 .22399903 .0309906 .1309967 .0309906H.09899902V0C.1349945 .0029907227 .22399903 .0029907227 .2649994 .0029907227 .30599977 .0029907227 .3959961 .0029907227 .43199159 0Z"/>
+</defs>
+<path transform="matrix(1,0,0,-1,22.220639,14.305195)" d="M-14.5197-9.92137H14.51971V9.92137H-14.5197Z" fill="#ffecd9"/>
+<g clip-path="url(#clip_1)">
+<path transform="matrix(1,0,0,-1,22.220639,14.305195)" stroke-width=".79701" stroke-linecap="butt" stroke-miterlimit="10" stroke-linejoin="miter" fill="none" stroke="#000000" d="M-19.70317-.51086H-2.6951"/>
+<path transform="matrix(1,0,0,-1,22.220639,14.305195)" stroke-width=".79701" stroke-linecap="butt" stroke-miterlimit="10" stroke-linejoin="miter" fill="none" stroke="#000000" d="M-19.70317-5.61327H-2.6951"/>
+<path transform="matrix(1,0,0,-1,22.220639,14.305195)" d="M-17.01024 2.32379C-17.01024 2.71518-17.32753 3.03246-17.7189 3.03246-18.11028 3.03246-18.42755 2.71518-18.42755 2.32379-18.42755 1.93242-18.11028 1.61514-17.7189 1.61514-17.32753 1.61514-17.01024 1.93242-17.01024 2.32379ZM-17.7189 2.32379"/>
+<path transform="matrix(1,0,0,-1,22.220639,14.305195)" d="M-17.01024-8.44794C-17.01024-8.05656-17.32753-7.73929-17.7189-7.73929-18.11028-7.73929-18.42755-8.05656-18.42755-8.44794-18.42755-8.83932-18.11028-9.1566-17.7189-9.1566-17.32753-9.1566-17.01024-8.83932-17.01024-8.44794ZM-17.7189-8.44794"/>
+</g>
+<path transform="matrix(1,0,0,-1,22.220639,14.305195)" stroke-width=".79701" stroke-linecap="butt" stroke-miterlimit="10" stroke-linejoin="miter" fill="none" stroke="#000000" d="M-14.5197-9.92137H14.51971V9.92137H-14.5197Z"/>
+<use data-text="S" xlink:href="#font_2_97" transform="matrix(8.966376,0,0,-8.966376,11.0215,17.367268)"/>
+<use data-text="R" xlink:href="#font_2_95" transform="matrix(8.966376,0,0,-8.966376,16.1413,17.367268)"/>
+<use data-text="V" xlink:href="#font_2_111" transform="matrix(8.966376,0,0,-8.966376,21.906682,17.367268)"/>
+<use data-text="1" xlink:href="#font_2_82" transform="matrix(8.966376,0,0,-8.966376,28.819758,17.367268)"/>
+</svg>
+</div></div></div></div></div></div></body></html>

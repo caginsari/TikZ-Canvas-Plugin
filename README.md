@@ -1,5 +1,7 @@
 # TikZ Renderer — Joplin plugin
 
+![TikZ Renderer logo](assets/logo.svg)
+
 Render [TikZ/PGF](https://pgf-tikz.github.io/) diagrams in your Joplin notes
 to crisp, theme-friendly **SVG** images — locally, with no external service.
 
@@ -101,6 +103,10 @@ required). Everything below is also documented in-app under **Help**.
 - **Canvas settings** — File ▸ *Canvas settings…* remembers icon-only toolbar,
   grid and snap prefs per machine; the toolbar scrolls horizontally instead of
   clipping on narrow windows.
+- **Full screen & collapsed panels** — File ▸ *Full screen canvas* (or F11)
+  pins the canvas to the whole Joplin window; Source and Library start
+  collapsed so the canvas owns the view on open (the «/» strips bring them
+  back).
 - **Formatting row & Inspector** — fonts, a named TikZ colour palette with
   real chips, fill/stroke/width, alignment, equal-spacing distribute for 3+
   selected elements, layer order, canvas background.
