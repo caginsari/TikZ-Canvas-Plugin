@@ -2580,6 +2580,31 @@
 	function attachColorDropdown(toggle, popId, getCurrent, onPick) {
 		if (!toggle) return null;
 		var pop = getColorPop(popId);
+		// Keyboard navigation (v0.3.13): arrows move a marked row, Enter/Space
+		// picks it, Home/End jump. stopPropagation keeps the canvas gesture
+		// handlers (nudge/tool keys) from acting behind an open popup.
+		var kbIdx = -1;
+		function kbMark() {
+			for (var i = 0; i < pop.children.length; i++) pop.children[i].classList.toggle('kbd', i === kbIdx);
+		}
+		pop.addEventListener('keydown', function (ev) {
+			if (!ev || pop.hidden) return;
+			var n = pop.children.length;
+			if (!n) return;
+			if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+				ev.preventDefault(); ev.stopPropagation();
+				kbIdx = kbIdx < 0 ? 0 : (kbIdx + (ev.key === 'ArrowDown' ? 1 : -1) + n) % n;
+				kbMark();
+			} else if (ev.key === 'Home') { ev.preventDefault(); ev.stopPropagation(); kbIdx = 0; kbMark(); }
+			else if (ev.key === 'End') { ev.preventDefault(); ev.stopPropagation(); kbIdx = n - 1; kbMark(); }
+			else if (ev.key === 'Enter' || ev.key === ' ') {
+				if (kbIdx < 0) return;
+				ev.preventDefault(); ev.stopPropagation();
+				var row = pop.children[kbIdx];
+				closeColorPop();
+				onPick(row.dataset.color || '');
+			}
+		});
 		toggle.addEventListener('click', function (ev) {
 			if (ev && ev.stopPropagation) ev.stopPropagation();
 			if (openColorPop === pop) { closeColorPop(); return; }
@@ -2590,6 +2615,8 @@
 			for (var i = 0; i < STYLE_COLOR_NAMES.length; i++) {
 				entries.push({ name: STYLE_COLOR_NAMES[i], chip: SWATCH_CSS[STYLE_COLOR_NAMES[i]] || '#888888' });
 			}
+			kbIdx = -1;
+			for (var ei = 0; ei < entries.length; ei++) if (entries[ei].name === cur) { kbIdx = ei; break; }
 			entries.forEach(function (en) {
 				var row = document.createElement('button');
 				row.type = 'button';
@@ -2616,7 +2643,10 @@
 				pop.style.left = Math.max(4, Math.min(r.left, (window.innerWidth || 1200) - 160)) + 'px';
 				pop.style.top = (r.bottom + 4) + 'px';
 			}
+			pop.tabIndex = -1;
 			pop.hidden = false;
+			kbMark();
+			if (pop.focus) { try { pop.focus(); } catch (e) { /* harness */ } }
 			openColorPop = pop;
 		});
 		function refresh() {

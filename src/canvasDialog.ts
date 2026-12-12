@@ -127,6 +127,9 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 /* Icon-only mode (v0.3.12): hides tool labels so the row compacts on narrow
    windows; the horizontal scroll above is the safety net when it still overflows. */
 .toolbar.icon-only .tbtn-lb { display:none; }
+/* Keyboard focus ring (v0.3.13) — visible only for keyboard navigation. */
+.tbtn:focus-visible, .fig-tab:focus-visible, .dd-toggle:focus-visible, .color-opt:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.color-opt.kbd { outline:1px solid var(--accent); }
 .toolbar .sep, .sep { width:1px; height:24px; background:var(--border); margin:0 5px; flex:0 0 auto; }
 .toolbar .spacer, .spacer { flex:1 1 auto; }
 .tbtn { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border-radius:6px; background:var(--btn-bg); border:1px solid var(--btn-border); color:var(--btn-text); font-size:12.5px; white-space:nowrap; cursor:pointer; transition:background .1s ease,border-color .1s ease; }
@@ -496,7 +499,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
   <div id="toolbar" class="toolbar">
     <!-- Tool buttons are built by canvasView.js from its TOOLS registry -->
     <span id="toolButtons"></span>
-    <button id="iconOnlyBtn" class="tbtn ghost" title="Show tool buttons as icons only — hides labels (setting is remembered)"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M1 1l22 22"/></svg></span><span class="tbtn-lb">Icons</span></button>
+    <button id="iconOnlyBtn" class="tbtn ghost" title="Show tool buttons as icons only — hides labels (setting is remembered)" aria-label="Toggle icon-only toolbar"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M1 1l22 22"/></svg></span><span class="tbtn-lb">Icons</span></button>
     <span class="sep"></span>
     <button id="zoomFit" class="tbtn" title="Fit to window — or double-click the canvas background"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></span>Fit</button>
     <button id="zoom100" class="tbtn ghost" title="Zoom to 100%">100%</button>
@@ -516,7 +519,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
     <button id="insertBtn" class="tbtn primary" hidden title="Insert the diagram as a tikz code block at the cursor (same as Apply & insert)">✓ Insert into note</button>
   </div>
   <div id="formatBar" class="toolbar">
-    <button id="styleToggleBtn" class="tbtn ghost icon-only" title="Show the style panel — switches the right panel to the Inspector tab"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg></span></button>
+    <button id="styleToggleBtn" class="tbtn ghost icon-only" title="Show the style panel — switches the right panel to the Inspector tab" aria-label="Show the style panel"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg></span></button>
     <span class="dd" title="Object style — not wired yet (mockup placeholder)"><select id="objStyleDd" disabled><option>Default Shape</option><option>Network Device</option><option>Basic Shape</option><option>Label</option></select></span>
     <span class="sep"></span>
     <span class="dd" title="Label font family — applies to the selected element"><select id="labelFontDd" style="max-width:130px"><option value="">Default font</option><option value="sffamily">Sans (sffamily)</option><option value="rmfamily">Serif (rmfamily)</option><option value="ttfamily">Mono (ttfamily)</option></select></span>
@@ -536,18 +539,18 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
     <button id="alignTopBtn" class="tbtn icon-only" title="Align the selected element to the top edge of the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 2h10M4 5v9M8 5v6M12 5v8"/></svg></button>
     <button id="alignMiddleVBtn" class="tbtn icon-only" title="Center the selected element vertically on the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8h10M4 2v12M8 4v8M12 3v10"/></svg></button>
     <span class="sep"></span>
-    <button id="bringFwdBtn" class="tbtn icon-only" title="Bring the selected element one step forward (draw on top)"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></span></button>
-    <button id="sendBwdBtn" class="tbtn icon-only" title="Send the selected element one step backward"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M19 12l-7 7-7-7"/></svg></span></button>
+    <button id="bringFwdBtn" class="tbtn icon-only" title="Bring the selected element one step forward (draw on top)" aria-label="Bring forward"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></span></button>
+    <button id="sendBwdBtn" class="tbtn icon-only" title="Send the selected element one step backward" aria-label="Send backward"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M19 12l-7 7-7-7"/></svg></span></button>
     <span class="sep"></span>
     <span class="color-btn" title="Canvas background colour of this figure"><input type="color" id="bgColorInput" class="swatch-input" value="#191b1f"><span class="hex">Canvas</span></span>
-    <button id="bgDefaultBtn" class="tbtn ghost icon-only" title="Reset the canvas background to the figure default (clears the custom colour)"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></span></button>
+    <button id="bgDefaultBtn" class="tbtn ghost icon-only" title="Reset the canvas background to the figure default (clears the custom colour)" aria-label="Reset canvas background"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></span></button>
     <span class="spacer"></span>
     <button id="snapBtn" class="tbtn ghost active" title="Snap placements and drawn endpoints to the 0.25 cm grid — click to toggle"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4v8a7 7 0 0 0 14 0V4"/><path d="M5 9h4"/><path d="M15 9h4"/></svg></span>Snap</button>
     <button id="gridBtn" class="tbtn ghost active" title="Show or hide the canvas grid"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/></svg></span>Grid</button>
   </div>
   <div id="main">
     <div id="leftPanel" class="panel">
-      <div class="panel-header"><span class="panel-title">Source</span><span><button id="srcCopyBtn" title="Copy the generated TikZ to the clipboard"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span></button><button id="srcEditBtn" title="Edit the TikZ source — Ctrl+Enter applies, Esc cancels"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></span>Edit</button><button class="panel-toggle" data-panel="leftPanel" title="Collapse / expand the Source panel">«</button></span></div>
+      <div class="panel-header"><span class="panel-title">Source</span><span><button id="srcCopyBtn" title="Copy the generated TikZ to the clipboard" aria-label="Copy the generated TikZ source"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span></button><button id="srcEditBtn" title="Edit the TikZ source — Ctrl+Enter applies, Esc cancels"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></span>Edit</button><button class="panel-toggle" data-panel="leftPanel" title="Collapse / expand the Source panel">«</button></span></div>
       <div class="panel-body">
         <div id="sourceView"></div>
       </div>
@@ -617,7 +620,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
   </div>
   <div id="helpOverlay" hidden>
     <div class="help-panel">
-      <div class="help-head"><span>TikZ Canvas — Help</span><button id="helpCloseBtn" title="Close help (Esc)">✕</button></div>
+      <div class="help-head"><span>TikZ Canvas — Help</span><button id="helpCloseBtn" title="Close help (Esc)" aria-label="Close help">✕</button></div>
       <div class="help-body">
         <div class="help-article" id="help-getting-started">
           <h3>Getting started</h3>
