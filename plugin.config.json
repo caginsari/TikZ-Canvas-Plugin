@@ -2,6 +2,7 @@
 	"extraScripts": [
 		"contentScript.ts",
 		"markdownItPlugin.ts",
-		"canvasView.js"
+		"canvasView.js",
+		"undockShim.js"
 	]
 }

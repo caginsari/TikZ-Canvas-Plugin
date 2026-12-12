@@ -14,6 +14,8 @@ import * as fs from 'fs';
 import { generateTikz, parseCanvasModel, CANVAS_LIBRARY, LibraryItem, CanvasModel } from './tikzGen';
 import type { SvgsLibrary } from './svgLibrary';
 import { CompileError } from './CompilerService';
+import { routeCanvasMessage } from './canvasMessages';
+import { openUndockedCanvas, canUndock } from './undock';
 
 // Injected into the status bar so the running build is identifiable at a glance.
 const BUILD_TAG: string = 'v' + require('./manifest.json').version;
@@ -114,19 +116,11 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .menubar .app { display:flex; align-items:center; gap:7px; font-weight:600; font-size:12.5px; margin-right:14px; color:#dfe3e8; }
 .menubar .app .dot { width:10px; height:10px; border-radius:3px; background:linear-gradient(135deg,#7aa2ff,#4a6fd6); }
 .menubar .app svg { display:block; flex:0 0 auto; }
-/* File ▸ Full screen (F11): pin the dialog page to the viewport so the canvas
-   owns every pixel of the Joplin window. Joplin's plugin API exposes no
-   detached OS window for dialogs — this is the closest equivalent, and the
-   menu item / F11 toggle it back. */
 /* Single layout root: the flex column must hang off OUR element, because
    Joplin may inject this HTML as a fragment into its dialog container (the
    <body> tag is then dropped by the parser and body rules never apply to us).
    Works either way: as body's only flex child, or at 100% of its container. */
 #tkzRoot { display:flex; flex-direction:column; flex:1 1 auto; min-height:0; height:100%; }
-/* Full screen: canvasView moves #tkzRoot straight onto <body> when toggling
-   on, so position:fixed escapes the dialog container's clipping and any
-   transform-based containing block it might sit inside. */
-#tkzRoot.fs { position:fixed; inset:0; width:100vw; height:100vh; z-index:2147483000; background:var(--bg); overflow:hidden; }
 .menu-item { padding:5px 9px; border-radius:5px; color:#c9cdd3; font-size:12.5px; cursor:default; }
 .menu-item:hover { background:var(--hover); color:#fff; }
 
@@ -725,7 +719,7 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
             <li><b>Text colour</b> — opens a palette with real colour chips (named TikZ colours); the swatch mirrors the selection.</li>
             <li><b>Fill / stroke colour + stroke width</b> — shape bodies, text boxes and drawn strokes; edges use the stroke colour.</li>
             <li><b>Align &amp; distribute</b> — left/centre/right and top/middle/bottom against the visible canvas (works on multi-selections too); with 3+ elements selected the two distribute buttons space them with equal gaps.</li>
-            <li><b>Full screen</b> — File ▸ <i>Full screen canvas</i> (or <kbd>F11</kbd>) pins the canvas to the whole Joplin window. Source and Library start collapsed; the «/» strips on the window edges bring them back.</li>
+            <li><b>New window</b> — File ▸ <i>Open in new window</i> (or <kbd>F11</kbd>) moves the canvas into a real OS window: resize it freely, put it on a second monitor, press F11 there for native fullscreen. The dialog closes and Apply from the new window inserts into your note as usual. Source and Library start collapsed; the «/» strips bring them back.</li>
             <li><b>Layer order</b> — bring forward / send backward to change draw order.</li>
             <li><b>Canvas background</b> — colour picker plus a reset button; the export fills the diagram rectangle with it.</li>
             <li>The panel button opens the Inspector tab, which mirrors every control above plus shape swap, inner sep and the raw snippet box.</li>
@@ -980,23 +974,7 @@ async function openTikzCanvasInner(
 	// Figure tabs (phase 8c): every tikz block WITH a canvas model becomes a
 	// tab. A hand-written block under the cursor also opens as a (warned) tab
 	// so it can be taken over — but untouched figures are never rewritten.
-	const figures: Array<{ label: string; model: CanvasModel; hadModel: boolean; targetBlock: number }> = [];
-	let initialTab = 0;
-	blocks.forEach((b, i) => {
-		const inCursor = cursor >= b.start && cursor <= b.end;
-		const m = parseCanvasModel(b.content);
-		if (m || inCursor) {
-			figures.push({
-				// A figure renamed in a previous session stores its label inside the
-				// model comment — prefer it so tabs keep their names across reopens.
-				label: (m && typeof m.label === 'string' && m.label) || ('Fig ' + (i + 1)),
-				model: m || { nodes: [], edges: [] },
-				hadModel: !!m,
-				targetBlock: i,
-			});
-			if (inCursor) initialTab = figures.length - 1;
-		}
-	});
+	const { figures, initialTab } = buildNoteFigures(blocks, cursor);
 
 	// Live library previews, compiled through the shared renderer (disk-cached
 	// by the caller, so this is only slow the first time). Serialized through
@@ -1021,58 +999,27 @@ async function openTikzCanvasInner(
 	// HTML never executes (Joplin injects the dialog HTML via innerHTML,
 	// which inert-scripts it), so the webview ASKS for its init payload over
 	// webviewApi.postMessage instead, and posts trace lines back the same way.
+	// The router is shared with the undocked-window bridge (canvasMessages.ts),
+	// so dialog and new-window transports can never drift apart.
 	await initDebugLog();
 	try {
-		await (joplin.views.panels as any).onMessage(handle, async (message: any) => {
-			if (!message || typeof message !== 'object') return undefined;
-			if (message.type === 'tikzCanvas:getInit') {
-				return { figures, initialTab, isNew: figures.length === 0, build: BUILD_TAG, libraries: libraries || [] };
-			}
-			if (message.type === 'tikzCanvas:hideDialogButtons') {
-				// The native bar is empty while the user edits: no button, no
-				// margin strip. The close mechanism is restored on demand
-				// (see restoreDialogButtons) because Joplin can only close a
-				// dialog through a submit-id button in this list.
-				await joplin.views.dialogs.setButtons(handle, []);
-				return { ok: true };
-			}
-			if (message.type === 'tikzCanvas:restoreDialogButtons') {
-				await joplin.views.dialogs.setButtons(handle, [{ id: 'submit', title: ' ' }]);
-				return { ok: true };
-			}
-			if (message.type === 'tikzCanvas:exportImage') {
-				if (typeof exportFigure !== 'function') return { ok: false, error: 'export is unavailable' };
-				try {
-					const format = message.format === 'png' ? 'png' : 'svg';
-					return await exportFigure(String(message.label || 'figure'), message.model as CanvasModel, format);
-				} catch (err) {
-					return { ok: false, error: (err as Error).message };
-				}
-			}
-			if (message.type === 'tikzCanvas:import') {
-				if (typeof importSvgs !== 'function') return { ok: false, error: 'import is unavailable' };
-				try {
-					const mode = message.mode === 'folder' ? 'folder' : 'file';
-					const name = typeof message.libraryName === 'string' && message.libraryName.trim() ? message.libraryName.trim() : null;
-					return await importSvgs(mode, name);
-				} catch (err) {
-					return { ok: false, error: (err as Error).message };
-				}
-			}
-			if (message.type === 'tikzCanvas:renameLibrary') {
-				if (typeof renameLibrary !== 'function') return { ok: false, error: 'library rename is unavailable' };
-				try {
-					return await renameLibrary(String(message.id || ''), String(message.name || ''));
-				} catch (err) {
-					return { ok: false, error: (err as Error).message };
-				}
-			}
-			if (message.type === 'tikzCanvas:log') {
-				debugLog(`[view] ${String(message.msg)}`);
-				return undefined;
-			}
-			return undefined;
-		});
+		await (joplin.views.panels as any).onMessage(handle, async (message: any) =>
+			routeCanvasMessage(message, {
+				getInit: () => ({ figures, initialTab, isNew: figures.length === 0, build: BUILD_TAG, libraries: libraries || [] }),
+				exportFigure,
+				importSvgs,
+				renameLibrary,
+				setDialogButtons: async (mode) => {
+					// The native bar is empty while the user edits; the close
+					// mechanism (a submit-id button) is restored only for the
+					// Apply/Cancel handshake — Joplin can only close a dialog
+					// through a submit-id button in this list.
+					await joplin.views.dialogs.setButtons(handle, mode === 'hide' ? [] : [{ id: 'submit', title: ' ' }]);
+				},
+				onUndock: (stateB64, tab) => undockFromDialog(stateB64, tab, figures, libraries, previews, exportFigure, importSvgs, renameLibrary),
+				log: (m) => debugLog(`[view] ${m}`),
+			}),
+		);
 		debugLog(`openTikzCanvas: onMessage registered (${BUILD_TAG}, ${figures.length} figure tab(s))`);
 	} catch (err) {
 		debugLog(`openTikzCanvas: onMessage registration failed: ${(err as Error).message}`);
@@ -1123,8 +1070,54 @@ async function openTikzCanvasInner(
 	if (!b64) throw new CompileError('TikZ Renderer: the canvas returned no model. Please retry.');
 
 	const state = decodeState(b64);
-	debugLog(`canvasApply: decoded state v${state.v2 ? 2 : 'legacy'}, figures=${state.v2 ? state.v2.figures.length : 1}, dirty=[${(state.v2?.figures || []).map((f) => (f.dirty ? 1 : 0)).join('')}]`);
-	let edits: Array<{ from: number; to: number; insert: string }> = [];
+	// Return the edits to the caller (index.ts), which applies them and
+	// re-renders — avoids a circular dependency and keeps side effects in one place.
+	return editsFromState(state, doc, blocks, cursor, figures);
+}
+
+/** Tries to find a form value by name, however the dialog nests formData. */
+function deepFindFormValue(obj: any, key: string): string | null {
+	if (!obj || typeof obj !== 'object') return null;
+	for (const k of Object.keys(obj)) {
+		if (k === key && typeof obj[k] === 'string') return obj[k];
+		const r = deepFindFormValue(obj[k], key);
+		if (r) return r;
+	}
+	return null;
+}
+
+export type CanvasEdits = Array<{ from: number; to: number; insert: string }>;
+
+// ---------------------------------------------------------------------------
+// Shared canvas helpers (dialog + undocked window)
+// ---------------------------------------------------------------------------
+
+/** Builds the figure tabs for a note's tikz blocks (cursor block included). */
+function buildNoteFigures(blocks: Array<{ start: number; end: number; content: string }>, cursor: number): { figures: Array<{ label: string; model: CanvasModel; hadModel: boolean; targetBlock: number }>; initialTab: number } {
+	const figures: Array<{ label: string; model: CanvasModel; hadModel: boolean; targetBlock: number }> = [];
+	let initialTab = 0;
+	blocks.forEach((b, i) => {
+		const inCursor = cursor >= b.start && cursor <= b.end;
+		const m = parseCanvasModel(b.content);
+		if (m || inCursor) {
+			figures.push({
+				// A figure renamed in a previous session stores its label inside
+				// the model comment — prefer it so tabs keep their names across reopens.
+				label: (m && typeof m.label === 'string' && m.label) || ('Fig ' + (i + 1)),
+				model: m || { nodes: [], edges: [] },
+				hadModel: !!m,
+				targetBlock: i,
+			});
+			if (inCursor) initialTab = figures.length - 1;
+		}
+	});
+	return { figures, initialTab };
+}
+
+/** Turns a decoded canvas state into note edits (shared by both apply paths). */
+function editsFromState(state: any, doc: any, blocks: any[], cursor: number, figures: Array<{ label: string; model: CanvasModel; hadModel: boolean; targetBlock: number }>): CanvasEdits {
+	debugLog(`canvasApply: decoded state v${state.v2 ? 2 : 'legacy'}, figures=${state.v2 ? state.v2.figures.length : 1}, dirty=[${(state.v2?.figures || []).map((f: any) => (f.dirty ? 1 : 0)).join('')}]`);
+	let edits: CanvasEdits = [];
 
 	if (state.v2) {
 		// Phase 8c multi-figure: existing tabs replace their block ONLY when
@@ -1158,21 +1151,85 @@ async function openTikzCanvasInner(
 		}
 	}
 
-	// Return the edits to the caller (index.ts), which applies them and
-	// re-renders — avoids a circular dependency and keeps side effects in one place.
 	debugLog(`canvasApply: produced ${edits.length} edit(s)`);
 	return edits;
 }
 
-/** Tries to find a form value by name, however the dialog nests formData. */
-function deepFindFormValue(obj: any, key: string): string | null {
-	if (!obj || typeof obj !== 'object') return null;
-	for (const k of Object.keys(obj)) {
-		if (k === key && typeof obj[k] === 'string') return obj[k];
-		const r = deepFindFormValue(obj[k], key);
-		if (r) return r;
-	}
-	return null;
+// ---------------------------------------------------------------------------
+// Undocked window (v0.7.0): a real OS window via Joplin's @electron/remote
+// (see undock.ts). The dialog stays the fallback; undocking moves the canvas
+// out and closes the dialog through its normal cancel path once the plugin
+// confirms the new window is up. Unsaved edits travel with the request.
+// ---------------------------------------------------------------------------
+
+/** Assembles the self-contained HTML document for an undocked window. */
+async function buildUndockHtml(initJson: string, previews: Record<string, string | null>): Promise<string> {
+	const installDir = await joplin.plugins.installationDir();
+	const read = (f: string) => fs.readFileSync(path.join(installDir, f), 'utf8');
+	const katexCss = read('katex.min.css');
+	const katexJs = read('katex.min.js');
+	const shim = read('undockShim.js');
+	const view = read('canvasView.js');
+	const body = buildHtml(initJson, previews);
+	return '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<title>TikZ Canvas</title>\n' +
+		'<style>\n' + katexCss + '\n</style>\n' +
+		'</head>\n<body style="margin:0;height:100vh;overflow:hidden;">\n' + body + '\n' +
+		'<script>window.__TKZ_UNDOCK__ = { dir: "__TKZ_UNDOCK_DIR__" };<\/script>\n' +
+		'<script>\n' + shim + '\n<\/script>\n' +
+		'<script>\n' + view + '\n<\/script>\n' +
+		'</body>\n</html>';
 }
 
-export type CanvasEdits = Array<{ from: number; to: number; insert: string }>;
+/** Handles `tikzCanvas:undock` from the dialog: build + open the new window. */
+async function undockFromDialog(
+	stateB64: string | null,
+	tab: number,
+	figures: Array<{ label: string; model: CanvasModel; hadModel: boolean; targetBlock: number }>,
+	libraries: SvgsLibrary['libraries'] | undefined,
+	previews: Record<string, string | null>,
+	exportFigure?: ExportFigure,
+	importSvgs?: ImportSvgs,
+	renameLibrary?: RenameLibrary,
+): Promise<{ ok: boolean; error?: string }> {
+	if (!canUndock()) return { ok: false, error: 'new windows are only available in Joplin desktop' };
+
+	// The undocked view's init comes from the state travelling with the request
+	// (live, unsaved edits), not from the note — decode it once here. If that
+	// fails, fall back to the note's figures.
+	let undockFigures = figures.map((f) => ({ label: f.label, model: f.model, hadModel: f.hadModel }));
+	let isNew = figures.length === 0;
+	if (stateB64) {
+		try {
+			const st = decodeState(stateB64);
+			if (st && st.v2 && Array.isArray(st.v2.figures)) {
+				undockFigures = st.v2.figures.map((f: any) => ({ label: f.label || 'Figure', model: f.model || { nodes: [], edges: [] }, hadModel: true }));
+				isNew = false;
+			} else if (st && st.legacy && st.legacy.model) {
+				undockFigures = [{ label: 'Figure', model: st.legacy.model, hadModel: true }];
+				isNew = false;
+			}
+		} catch { /* keep the note figures */ }
+	}
+	const initTab = Math.max(0, Math.min(Number(tab) || 0, Math.max(0, undockFigures.length - 1)));
+	const html = await buildUndockHtml(
+		JSON.stringify({ figures: undockFigures, initialTab: initTab, isNew, libraries: libraries || [] }),
+		previews,
+	);
+	return await openUndockedCanvas({
+		html,
+		getInit: () => ({ figures: undockFigures, initialTab: initTab, isNew, build: BUILD_TAG, libraries: libraries || [] }),
+		exportFigure,
+		importSvgs,
+		renameLibrary,
+		log: (m) => debugLog(`[undock] ${m}`),
+	});
+}
+
+/** Apply endpoint for undocked windows — called by index.ts via initUndock. */
+export async function produceEditsForUndock(stateB64: string): Promise<CanvasEdits | null> {
+	const { doc, cursor, blocks } = await getEditorStateForCanvas();
+	const { figures } = buildNoteFigures(blocks, cursor);
+	const state = decodeState(stateB64);
+	debugLog(`undockApply: decoded state v${state.v2 ? 2 : 'legacy'}, figures=${state.v2 ? state.v2.figures.length : 1}`);
+	return editsFromState(state, doc, blocks, cursor, figures);
+}

@@ -160,3 +160,30 @@ mutool draw -q -F svg -o main.svg outdir/main.pdf
 - [ ] Record per-platform mutool build SHA-256s into release notes (mutool is
       built, not downloaded — the *source* hash above is the pin).
 - [ ] Visual spot-check of test1/test3/test6 SVGs in a browser on each OS.
+
+## Undocked window bridge (v0.7.0)
+
+The canvas can be moved into a real OS window (File ▸ *Open in new window*,
+F11). It is created through Joplin's own `@electron/remote` copy — located at
+runtime from the host page URL (`file:///…/app.asar/index.html`) — so the IPC
+protocol always matches the running Joplin build, with no dependency added to
+the plugin.
+
+The window talks back to the plugin through a small **file protocol** under
+`<dataDir>/undock/<winId>/`:
+
+- `index.html` + `fonts/` — the self-contained canvas page (shim + view inlined)
+- `inbox.jsonl` — view → plugin messages (one JSON per line, `__reqId` tagged)
+- `outbox/<reqId>.json` — plugin → view responses (one-shot, deleted on read)
+- `heartbeat` — view liveness stamp; the plugin sweeps windows silent for >15 s
+
+Security notes:
+
+- Files live inside the Joplin profile dir — same trust domain as the rest of
+  the plugin (which already compiles arbitrary TikZ from the user's notes).
+- No network listeners, no ipcMain registration (plugin code is renderer-side;
+  it cannot add main-process handlers — hence files).
+- If discovery or the bridge fails, `canUndock()` reports false and the menu
+  item degrades with an honest message; the dialog remains fully functional.
+- Stale window dirs are swept at plugin startup (each dir carries a copy of
+  the KaTeX fonts, so debris would otherwise accumulate across sessions).

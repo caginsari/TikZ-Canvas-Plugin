@@ -103,10 +103,12 @@ required). Everything below is also documented in-app under **Help**.
 - **Canvas settings** — File ▸ *Canvas settings…* remembers icon-only toolbar,
   grid and snap prefs per machine; the toolbar scrolls horizontally instead of
   clipping on narrow windows.
-- **Full screen & collapsed panels** — File ▸ *Full screen canvas* (or F11)
-  pins the canvas to the whole Joplin window; Source and Library start
-  collapsed so the canvas owns the view on open (the «/» strips bring them
-  back).
+- **New window (undock) & collapsed panels** — File ▸ *Open in new window*
+  (or F11) moves the canvas into a real OS window: resize it freely, put it on
+  a second monitor, press F11 there for native fullscreen. The dialog closes;
+  unsaved edits travel with the canvas and Apply from the new window inserts
+  into your note as usual. Source and Library start collapsed so the canvas
+  owns the view on open (the «/» strips bring them back).
 - **Formatting row & Inspector** — fonts, a named TikZ colour palette with
   real chips, fill/stroke/width, alignment, equal-spacing distribute for 3+
   selected elements, layer order, canvas background.

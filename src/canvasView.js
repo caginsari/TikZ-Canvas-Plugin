@@ -3311,7 +3311,7 @@
 				{ label: 'PNG — save a raster file…', act: function () { clickBtn('exportPngBtn'); } },
 			] },
 			{ sep: true },
-			{ label: 'Full screen canvas', mk: 'F11', act: function () { toggleFullscreen(); } },
+			{ label: 'Open in new window', mk: 'F11', hideWhenUndocked: true, act: function () { undockToWindow(); } },
 			{ label: 'Canvas settings…', act: function () { openCanvasSettings(); } },
 			{ sep: true },
 			{ label: 'Close (cancel)', mk: 'Esc', act: function () { submitCanvasForm(true); } },
@@ -3376,6 +3376,7 @@
 	function buildMenuEntries(parent, entries, depth) {
 		for (var i = 0; i < entries.length; i++) {
 			(function (e) {
+				if (e.hideWhenUndocked && typeof window !== 'undefined' && window.__TKZ_UNDOCK__) return;
 				if (e.sep) {
 					var s = document.createElement('div');
 					s.className = 'menu-sep';
@@ -4468,7 +4469,8 @@
 
 		if (ev.key === 'F11') {
 			ev.preventDefault();
-			toggleFullscreen();
+			// Inside an undocked window the shim handles F11 natively.
+			if (!window.__TKZ_UNDOCK__) undockToWindow();
 			return;
 		}
 		if ((ev.key === 'Delete' || ev.key === 'Backspace') && selected) {
@@ -4659,35 +4661,37 @@
 	});
 	updatePanelToggles();
 
-	// File ▸ Full screen (F11): pin the page to the viewport — Joplin's plugin
-	// API has no detached OS window for dialogs, this is the equivalent. The
-	// root is MOVED onto <body> while on: Joplin may inject our HTML as a
-	// fragment inside its dialog container, and only escaping that ancestor
-	// lets position:fixed cover the whole window (clipping or transform
-	// containing blocks included). Listeners and state survive the move.
-	var fsHome = null; // [parentNode, nextSibling] to restore on exit
-	function toggleFullscreen(force) {
-		var root = document.getElementById('tkzRoot') || document.body;
-		var on = typeof force === 'boolean' ? force : !root.classList.contains('fs');
-		if (on) {
-			if (root !== document.body && root.parentNode !== document.body) {
-				fsHome = [root.parentNode, root.nextSibling];
-				document.body.appendChild(root);
-			} else {
-				fsHome = null;
-			}
-			root.classList.add('fs');
-		} else {
-			root.classList.remove('fs');
-			if (fsHome && fsHome[0]) {
-				fsHome[0].insertBefore(root, fsHome[1]);
-			}
-			fsHome = null;
+	// File ▸ Open in new window (F11): move the canvas into a real OS window
+	// (undock.ts — an Electron BrowserWindow reached through Joplin's own
+	// @electron/remote). The dialog closes through its normal cancel path once
+	// the plugin confirms the new window is up; unsaved edits travel with the
+	// request, and Apply from the new window inserts into the note exactly like
+	// the dialog's Apply does. Inside an undocked window this item is hidden
+	// (there is no dialog to close) and F11 toggles native fullscreen via the
+	// shim instead.
+	function undockToWindow() {
+		if (typeof window !== 'undefined' && window.__TKZ_UNDOCK__) return; // already undocked
+		if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') {
+			stHint.textContent = 'Opening a new window needs Joplin desktop.';
+			return;
 		}
-		updateView();
-		stHint.textContent = on
-			? 'Full screen canvas — press F11 or File ▸ Full screen to exit'
-			: 'Full screen off';
+		syncState();
+		var el = document.getElementById('canvasState');
+		var state = el && typeof el.value === 'string' ? el.value : '';
+		stHint.textContent = 'Opening the canvas in a new window…';
+		try {
+			window.webviewApi.postMessage({ type: 'tikzCanvas:undock', state: state, tab: activeFig }).then(function (r) {
+				if (r && r.ok) {
+					submitCanvasForm(true); // dialog closes via its cancel path; the edits live on in the new window
+				} else {
+					stHint.textContent = 'Could not open a new window — ' + ((r && r.error) || 'undocking unavailable') + '. Staying in this dialog.';
+				}
+			}, function (err) {
+				stHint.textContent = 'Could not open a new window: ' + err;
+			});
+		} catch (e) {
+			stHint.textContent = 'Could not open a new window: ' + e;
+		}
 	}
 
 	// Initial view of the ACTIVE figure: fit its content, else center origin.

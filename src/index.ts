@@ -18,7 +18,8 @@ import joplin from 'api';
 import { ToolbarButtonLocation, ContentScriptType, SettingItemType, SettingItem, ToastType, MenuItemLocation } from 'api/types';
 import { CompilerService, RenderSettings, RenderResult, CompileError, sweepStaleTempDirs, platformKey, tempRoot } from './CompilerService';
 import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRender, hashBlockContent, TikzEdit } from './tikzBlocks';
-import { openTikzCanvas, CanvasEdits, FigureExportResult } from './canvasDialog';
+import { openTikzCanvas, produceEditsForUndock, CanvasEdits, FigureExportResult } from './canvasDialog';
+import { initUndock } from './undock';
 import { loadSvgsLibrary, importSvgs, renameLibrary, SvgsLibrary } from './svgLibrary';
 import { LibraryItem, CanvasModel, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, downgradeImageNode, upgradeImageNode, cropSvgViewBox } from './tikzGen';
 import { convertPdfToPng, svgToPng, toolBin } from './SvgConverter';
@@ -180,6 +181,19 @@ async function applyEdits(edits: TikzEdit[]): Promise<void> {
 		throw new CompileError('TikZ Renderer: failed to apply edits to the editor. ' + (res?.reason ?? ''));
 	}
 }
+
+// Undocked canvas window (v0.7.0): wire the undock bridge's apply endpoint to
+// this module's edit applier. The window itself is created on demand from the
+// canvas's File ▸ Open in new window (see undock.ts / canvasDialog.ts); note
+// context is re-acquired at apply time, so edits land in whatever note is
+// active then — exactly like the dialog's Apply.
+initUndock({
+	applyToNote: async (stateB64: string) => {
+		const edits = await produceEditsForUndock(stateB64);
+		if (edits && edits.length) await applyEdits(edits);
+	},
+	log: (m: string) => debugLog(`[undock] ${m}`),
+});
 
 async function createSvgResource(svgPath: string): Promise<{ id: string }> {
 	const resource = await joplin.data.post(

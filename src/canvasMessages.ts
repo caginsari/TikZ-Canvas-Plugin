@@ -1,0 +1,109 @@
+// Shared message router for the TikZ canvas view.
+//
+// The same webview protocol runs over two transports:
+//   1. Joplin's dialog webviewApi (the plugin dialog), and
+//   2. the file-based bridge used by the undocked OS window (see undock.ts).
+// Both funnel every message through routeCanvasMessage() below, so the two
+// transports can never drift apart in behaviour.
+//
+// Types are intentionally loose here: canvasDialog.ts owns the precise
+// ExportFigure/ImportSvgs/RenameLibrary signatures, and importing them from
+// there would create a cycle (canvasDialog -> undock -> canvasMessages).
+
+export interface CanvasMessageDeps {
+	/** Payload for `tikzCanvas:getInit` ({figures, initialTab, isNew, build, libraries}). */
+	getInit: () => any | Promise<any>;
+	exportFigure?: (label: string, model: any, format: 'svg' | 'png') => Promise<any>;
+	importSvgs?: (mode: 'file' | 'folder', libraryName: string | null) => Promise<any>;
+	renameLibrary?: (id: string, name: string) => Promise<any>;
+	/** Dialog transport only: show/hide the native button bar. Absent when undocked. */
+	setDialogButtons?: (mode: 'hide' | 'restore') => Promise<void>;
+	/** Dialog transport only: the user asked to move the canvas into a new OS window. */
+	onUndock?: (stateB64: string | null, tab: number) => Promise<{ ok: boolean; error?: string }>;
+	/** Undocked transport only: Apply/Cancel submitted from the new window. */
+	onApply?: (stateB64: string, cancel: boolean) => Promise<any>;
+	/** Undocked transport only: F11 fullscreen toggle. */
+	onToggleFullscreen?: () => void;
+	log?: (msg: string) => void;
+}
+
+/**
+ * Routes one webview message to the right dependency. Returns whatever the
+ * dialog's postMessage promise should resolve with (`undefined` is allowed —
+ * fire-and-forget messages like trace logs). Never throws: handler failures
+ * are reported as `{ok:false, error}` exactly like the original dialog code.
+ */
+export async function routeCanvasMessage(message: any, deps: CanvasMessageDeps): Promise<any> {
+	if (!message || typeof message !== 'object') return undefined;
+	switch (message.type) {
+		case 'tikzCanvas:getInit':
+			return await deps.getInit();
+
+		case 'tikzCanvas:hideDialogButtons':
+			// The native bar is empty while the user edits. Undocked windows have
+			// no native bar at all, so this is a no-op ack there.
+			if (deps.setDialogButtons) await deps.setDialogButtons('hide');
+			return { ok: true };
+
+		case 'tikzCanvas:restoreDialogButtons':
+			if (deps.setDialogButtons) await deps.setDialogButtons('restore');
+			return { ok: true };
+
+		case 'tikzCanvas:exportImage': {
+			if (typeof deps.exportFigure !== 'function') return { ok: false, error: 'export is unavailable' };
+			try {
+				const format = message.format === 'png' ? 'png' : 'svg';
+				return await deps.exportFigure(String(message.label || 'figure'), message.model, format);
+			} catch (err) {
+				return { ok: false, error: (err as Error).message };
+			}
+		}
+
+		case 'tikzCanvas:import': {
+			if (typeof deps.importSvgs !== 'function') return { ok: false, error: 'import is unavailable' };
+			try {
+				const mode = message.mode === 'folder' ? 'folder' : 'file';
+				const name = typeof message.libraryName === 'string' && message.libraryName.trim() ? message.libraryName.trim() : null;
+				return await deps.importSvgs(mode, name);
+			} catch (err) {
+				return { ok: false, error: (err as Error).message };
+			}
+		}
+
+		case 'tikzCanvas:renameLibrary': {
+			if (typeof deps.renameLibrary !== 'function') return { ok: false, error: 'library rename is unavailable' };
+			try {
+				return await deps.renameLibrary(String(message.id || ''), String(message.name || ''));
+			} catch (err) {
+				return { ok: false, error: (err as Error).message };
+			}
+		}
+
+		case 'tikzCanvas:log':
+			if (deps.log) deps.log(String(message.msg));
+			return undefined;
+
+		case 'tikzCanvas:undock':
+			if (!deps.onUndock) return { ok: false, error: 'opening a new window is unavailable in this context' };
+			try {
+				return await deps.onUndock(typeof message.state === 'string' ? message.state : null, Number(message.tab) || 0);
+			} catch (err) {
+				return { ok: false, error: (err as Error).message };
+			}
+
+		case 'tikzCanvas:apply':
+			if (!deps.onApply) return { ok: false, error: 'apply is unavailable in this context' };
+			try {
+				return await deps.onApply(String(message.state || ''), message.cancel === true);
+			} catch (err) {
+				return { ok: false, error: (err as Error).message };
+			}
+
+		case 'tikzCanvas:toggleFullscreen':
+			if (deps.onToggleFullscreen) deps.onToggleFullscreen();
+			return { ok: true };
+
+		default:
+			return undefined;
+	}
+}

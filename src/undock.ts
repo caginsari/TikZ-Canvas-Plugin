@@ -1,0 +1,354 @@
+// undock.ts — the undocked canvas window: a real OS window (Electron
+// BrowserWindow) so the canvas can be resized freely, moved to another
+// monitor, and go genuinely fullscreen with native F11.
+//
+// Why this is possible on Joplin 3.7.x (verified against the installed
+// app.asar, 2026-12-12):
+//   * The main window runs with nodeIntegration:true / contextIsolation:false
+//     (ElectronAppWrapper.js webPreferences) and loads over file:// — so
+//     plugin code (same renderer) can see document.location.href and point
+//     require() at the app bundle.
+//   * Joplin calls require('@electron/remote/main').enable(win.webContents),
+//     so @electron/remote is live for this renderer. We require Joplin's OWN
+//     copy of it (app.asar/node_modules/@electron/remote) via an absolute
+//     path — the IPC protocol then always matches the main process, with no
+//     dependency added to the plugin and nothing for webpack to bundle.
+//   * If either probe fails (future Joplin sandboxing, mobile), canUndock()
+//     reports false and the menu falls back with an honest message.
+//
+// Bridge (view <-> plugin): a small file protocol under
+// <dataDir>/undock/<winId>/ — inbox.jsonl (view->plugin JSONL), outbox/
+// (one response file per request), heartbeat (liveness). File-based because
+// plugin code cannot register ipcMain handlers (renderer-side only) and every
+// canvas message is user-action-paced. See undockShim.js for the view side.
+
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
+import * as nodeModule from 'module';
+import joplin from 'api';
+import { routeCanvasMessage, CanvasMessageDeps } from './canvasMessages';
+
+// ---------------------------------------------------------------------------
+// @electron/remote discovery (memoized, fully guarded)
+// ---------------------------------------------------------------------------
+
+let remoteTried = false;
+let remoteMod: any = null;
+
+/** Pure helper (exported for tests): file:// href -> app directory path. */
+export function appDirFromHref(href: string): string | null {
+	if (!href || !/^file:\/\/\//i.test(href)) return null;
+	let p = href.split('#')[0].split('?')[0];
+	p = p.replace(/\/index\.html$/i, '');
+	if (!p) return null;
+	try {
+		return fileURLToPath(decodeURI(p));
+	} catch {
+		return null;
+	}
+}
+
+function tryLoadRemoteFrom(appDir: string | null): any {
+	if (!appDir) return null;
+	const remotePath = path.join(appDir, 'node_modules', '@electron', 'remote');
+	try {
+		if (!fs.existsSync(remotePath)) return null;
+		const req = nodeModule.createRequire(path.join(appDir, 'tikz-undock-probe.js'));
+		const mod = req(remotePath);
+		return mod && typeof mod.BrowserWindow === 'function' ? mod : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Locates Joplin's @electron/remote copy. Returns null when unavailable. */
+export function discoverRemote(): any | null {
+	if (remoteTried) return remoteMod;
+	remoteTried = true;
+	try {
+		// Probe 1: the host page URL (file:///.../resources/app.asar/index.html).
+		const doc: any = (globalThis as any).document;
+		if (doc && doc.location && typeof doc.location.href === 'string') {
+			remoteMod = tryLoadRemoteFrom(appDirFromHref(doc.location.href));
+			if (remoteMod) return remoteMod;
+		}
+		// Probe 2: process.resourcesPath, when this Electron build exposes it
+		// to the renderer (some do with nodeIntegration on).
+		const rp = (process as any).resourcesPath;
+		if (typeof rp === 'string' && rp) {
+			remoteMod = tryLoadRemoteFrom(path.join(rp, 'app.asar'));
+			if (remoteMod) return remoteMod;
+		}
+		return null;
+	} catch {
+		remoteMod = null;
+		return null;
+	}
+}
+
+/** True when a real OS window can be created (desktop Joplin with remote on). */
+export function canUndock(): boolean {
+	return discoverRemote() !== null;
+}
+
+// ---------------------------------------------------------------------------
+// Plugin-side configuration (injected by index.ts — avoids import cycles)
+// ---------------------------------------------------------------------------
+
+interface UndockConfig {
+	/** Decodes a canvas state and inserts/updates it in the active note. */
+	applyToNote: (stateB64: string) => Promise<void>;
+	log: (msg: string) => void;
+}
+let cfg: UndockConfig | null = null;
+
+export function initUndock(config: UndockConfig): void {
+	cfg = config;
+	// Startup sweep: no undocked window can be alive when the plugin loads, so
+	// anything left under the base dir is debris from previous sessions (each
+	// window dir carries a copy of the KaTeX fonts). Remove it fire-and-forget.
+	void undockBaseDir().then((base) => {
+		try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* best effort */ }
+	}).catch(() => { /* sweep is best effort */ });
+}
+
+// ---------------------------------------------------------------------------
+// Live undocked windows + file bridge
+// ---------------------------------------------------------------------------
+
+interface LiveWindow {
+	winId: string;
+	dir: string;
+	win: any; // remote.BrowserWindow proxy
+	pollTimer: ReturnType<typeof setInterval> | null;
+	watcher: fs.FSWatcher | null;
+	inboxOffset: number;
+	closed: boolean;
+}
+
+const live = new Map<string, LiveWindow>();
+let sweepTimer: ReturnType<typeof setInterval> | null = null;
+
+/** Pure helper (exported for tests): read complete JSONL lines from a byte offset. */
+export function readInboxLines(file: string, fromOffset: number): { lines: string[]; newOffset: number } {
+	let buf: Buffer;
+	try {
+		const st = fs.statSync(file);
+		if (st.size <= fromOffset) return { lines: [], newOffset: fromOffset };
+		buf = Buffer.alloc(st.size - fromOffset);
+		const fd = fs.openSync(file, 'r');
+		try { fs.readSync(fd, buf, 0, buf.length, fromOffset); } finally { fs.closeSync(fd); }
+	} catch {
+		return { lines: [], newOffset: fromOffset };
+	}
+	const text = buf.toString('utf8');
+	const lastNl = text.lastIndexOf('\n');
+	if (lastNl < 0) return { lines: [], newOffset: fromOffset }; // partial line — wait for the rest
+	const complete = text.slice(0, lastNl + 1);
+	const lines = complete.split('\n').filter((l) => l.trim().length > 0);
+	return { lines, newOffset: fromOffset + Buffer.byteLength(complete, 'utf8') };
+}
+
+function cleanup(entry: LiveWindow): void {
+	if (entry.closed) return;
+	entry.closed = true;
+	if (entry.pollTimer) clearInterval(entry.pollTimer);
+	if (entry.watcher) { try { entry.watcher.close(); } catch { /* already gone */ } }
+	live.delete(entry.winId);
+	try { entry.win.destroy(); } catch { /* window already destroyed by the user */ }
+	try { fs.rmSync(entry.dir, { recursive: true, force: true }); } catch { /* best effort */ }
+}
+
+function respond(dir: string, reqId: string, value: any): void {
+	// `has:false` mirrors Joplin's postMessage resolving with undefined.
+	const body = value === undefined ? { ok: true, has: false } : { ok: true, has: true, result: value };
+	try { fs.writeFileSync(path.join(dir, 'outbox', reqId + '.json'), JSON.stringify(body)); } catch { /* shim times out */ }
+}
+
+function processInbox(entry: LiveWindow, deps: CanvasMessageDeps): void {
+	const inbox = path.join(entry.dir, 'inbox.jsonl');
+	const { lines, newOffset } = readInboxLines(inbox, entry.inboxOffset);
+	if (!lines.length) return;
+	entry.inboxOffset = newOffset;
+	// Sequential: preserves message order (init before edits, etc.).
+	(async () => {
+		for (const line of lines) {
+			let msg: any;
+			try { msg = JSON.parse(line); } catch { continue; }
+			const reqId = typeof msg.__reqId === 'string' ? msg.__reqId : null;
+			delete msg.__reqId;
+			let result: any;
+			try {
+				result = await routeCanvasMessage(msg, deps);
+			} catch (err) {
+				result = { ok: false, error: (err as Error).message };
+			}
+			if (reqId) respond(entry.dir, reqId, result);
+		}
+	})();
+}
+
+function ensureWatcher(entry: LiveWindow, deps: CanvasMessageDeps): void {
+	const inbox = path.join(entry.dir, 'inbox.jsonl');
+	try {
+		entry.watcher = fs.watch(inbox, { persistent: false }, () => processInbox(entry, deps));
+		entry.watcher.on('error', () => { /* fall back to polling */ });
+	} catch {
+		// File may not exist yet — the poll loop covers it.
+	}
+}
+
+function startSweep(): void {
+	if (sweepTimer) return;
+	sweepTimer = setInterval(() => {
+		const now = Date.now();
+		for (const entry of Array.from(live.values())) {
+			if (entry.closed) continue;
+			try {
+				const st = fs.statSync(path.join(entry.dir, 'heartbeat'));
+				if (now - st.mtimeMs > 15000) cleanup(entry); // user closed the window (X)
+			} catch {
+				cleanup(entry); // no heartbeat file at all
+			}
+		}
+	}, 5000);
+	if (typeof (sweepTimer as any).unref === 'function') (sweepTimer as any).unref();
+}
+
+async function undockBaseDir(): Promise<string> {
+	try {
+		return path.join(await joplin.plugins.dataDir(), 'undock');
+	} catch {
+		return path.join(os.tmpdir(), 'joplin-tikz-undock');
+	}
+}
+
+function copyFonts(installDir: string, dir: string): void {
+	try {
+		const src = path.join(installDir, 'fonts');
+		if (!fs.existsSync(src)) return;
+		const dst = path.join(dir, 'fonts');
+		fs.mkdirSync(dst, { recursive: true });
+		for (const f of fs.readdirSync(src)) {
+			const s = path.join(src, f);
+			if (fs.statSync(s).isFile()) fs.copyFileSync(s, path.join(dst, f));
+		}
+	} catch { /* KaTeX falls back to system fonts — cosmetic only */ }
+}
+
+export interface UndockOpenOpts {
+	/** Full HTML document with the literal token __TKZ_UNDOCK_DIR__ where the bridge dir goes. */
+	html: string;
+	getInit: () => any | Promise<any>;
+	exportFigure?: CanvasMessageDeps['exportFigure'];
+	importSvgs?: CanvasMessageDeps['importSvgs'];
+	renameLibrary?: CanvasMessageDeps['renameLibrary'];
+	log?: (msg: string) => void;
+}
+
+/**
+ * Opens the canvas in a real OS window. Resolves {ok:true} once the window is
+ * created and its bridge is running; {ok:false,error} when undocking is not
+ * available (the caller then keeps the dialog open and explains why).
+ */
+export async function openUndockedCanvas(opts: UndockOpenOpts): Promise<{ ok: boolean; error?: string }> {
+	const remote = discoverRemote();
+	if (!remote) return { ok: false, error: 'new windows are only available in Joplin desktop' };
+
+	let dir: string;
+	let winId: string;
+	try {
+		winId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+		const base = await undockBaseDir();
+		dir = path.join(base, winId);
+		fs.mkdirSync(dir, { recursive: true });
+
+		// Bridge config token -> real (JSON-escaped) directory path.
+		const html = opts.html.split('__TKZ_UNDOCK_DIR__').join(JSON.stringify(dir).slice(1, -1));
+		fs.writeFileSync(path.join(dir, 'index.html'), html);
+
+		let installDir = '';
+		try { installDir = await joplin.plugins.installationDir(); } catch { /* fonts optional */ }
+		if (installDir) copyFonts(installDir, dir);
+	} catch (err) {
+		return { ok: false, error: `could not prepare the new window: ${(err as Error).message}` };
+	}
+
+	const log = opts.log || (cfg && cfg.log) || (() => { /* silent */ });
+	log(`undock: opening window ${winId}`);
+
+	let win: any;
+	try {
+		const scr: any = (globalThis as any).screen;
+		const w = Math.round(((scr && scr.availWidth) || 1400) * 0.85);
+		const h = Math.round(((scr && scr.availHeight) || 900) * 0.85);
+		win = new remote.BrowserWindow({
+			width: w,
+			height: h,
+			minWidth: 720,
+			minHeight: 480,
+			title: 'TikZ Canvas',
+			show: true,
+			webPreferences: {
+				nodeIntegration: true,
+				contextIsolation: false,
+				spellcheck: false,
+			},
+		});
+	} catch (err) {
+		try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+		return { ok: false, error: `could not create the window: ${(err as Error).message}` };
+	}
+
+	const entry: LiveWindow = { winId, dir, win, pollTimer: null, watcher: null, inboxOffset: 0, closed: false };
+	live.set(winId, entry);
+
+	const deps: CanvasMessageDeps = {
+		getInit: opts.getInit,
+		exportFigure: opts.exportFigure,
+		importSvgs: opts.importSvgs,
+		renameLibrary: opts.renameLibrary,
+		// No setDialogButtons / onUndock: an undocked window has no native bar
+		// and cannot re-undock itself.
+		onApply: async (stateB64: string, cancel: boolean) => {
+			if (!cancel) {
+				if (!cfg) throw new Error('the plugin is not ready to apply edits yet');
+				await cfg.applyToNote(stateB64);
+			}
+			log(`undock: ${cancel ? 'cancelled' : 'applied'} from window ${winId}`);
+			// Close shortly after the response flushes, like the dialog closing.
+			setTimeout(() => cleanup(entry), 150);
+			return { ok: true };
+		},
+		onToggleFullscreen: () => {
+			try {
+				const on = win.isFullScreen();
+				win.setFullScreen(!on);
+				log(`undock: fullscreen ${!on}`);
+			} catch (err) {
+				log(`undock: fullscreen toggle failed: ${(err as Error).message}`);
+			}
+		},
+		log: (m: string) => log(m),
+	};
+
+	try { await win.loadFile(path.join(dir, 'index.html')); } catch (err) {
+		log(`undock: loadFile failed: ${(err as Error).message}`);
+		// Keep the window open — the shim degrades and the user still sees the canvas.
+	}
+
+	ensureWatcher(entry, deps);
+	entry.pollTimer = setInterval(() => processInbox(entry, deps), 150);
+	if (typeof (entry.pollTimer as any).unref === 'function') (entry.pollTimer as any).unref();
+	startSweep();
+
+	return { ok: true };
+}
+
+/** Test/teardown hook: close every live undocked window and remove its files. */
+export function closeAllUndocked(): void {
+	for (const entry of Array.from(live.values())) cleanup(entry);
+	if (sweepTimer) { clearInterval(sweepTimer); sweepTimer = null; }
+}
