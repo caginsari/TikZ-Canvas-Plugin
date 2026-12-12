@@ -33,6 +33,8 @@ export interface CanvasNode {
 	pts?: [number, number][];
 	/** Imported-SVG back-reference (phase 9). Set by the view; carried through the model comment. */
 	imageId?: string;
+	/** sha256 of the placed artwork — id-miss fallback after library re-imports. */
+	imageHash?: string;
 	/** Label font family as a LaTeX family command ('rmfamily'|'sffamily'|'ttfamily'). Absent = document default. */
 	fontFamily?: string;
 	/** Label size as a LaTeX size command ('small'|'large'|'Large'|'huge'). Absent = the element's base size. */

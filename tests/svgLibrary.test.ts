@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { importSvgs, loadSvgsLibrary, renameLibrary, findImportedItem } from '../src/svgLibrary';
+import { importSvgs, loadSvgsLibrary, renameLibrary, findImportedItem, contentHash, findItemByHash } from '../src/svgLibrary';
 
 // -------------------------------------------------------------------------------
 // Phase 9 storage: folder/file import, persistence round trip, dedupe, rename.
@@ -103,5 +103,42 @@ describe('svgLibrary storage', () => {
 		fs.mkdirSync(empty, { recursive: true });
 		const result = await importSvgs(dataDir, [empty], null);
 		expect(result).toBeNull();
+	});
+});
+
+// ---------------------------------------------------------------------------
+// v0.3.11: content-hash identity — imported items carry a sha256 of their SVG
+// so notes placed on one machine resolve after a re-import elsewhere assigns
+// fresh ids.
+// ---------------------------------------------------------------------------
+
+describe('content-hash item identity (v0.3.11)', () => {
+	it('stores a sha256 per imported item and resolves items by hash', async () => {
+		const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tikz-hash-data-'));
+		const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'tikz-hash-svg-'));
+		const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>';
+		fs.writeFileSync(path.join(folder, 'fw.svg'), svg);
+
+		await importSvgs(dataDir, [folder], null);
+		const lib = await loadSvgsLibrary(dataDir);
+		expect(lib.libraries.length).toBe(1);
+		const item = lib.libraries[0].items[0];
+		expect(item.hash).toBe(contentHash(svg));
+		expect(findItemByHash(lib, contentHash(svg))).not.toBeNull();
+		expect(findItemByHash(lib, contentHash(svg))!.id).toBe(item.id);
+		expect(findItemByHash(lib, 'deadbeef')).toBeNull();
+		expect(findItemByHash(lib, '')).toBeNull();
+	});
+
+	it('a simulated re-import with fresh ids still resolves via hash', async () => {
+		const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><circle r="2"/></svg>';
+		const libA = { libraries: [{ id: 'lib-a', name: 'A', items: [{ id: 'item-old', label: 'C', src: svg, hash: contentHash(svg) }] }] };
+		// Machine B re-imports the same artwork: new library AND item ids.
+		const libB = { libraries: [{ id: 'lib-b', name: 'A', items: [{ id: 'item-new', label: 'C', src: svg, hash: contentHash(svg) }] }] };
+		expect(findImportedItem(libA, 'item-old')).not.toBeNull();
+		expect(findImportedItem(libB, 'item-old')).toBeNull(); // the reported breakage
+		const hit = findItemByHash(libB, contentHash(svg));
+		expect(hit).not.toBeNull();
+		expect(hit!.id).toBe('item-new');
 	});
 });

@@ -14,6 +14,15 @@ export interface ImportedItem {
 	id: string;
 	label: string;
 	src: string;
+	/** sha256 of `src` — stable identity across machines/re-imports (v0.3.11). */
+	hash?: string;
+}
+
+import { createHash } from 'crypto';
+
+/** Content hash used as a machine-independent item identity. */
+export function contentHash(src: string): string {
+	return createHash('sha256').update(src, 'utf8').digest('hex');
 }
 
 export interface ImportedLibrary {
@@ -46,7 +55,12 @@ function normalizeLibrary(raw: any): ImportedLibrary | null {
 			if (!it || typeof it !== 'object') continue;
 			if (typeof it.id !== 'string' || !it.id) continue;
 			if (typeof it.src !== 'string') continue;
-			items.push({ id: it.id, label: typeof it.label === 'string' && it.label ? it.label : it.id, src: it.src });
+			items.push({
+				id: it.id,
+				label: typeof it.label === 'string' && it.label ? it.label : it.id,
+				src: it.src,
+				hash: typeof it.hash === 'string' && it.hash ? it.hash : undefined,
+			});
 		}
 	}
 	return { id, name, items };
@@ -150,6 +164,7 @@ export async function importSvgs(
 		seen.add(src);
 		library.items.push({
 			id: makeId('item'),
+			hash: contentHash(src),
 			label: labelFromFileName(file.fileName),
 			src,
 		});
@@ -185,6 +200,17 @@ export async function renameLibrary(
 }
 
 /** Find an imported item by its id (across all libraries). */
+/** Look an item up by content hash across all libraries (id-miss fallback). */
+export function findItemByHash(libs: SvgsLibrary, hash: string): ImportedItem | null {
+	if (!hash) return null;
+	for (const lib of libs.libraries) {
+		for (const it of lib.items) {
+			if (it.hash === hash) return it;
+		}
+	}
+	return null;
+}
+
 export function findImportedItem(lib: SvgsLibrary, itemId: string): ImportedItem | null {
 	for (const library of lib.libraries) {
 		for (const item of library.items) {

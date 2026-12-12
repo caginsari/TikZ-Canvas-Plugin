@@ -61,6 +61,9 @@
 		passStyle(m, n); // Inspector v2 style fields (phase 8a)
 		if (n.pts) m.pts = n.pts.map(function (p) { return [p[0], p[1]]; }); // stroke geometry (phase 8b)
 		if (n.imageId) m.imageId = n.imageId; // imported SVG asset (phase 9)
+		// Content hash of the placed artwork (v0.3.11): lets the resolver find the
+		// item again after a library re-import assigned it a fresh id elsewhere.
+		if (n.imageHash) m.imageHash = n.imageHash;
 		return m;
 	}
 
@@ -110,7 +113,12 @@
 		return raw.map(function (l) {
 			if (!l || typeof l !== 'object') return null;
 			var items = Array.isArray(l.items) ? l.items.filter(function (i) { return i && typeof i.id === 'string' && typeof i.src === 'string'; }).map(function (i) {
-				return { id: i.id, label: typeof i.label === 'string' && i.label ? i.label : i.id, src: i.src };
+				return {
+					id: i.id,
+					label: typeof i.label === 'string' && i.label ? i.label : i.id,
+					src: i.src,
+					hash: typeof i.hash === 'string' && i.hash ? i.hash : undefined,
+				};
 			}) : [];
 			return {
 				id: typeof l.id === 'string' && l.id ? l.id : ('lib-' + items.length + '-' + String(items[0] && items[0].id || Math.random().toString(36).slice(2, 8))),
@@ -626,7 +634,7 @@
 			// rendered picture" mismatch. Letterbox/ink math lives in nodeExtents.
 			var de = nodeExtents(n);
 			g.appendChild(el('rect', { x: -de.rx, y: -de.ry, width: 2 * de.rx, height: 2 * de.ry, 'class': 'glyph-hitbox' }));
-			var item = findImportedItem(n.imageId);
+			var item = findImportedItem(n.imageId, n.imageHash);
 			if (item && item.src) {
 				// When the ink box is known, crop the viewBox so the <image> shows
 				// ONLY the artwork — it then fills the (ink-sized) extents exactly,
@@ -1089,7 +1097,7 @@
 		if (!node || inkPending[node.id]) return;
 		var src = srcHint;
 		if (!src && node.imageId) {
-			var it = findImportedItem(node.imageId);
+			var it = findImportedItem(node.imageId, node.imageHash);
 			if (it && it.src) src = it.src;
 		}
 		if (!src) return;
@@ -1102,11 +1110,22 @@
 		});
 	}
 
-	function findImportedItem(itemId) {
-		for (var i = 0; i < importedLibraries.length; i++) {
-			var lib = importedLibraries[i];
-			for (var j = 0; j < lib.items.length; j++) {
+	// Two-pass lookup (v0.3.11): id first, then the content hash the node carried
+	// from placement — a library re-imported on another machine assigns fresh ids,
+	// but the artwork hash still identifies the same item.
+	function findImportedItem(itemId, imageHash) {
+		var i, j, lib;
+		for (i = 0; i < importedLibraries.length; i++) {
+			lib = importedLibraries[i];
+			for (j = 0; j < lib.items.length; j++) {
 				if (lib.items[j].id === itemId) return lib.items[j];
+			}
+		}
+		if (!imageHash) return null;
+		for (i = 0; i < importedLibraries.length; i++) {
+			lib = importedLibraries[i];
+			for (j = 0; j < lib.items.length; j++) {
+				if (lib.items[j].hash && lib.items[j].hash === imageHash) return lib.items[j];
 			}
 		}
 		return null;
@@ -1122,7 +1141,7 @@
 		for (var hi = 0; hi < model.nodes.length; hi++) {
 			var hn = model.nodes[hi];
 			if (hn.type === 'image' && !hn.imgAspect && hn.imageId) {
-				var hitItem = findImportedItem(hn.imageId);
+				var hitItem = findImportedItem(hn.imageId, hn.imageHash);
 				if (hitItem && hitItem.src) hn.imgAspect = svgAspect(hitItem.src);
 			}
 			// Ink-box backfill for icons placed before imgInk existed (async; the
@@ -2591,6 +2610,10 @@
 
 	// Any click outside a popup closes it (option/toggle clicks stop propagation).
 	document.addEventListener('click', function () { closeColorPop(); });
+	// Scrolling/resize would strand the fixed-positioned popup next to a control
+	// that moved — capture-phase scroll catches every scrolling container.
+	window.addEventListener('scroll', closeColorPop, true);
+	window.addEventListener('resize', closeColorPop);
 
 	function selectedStyleNode() {
 		if (!selected || selected.kind !== 'node') return null;
@@ -3149,7 +3172,7 @@
 	// source resolves via the library registry at render time.
 	function placeImage(item, cm) {
 		recordStep();
-		var node = { id: nextId(), type: 'image', x: cm[0], y: cm[1], label: item.label, imageId: item.id, scaleX: 1, scaleY: 1, rotation: 0, imgAspect: svgAspect(item.src) };
+		var node = { id: nextId(), type: 'image', x: cm[0], y: cm[1], label: item.label, imageId: item.id, imageHash: item.hash || undefined, scaleX: 1, scaleY: 1, rotation: 0, imgAspect: svgAspect(item.src) };
 		model.nodes.push(node);
 		trace('placed image ' + item.id + ' as ' + node.id + ' at (' + cm[0] + ',' + cm[1] + ')');
 		if (tool !== 'select') setTool('select');
@@ -3846,7 +3869,7 @@
 
 		// Single-key tool activation (v0.3.10) — the hints shown in each tool
 		// button's tooltip and in Help ▸ Keyboard shortcuts.
-		if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+		if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && menuLayer.hidden) {
 			var tk = TOOL_KEYS[String(ev.key || '').toLowerCase()];
 			if (tk) { ev.preventDefault(); setTool(tk); return; }
 		}

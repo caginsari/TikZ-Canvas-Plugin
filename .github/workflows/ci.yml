@@ -1,0 +1,30 @@
+name: ci
+
+# Fast gate on every push/PR to main: unit tests + typecheck. The release
+# workflow re-runs the tests per platform leg before building .jpl archives.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # Same SHA-256 object-format workaround as release.yml: clone directly
+      # into the empty workspace instead of actions/checkout@v4.
+      - name: Checkout (clone into workspace)
+        shell: bash
+        run: |
+          NAME="${GITHUB_REF#refs/tags/}"
+          if [ -n "${GITHUB_HEAD_REF}" ]; then NAME="${GITHUB_HEAD_REF}"; else NAME="${NAME#refs/heads/}"; fi
+          git clone --depth 1 --branch "$NAME" \
+            "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npx tsc --noEmit

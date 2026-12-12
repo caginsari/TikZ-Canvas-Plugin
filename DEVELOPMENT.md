@@ -2,6 +2,8 @@
 
 Architecture and extension directives for the canvas plugin. User-facing
 documentation lives in `README.md`; toolchain details in `toolchain.md`.
+Historical design plans (UI overhaul, text boxes, Windows port) live in
+`docs/plans/`.
 
 ### Extending the canvas (development directives)
 

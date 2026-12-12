@@ -525,6 +525,12 @@ async function stageImageAssets(
 	for (const lib of library?.libraries ?? []) {
 		for (const it of lib.items) if (!srcById.has(it.id)) srcById.set(it.id, it.src);
 	}
+	// Content-hash index (v0.3.11): a library re-imported on this machine carries
+	// fresh ids, so nodes placed elsewhere resolve via the hash they stored.
+	const hashById = new Map<string, string>();
+	for (const lib of library?.libraries ?? []) {
+		for (const it of lib.items) if (it.hash && !hashById.has(it.hash)) hashById.set(it.hash, it.src);
+	}
 	// loadSvgsLibrary never throws (missing/corrupt file => empty list), so the
 	// item count is the way to tell "library file absent on this machine" (0)
 	// from "items present but ids don't match" (>0 + per-node misses below).
@@ -533,7 +539,8 @@ async function stageImageAssets(
 	const scratch = fs.mkdtempSync(path.join(tempRoot(), 'assets-'));
 	try {
 		for (const n of imageNodes) {
-			const src = srcById.get(n.imageId ?? '');
+			let src = srcById.get(n.imageId ?? '');
+			if (!src && n.imageHash) src = hashById.get(n.imageHash); // id-miss → hash fallback
 			if (!src) {
 				debugLog(`stageImageAssets(${n.id}): no library item for imageId=${n.imageId ?? '(none)'}`);
 				unresolved.add(n.id);
