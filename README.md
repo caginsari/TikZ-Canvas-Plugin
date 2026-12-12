@@ -87,8 +87,9 @@ required). Everything below is also documented in-app under **Help**.
 - **Tools** — select/move/resize/rotate, Link & eBGP connectors, Line/Arrow/
   Curve strokes, text and LaTeX equation labels (KaTeX preview on the canvas,
   real math in the note after rendering).
-- **Compact mode** — the *Icons* button hides tool labels (remembered between
-  sessions); the toolbar scrolls horizontally instead of clipping on narrow windows.
+- **Canvas settings** — File ▸ *Canvas settings…* remembers icon-only toolbar,
+  grid and snap prefs per machine; the toolbar scrolls horizontally instead of
+  clipping on narrow windows.
 - **Formatting row & Inspector** — fonts, a named TikZ colour palette with
   real chips, fill/stroke/width, alignment, layer order, canvas background.
 - **Figure tabs** — double-click a tab to rename it (names persist across

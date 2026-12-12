@@ -32,7 +32,7 @@ function makeEl(tag: string): El {
 		listeners: {} as Record<string, Array<(...a: any[]) => void>>,
 		clientWidth: 0, clientHeight: 0,
 		offsetLeft: 0, offsetTop: 0,
-		hidden: false, disabled: false, value: '', spellcheck: true,
+		hidden: false, disabled: false, checked: false, value: '', spellcheck: true,
 		_text: '', _innerHTML: '',
 	};
 	el.classList = {
@@ -226,7 +226,7 @@ for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode
 	'srcEditBtn', 'insertBtn', 'stOk', 'figureTabs', 'exportSvgBtn', 'exportPngBtn', 'exportTikzBtn', 'snapBtn',
 	'libraryWrap', 'libImportBar', 'importHint', 'importNameInput', 'libImportBtn',
 	'importFolderBtn', 'importFilesBtn', 'importCancelBtn',
-	'toolbar', 'iconOnlyBtn',
+	'toolbar', 'canvasSettings', 'setIconOnly', 'setGrid', 'setSnap', 'settingsCloseBtn',
 	'styleToggleBtn', 'boldBtn', 'italicBtn', 'underlineBtn', 'fmtTextColorBtn',
 	'textColorSwatch', 'gridBtn', 'footerZoom', 'lnCol', 'rightPanel',
 	'tabConfirm', 'tabConfirmMsg', 'tabConfirmSub', 'tabConfirmCancel', 'tabConfirmOk',
@@ -239,6 +239,7 @@ for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode
 }
 // The template ships these overlays hidden; mirror that in the fixture.
 registry['tabConfirm'].hidden = true;
+registry['canvasSettings'].hidden = true;
 
 // Static library category sections mirror the dialog HTML so the collapsible-
 // category binding (canvasView init) has something to bind to.

@@ -1638,8 +1638,7 @@
 	if (snapBtn) {
 		snapBtn.classList.toggle('active', snapEnabled); // mirror the static HTML (and stay consistent if it changes)
 		snapBtn.addEventListener('click', function () {
-			snapEnabled = !snapEnabled;
-			snapBtn.classList.toggle('active', snapEnabled);
+			setSnap(!snapEnabled);
 			stHint.textContent = snapEnabled
 				? 'Snap on — placements align to the 0.25 cm grid.'
 				: 'Snap off — placements use exact (2-decimal) coordinates.';
@@ -2052,6 +2051,7 @@
 			icWrap.className = 'tbtn-ic';
 			icWrap.innerHTML = t.icon; // real DOM parses the SVG; harness stores it
 			var lbSpan = document.createElement('span');
+			lbSpan.className = 'tbtn-lb'; // icon-only mode (v0.3.14 fix: the class was missing, so the CSS selector matched nothing)
 			lbSpan.textContent = t.label;
 			b.appendChild(icWrap);
 			b.appendChild(lbSpan);
@@ -2519,25 +2519,65 @@
 	var fmtTextColorBtn = document.getElementById('fmtTextColorBtn');
 	var textColorSwatch = document.getElementById('textColorSwatch');
 	var gridBtn = document.getElementById('gridBtn');
-	// Icon-only toolbar mode (v0.3.12): hides the .tbtn-lb labels via a class on
-	// #toolbar; persisted in localStorage so the choice survives dialog reopens.
-	var iconOnlyBtn = document.getElementById('iconOnlyBtn');
+	// ---------- canvas settings dialog (v0.3.14) ----------
+	// File ▸ Canvas settings… — persisted UI prefs live here (localStorage).
+	// Replaces the v0.3.12 toolbar toggle button, which users found intrusive
+	// (and which silently did nothing until the tbtn-lb class fix above).
+	function prefGet(k) { try { return window.localStorage ? window.localStorage.getItem(k) : null; } catch (e) { return null; } }
+	function prefSet(k, on) { try { if (window.localStorage) window.localStorage.setItem(k, on ? '1' : '0'); } catch (e) { /* private mode */ } }
 	function applyIconOnly(on) {
 		var tb = document.getElementById('toolbar');
 		if (tb) tb.classList.toggle('icon-only', !!on);
-		try { if (window.localStorage) window.localStorage.setItem('tikzCanvasIconOnly', on ? '1' : '0'); } catch (e) { /* private mode */ }
+		prefSet('tikzCanvasIconOnly', on);
 	}
-	if (iconOnlyBtn) {
-		var iconStored = '';
-		try { iconStored = (window.localStorage && window.localStorage.getItem('tikzCanvasIconOnly')) || ''; } catch (e) { /* ignore */ }
-		applyIconOnly(iconStored === '1');
-		iconOnlyBtn.classList.toggle('active', iconStored === '1');
-		iconOnlyBtn.addEventListener('click', function () {
-			var tb = document.getElementById('toolbar');
-			var on = !(tb && tb.classList.contains('icon-only'));
-			applyIconOnly(on);
-			iconOnlyBtn.classList.toggle('active', on);
+	function setSnap(on, persist) {
+		snapEnabled = !!on;
+		if (snapBtn) snapBtn.classList.toggle('active', snapEnabled);
+		if (persist !== false) prefSet('tikzCanvasSnap', snapEnabled);
+	}
+	function setGrid(on, persist) {
+		gridVisible = !!on;
+		if (gridLayer && gridLayer.style) gridLayer.style.display = gridVisible ? '' : 'none';
+		if (gridBtn) gridBtn.classList.toggle('active', gridVisible);
+		if (persist !== false) prefSet('tikzCanvasGrid', gridVisible);
+	}
+	function applyStoredPrefs() {
+		applyIconOnly(prefGet('tikzCanvasIconOnly') === '1');
+		setGrid(prefGet('tikzCanvasGrid') !== '0', false);
+		setSnap(prefGet('tikzCanvasSnap') !== '0', false);
+	}
+	var settingsEl = document.getElementById('canvasSettings');
+	function openCanvasSettings() {
+		if (!settingsEl) return;
+		var tb = document.getElementById('toolbar');
+		var io = document.getElementById('setIconOnly');
+		var gr = document.getElementById('setGrid');
+		var sn = document.getElementById('setSnap');
+		if (io) io.checked = !!(tb && tb.classList.contains('icon-only'));
+		if (gr) gr.checked = gridVisible;
+		if (sn) sn.checked = snapEnabled;
+		settingsEl.hidden = false;
+	}
+	function closeCanvasSettings() {
+		if (!settingsEl || settingsEl.hidden) return false;
+		settingsEl.hidden = true;
+		return true;
+	}
+	if (settingsEl) {
+		var ioCb = document.getElementById('setIconOnly');
+		var grCb = document.getElementById('setGrid');
+		var snCb = document.getElementById('setSnap');
+		if (ioCb) ioCb.addEventListener('change', function () { applyIconOnly(ioCb.checked); });
+		if (grCb) grCb.addEventListener('change', function () { setGrid(grCb.checked); });
+		if (snCb) snCb.addEventListener('change', function () {
+			setSnap(snCb.checked);
+			stHint.textContent = snapEnabled
+				? 'Snap on — placements align to the 0.25 cm grid.'
+				: 'Snap off — placements use exact (2-decimal) coordinates.';
 		});
+		var scBtn = document.getElementById('settingsCloseBtn');
+		if (scBtn) scBtn.addEventListener('click', closeCanvasSettings);
+		settingsEl.addEventListener('click', function (ev) { if (ev && ev.target === settingsEl) closeCanvasSettings(); });
 	}
 	var footerZoom = document.getElementById('footerZoom');
 	var lnCol = document.getElementById('lnCol');
@@ -2799,11 +2839,7 @@
 	});
 	if (gridBtn) {
 		gridBtn.classList.toggle('active', gridVisible); // mirror the static HTML (same idiom as snapBtn)
-		gridBtn.addEventListener('click', function () {
-			gridVisible = !gridVisible;
-			if (gridLayer && gridLayer.style) gridLayer.style.display = gridVisible ? '' : 'none';
-			gridBtn.classList.toggle('active', gridVisible);
-		});
+		gridBtn.addEventListener('click', function () { setGrid(!gridVisible); });
 	}
 	if (styleToggleBtn) styleToggleBtn.addEventListener('click', function () {
 		var rp = document.getElementById('rightPanel');
@@ -2919,6 +2955,7 @@
 
 	buildToolbar();
 	buildFigureTabs();
+	applyStoredPrefs(); // File ▸ Canvas settings… prefs restored before first paint
 	document.querySelectorAll('[data-tool]').forEach(function (b) {
 		b.addEventListener('click', function () { setTool(b.dataset.tool); });
 	});
@@ -3042,6 +3079,8 @@
 				{ label: 'SVG — save a vector file…', act: function () { clickBtn('exportSvgBtn'); } },
 				{ label: 'PNG — save a raster file…', act: function () { clickBtn('exportPngBtn'); } },
 			] },
+			{ sep: true },
+			{ label: 'Canvas settings…', act: function () { openCanvasSettings(); } },
 			{ sep: true },
 			{ label: 'Close (cancel)', mk: 'Esc', act: function () { submitCanvasForm(true); } },
 		],
@@ -3891,6 +3930,7 @@
 			if (closeOpenMenu()) return;
 			if (closeHelp()) return;
 			if (closeTabConfirm()) return;
+			if (closeCanvasSettings()) return;
 			if (closeColorPop()) return;
 			closeLabelEdit(false);
 			if (selectedMulti.length) { selectedMulti = []; render(); return; }

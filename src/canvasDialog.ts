@@ -130,6 +130,10 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 /* Keyboard focus ring (v0.3.13) — visible only for keyboard navigation. */
 .tbtn:focus-visible, .fig-tab:focus-visible, .dd-toggle:focus-visible, .color-opt:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .color-opt.kbd { outline:1px solid var(--accent); }
+/* Canvas settings dialog (v0.3.14) — File ▸ Canvas settings… */
+.settings-body { margin-top:12px; display:flex; flex-direction:column; gap:9px; }
+.set-row { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--text); cursor:pointer; }
+.set-row input { accent-color:var(--accent); width:14px; height:14px; cursor:pointer; }
 .toolbar .sep, .sep { width:1px; height:24px; background:var(--border); margin:0 5px; flex:0 0 auto; }
 .toolbar .spacer, .spacer { flex:1 1 auto; }
 .tbtn { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border-radius:6px; background:var(--btn-bg); border:1px solid var(--btn-border); color:var(--btn-text); font-size:12.5px; white-space:nowrap; cursor:pointer; transition:background .1s ease,border-color .1s ease; }
@@ -499,7 +503,6 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
   <div id="toolbar" class="toolbar">
     <!-- Tool buttons are built by canvasView.js from its TOOLS registry -->
     <span id="toolButtons"></span>
-    <button id="iconOnlyBtn" class="tbtn ghost" title="Show tool buttons as icons only — hides labels (setting is remembered)" aria-label="Toggle icon-only toolbar"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M1 1l22 22"/></svg></span><span class="tbtn-lb">Icons</span></button>
     <span class="sep"></span>
     <button id="zoomFit" class="tbtn" title="Fit to window — or double-click the canvas background"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></span>Fit</button>
     <button id="zoom100" class="tbtn ghost" title="Zoom to 100%">100%</button>
@@ -753,6 +756,18 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
           </ul>
         </div>
       </div>
+    </div>
+  </div>
+  <div id="canvasSettings" hidden>
+    <div class="confirm-panel">
+      <div class="confirm-msg">Canvas settings</div>
+      <div class="settings-body">
+        <label class="set-row"><input type="checkbox" id="setIconOnly" /> Icon-only toolbar — hide tool labels (tooltips stay)</label>
+        <label class="set-row"><input type="checkbox" id="setGrid" checked /> Show the canvas grid</label>
+        <label class="set-row"><input type="checkbox" id="setSnap" checked /> Snap placements to the 0.25 cm grid</label>
+      </div>
+      <div class="confirm-sub">Preferences are remembered on this machine.</div>
+      <div class="confirm-actions"><button type="button" id="settingsCloseBtn" class="tbtn">Close</button></div>
     </div>
   </div>
   <div id="tabConfirm" hidden>
