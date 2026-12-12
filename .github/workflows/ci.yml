@@ -23,7 +23,10 @@ jobs:
             "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" .
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # 22 to match release.yml: canvasView.js requires './tikzGen.ts'
+          # directly for the Node test harnesses, which needs Node's default
+          # type stripping (>= 22.18). Node 20 is EOL anyway.
+          node-version: 22
           cache: npm
       - run: npm ci
       - run: npm test
