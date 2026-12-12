@@ -354,6 +354,11 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .glyph-fg-w { stroke:#fff; stroke-width:1.1; fill:none; pointer-events:none; }
 .glyph-brick { stroke:#222; stroke-width:0.8; fill:none; pointer-events:none; }
 .glyph-whitebody { fill:#fff; stroke:#222; stroke-width:1.4; }
+/* AP wifi arcs + dot (v0.4.0): silhouette-family marks OUTSIDE the body — a
+   lighter gray so they read on the dark canvas (the export draws them black
+   on paper, where white would vanish). */
+.glyph-arc { stroke:#8b93a1; stroke-width:2; fill:none; pointer-events:none; }
+.glyph-arc-dot { fill:#8b93a1; stroke:none; pointer-events:none; }
 .image-missing { fill:#ff8f85; font-size:10px; text-anchor:middle; }
 .glyph-missingbox { fill:none; stroke:#ff8f85; stroke-width:1; stroke-dasharray:4 3; }
 /* No !important here: the style controls only work WHILE a node is selected,
@@ -368,6 +373,14 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .sel-rot-line { stroke:var(--accent); stroke-width:1; pointer-events:none; }
 .sel-rot { fill:#fff; stroke:var(--accent); stroke-width:1.2; cursor:grab; }
 .sel-rot-arrow { fill:var(--accent); stroke:none; font-size:7px; pointer-events:none; }
+/* Vertex-editing handles for drawn strokes (v0.4.0): endpoints = squares,
+   curve control points = circles, arms = dashed lines back to the endpoint.
+   Same screen-space overlay layer as .sel-handle → constant size at any zoom. */
+.sel-vtx { fill:#fff; stroke:var(--accent); stroke-width:1.2; }
+.sel-ctrl { fill:#fff; stroke:var(--accent); stroke-width:1.4; }
+.sel-arm { stroke:var(--accent); stroke-width:1; stroke-dasharray:3 2; opacity:0.75; pointer-events:none; }
+/* PowerPoint-style smart guides while a move snaps onto another element. */
+.snap-guide { stroke:#f472b6; stroke-width:1; pointer-events:none; }
 .label-input { position:absolute; border:1px solid var(--btn-border); border-radius:4px; font-size:12px; padding:2px 5px; z-index:10; background:var(--btn-bg); color:var(--text); outline:none; }
 .label-input:focus { border-color:var(--accent); }
 textarea.label-input { resize:none; line-height:1.4; font-family:inherit; white-space:pre; }
@@ -640,9 +653,13 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
           <h3>Canvas &amp; tools</h3>
           <ul>
             <li><b>Select</b> — click an element to select it, drag to move. Eight handles resize (corners scale both axes), the round handle above rotates.</li>
+            <li><b>Smart guides</b> — while moving a single element, its edges and centres magnet onto the matching lines of other elements (within ~7 px) and a pink guide shows the alignment. Works independently of the grid Snap toggle.</li>
             <li><b>Multi-select</b> — Ctrl/Cmd+click adds or removes elements; move, align or delete the whole group together.</li>
             <li><b>Drawing tools</b> — Line / Arrow / Curve: drag on empty canvas; endpoints snap to element boundaries. Link / eBGP: drag from a source element onto a target (or click both). Text and Equation: click, then type.</li>
-            <li><b>Keyboard</b> — every tool button shows its single-key shortcut in the tooltip (V, M, N, B, L, A, C, T, X). Arrow keys nudge the selection (Shift = bigger step).</li>
+            <li><b>Pen (freehand)</b> — drag to draw a stroke by hand; it is smoothed and exported as a TikZ <code>plot[smooth]</code>, so the note renders the same curve you drew. The box handles scale it like any other element.</li>
+            <li><b>Curve editing</b> — select a drawn Line / Arrow / Curve to edit its <i>vertices</i>: square handles move the endpoints, and a curve additionally shows two round control handles (with dashed arms) that shape the bend freely — S-curves, loops, tight arcs. Dragging an endpoint carries its control arm along; endpoints re-magnet onto other elements. Holding <b>Shift</b> while drawing a curve flips the bend to the other side of the chord.</li>
+            <li><b>Z-order</b> — the Inspector's <b>Front</b> / <b>Back</b> buttons move the selected element to the top / bottom of the draw order (what overlaps what in the canvas and in the TikZ).</li>
+            <li><b>Keyboard</b> — every tool button shows its single-key shortcut in the tooltip (V, M, N, B, L, A, C, P, T, X). Arrow keys nudge the selection (Shift = bigger step).</li>
             <li><b>View</b> — mouse wheel zooms around the cursor; hold <kbd>Space</kbd> or use the middle mouse button to pan; double-click empty canvas background fits everything; <b>Snap</b> locks placements to the 0.25 cm grid, <b>Grid</b> shows/hides the grid.</li>
             <li><b>Delete tool</b> — click elements to remove them (selection + Del/Backspace also works).</li>
           </ul>
@@ -674,7 +691,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
         <div class="help-article" id="help-library">
           <h3>Library &amp; import</h3>
           <ul>
-            <li><b>Built-in sets</b> — Network (router, switch, firewall, server, host, cloud, box) and Basic shapes. Click a section title to collapse/expand it.</li>
+            <li><b>Built-in sets</b> — Network (router, switch, firewall, server, host, cloud, box, database, laptop, phone, printer, access point, internet globe) and Basic shapes. Click a section title to collapse/expand it.</li>
             <li><b>Search</b> — the box above the cards filters built-in and imported elements at once.</li>
             <li><b>Import</b> — load SVG files or a whole folder as a named library. Libraries persist in the plugin's data directory, so they are there next time you open the canvas (on this machine).</li>
             <li><b>Manage</b> — click an imported section title to collapse it; the pencil button renames the library.</li>

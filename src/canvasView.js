@@ -237,7 +237,8 @@
 	// Imported SVG assets are not a built-in type: fixed-size box + the SVG
 	// drawn inside, rendered from the library registry by id.
 	NODE_DEFS.image = { rx: 40, ry: 25, label: 'Image' };
-	var ICON_TYPES = { router: 1, switch: 1, firewall: 1, server: 1, host: 1, cloud: 1, box: 1, image: 1 };
+	var ICON_TYPES = { router: 1, switch: 1, firewall: 1, server: 1, host: 1, cloud: 1, box: 1,
+		database: 1, laptop: 1, mobile: 1, printer: 1, ap: 1, internet: 1, image: 1 };
 	var AUTO_LABEL_PREFIX = {};
 	tikzGen.CANVAS_TYPES.forEach(function (t) { AUTO_LABEL_PREFIX[t.type] = t.autoPrefix; });
 
@@ -301,6 +302,11 @@
 	function strokePtsLocalPx(n) {
 		var pts = n.pts; if (!pts) return null;
 		function P(q) { return [q[0] * PX_PER_CM, -q[1] * PX_PER_CM]; } // cm → glyph px (y down)
+		if (n.type === 'ink') { // freehand polyline: every sample, no resampling
+			var outI = [];
+			for (var ki = 0; ki < pts.length; ki++) outI.push(P(pts[ki]));
+			return outI;
+		}
 		if (n.type === 'curve' && pts.length >= 4) {
 			var out = [];
 			for (var t = 0; t <= 24; t++) {
@@ -328,6 +334,22 @@
 		function P(q) { return q[0] * PX_PER_CM + ',' + (-q[1] * PX_PER_CM); }
 		return 'M' + P(pts[0]) + ' C' + P(pts[1]) + ' ' + P(pts[2]) + ' ' + P(pts[3]);
 	}
+
+	// Smoothed path through a polyline (glyph px): quadratic segments through
+	// edge midpoints with the samples as control points — the classic ink
+	// smoothing, close enough to TikZ's plot[smooth] that canvas and note agree.
+	function smoothPathD(points) {
+		if (!points || points.length < 2) return '';
+		var d = 'M' + r2p(points[0][0]) + ',' + r2p(points[0][1]);
+		for (var i = 1; i < points.length - 1; i++) {
+			var mx = (points[i][0] + points[i + 1][0]) / 2, my = (points[i][1] + points[i + 1][1]) / 2;
+			d += ' Q' + r2p(points[i][0]) + ',' + r2p(points[i][1]) + ' ' + r2p(mx) + ',' + r2p(my);
+		}
+		var last = points[points.length - 1];
+		d += ' L' + r2p(last[0]) + ',' + r2p(last[1]);
+		return d;
+	}
+	function r2p(v) { return Math.round(v * 100) / 100; }
 
 	// Half-extents of a node in glyph px: fixed per type, or the (padded) bbox
 	// of the stroke for drawn elements.
@@ -593,6 +615,41 @@
 			}));
 		} else if (type === 'box') {
 			g.appendChild(el('rect', { x: -22.5, y: -13.5, width: 45, height: 27, 'class': 'glyph-body glyph-whitebody' }));
+		} else if (type === 'database') {
+			// Cylinder silhouette (pill like the router puck) + two white front
+			// rims — mirrors tikzGen's database pic arc-for-arc.
+			g.appendChild(el('path', {
+				d: 'M-14.4,-11.7 L-14.4,11.7 A14.4,6.3 0 0 0 14.4,11.7 L14.4,-11.7 A14.4,6.3 0 0 0 -14.4,-11.7 Z',
+				'class': 'glyph-body glyph-silhouette',
+			}));
+			g.appendChild(el('path', { d: 'M-14.4,-8.55 A14.4,5.4 0 0 0 14.4,-8.55', 'class': 'glyph-fg-w' }));
+			g.appendChild(el('path', { d: 'M-14.4,2.25 A14.4,5.4 0 0 0 14.4,2.25', 'class': 'glyph-fg-w' }));
+		} else if (type === 'laptop') {
+			g.appendChild(el('rect', { x: -16.2, y: -17.1, width: 32.4, height: 18, 'class': 'glyph-body glyph-silhouette' }));
+			g.appendChild(el('polygon', { points: '-21.6,7.2 21.6,7.2 16.2,0.9 -16.2,0.9', 'class': 'glyph-silhouette' }));
+			g.appendChild(el('rect', { x: -12.15, y: -13.05, width: 24.3, height: 9.9, 'class': 'glyph-fg-w' }));
+		} else if (type === 'mobile') {
+			g.appendChild(el('rect', { x: -9, y: -18, width: 18, height: 36, 'class': 'glyph-body glyph-silhouette' }));
+			g.appendChild(line(-4.95, -13.95, 4.95, -13.95, { 'class': 'glyph-fg-w' }));
+			g.appendChild(el('circle', { cx: 0, cy: 14.4, r: 1.8, 'class': 'glyph-arrowhead-w' }));
+		} else if (type === 'printer') {
+			g.appendChild(el('rect', { x: -18, y: -4.5, width: 36, height: 18, 'class': 'glyph-body glyph-silhouette' }));
+			g.appendChild(el('rect', { x: -11.25, y: -15.3, width: 22.5, height: 10.8, 'class': 'glyph-silhouette' }));
+			g.appendChild(line(-11.7, 4.05, 11.7, 4.05, { 'class': 'glyph-fg-w' }));
+			g.appendChild(el('circle', { cx: 13.05, cy: 8.55, r: 1.8, 'class': 'glyph-arrowhead-w' }));
+		} else if (type === 'ap') {
+			// Box + wifi arcs OUTSIDE the body: .glyph-arc strokes them in the
+			// silhouette family so they stay visible on the dark canvas (the
+			// export draws them black on paper — white would vanish there).
+			g.appendChild(el('rect', { x: -11.7, y: 11.7, width: 23.4, height: 9, 'class': 'glyph-body glyph-silhouette' }));
+			g.appendChild(el('circle', { cx: 0, cy: 6.75, r: 1.8, 'class': 'glyph-arc-dot' }));
+			g.appendChild(el('path', { d: 'M6.89,0.95 A9,9 0 0 0 -6.89,0.95', 'class': 'glyph-arc' }));
+			g.appendChild(el('path', { d: 'M11.48,-4.73 A16.2,16.2 0 0 0 -11.48,-4.73', 'class': 'glyph-arc' }));
+		} else if (type === 'internet') {
+			g.appendChild(el('circle', { cx: 0, cy: 0, r: 18, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('path', { d: 'M0,-18 A7.2,18 0 0 0 0,18', 'class': 'glyph-brick' }));
+			g.appendChild(el('path', { d: 'M0,18 A7.2,18 0 0 0 0,-18', 'class': 'glyph-brick' }));
+			g.appendChild(el('path', { d: 'M-18,0 A18,5.85 0 0 0 18,0', 'class': 'glyph-brick' }));
 		} else if (type === 'rect') {
 			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body fill-basic' }));
 		} else if (type === 'circle') {
@@ -616,6 +673,15 @@
 			var cd = cubicPathD(n);
 			g.appendChild(el('path', { d: cd, 'class': 'glyph-hitline' }));
 			g.appendChild(el('path', { d: cd, 'class': 'glyph-fg', fill: 'none' }));
+		} else if (type === 'ink') {
+			// Freehand stroke (v0.4.0): midpoint-smoothed quadratic path through
+			// the sampled polyline — visually matches the export's plot[smooth].
+			var ip = strokePtsLocalPx(n);
+			if (ip && ip.length >= 2) {
+				var id3 = smoothPathD(ip);
+				g.appendChild(el('path', { d: id3, 'class': 'glyph-hitline' }));
+				g.appendChild(el('path', { d: id3, 'class': 'glyph-fg', fill: 'none' }));
+			}
 		} else if (type === 'bentarrow') {
 			var bend = 'M' + (-d.rx) + ',' + d.ry + ' V' + (-d.ry + 4.5) + ' Q' + (-d.rx) + ',' + (-d.ry) + ' ' + (-d.rx + 4.5) + ',' + (-d.ry) + ' H' + d.rx;
 			g.appendChild(el('path', { d: bend, 'class': 'glyph-hitline' }));
@@ -685,7 +751,7 @@
 		if (hasStyle && styleableNodeType(n.type)) {
 			var shapeBody = n.type === 'rect' || n.type === 'circle' || n.type === 'diamond';
 			var textFrame = n.type === 'text';
-			var strokeEl = n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve';
+			var strokeEl = isStrokeType(n.type);
 			// Pic-exported icons (incl. box): silhouette faces carry glyph-body
 			// and/or glyph-silhouette; detail marks (white arrows, bricks) are
 			// left alone — the export variants keep them too.
@@ -711,9 +777,18 @@
 	// recoloring them is planned, see UI_PLAN.md.
 	function styleableNodeType(t) {
 		return t === 'rect' || t === 'circle' || t === 'diamond' || t === 'text'
-			|| t === 'arrow' || t === 'bentarrow' || t === 'line' || t === 'curve'
+			|| isStrokeType(t)
 			|| t === 'router' || t === 'switch' || t === 'firewall' || t === 'server'
-			|| t === 'host' || t === 'cloud' || t === 'box';
+			|| t === 'host' || t === 'cloud' || t === 'box'
+			|| t === 'database' || t === 'laptop' || t === 'mobile' || t === 'printer'
+			|| t === 'ap' || t === 'internet';
+	}
+
+	// Drawn-stroke families: free `pts` geometry, stroke-colour overrides, label
+	// above the line. Single source of truth — every paint/extent/label site asks
+	// this instead of re-listing the types (v0.4.0 added 'ink' to all of them).
+	function isStrokeType(t) {
+		return t === 'arrow' || t === 'bentarrow' || t === 'line' || t === 'curve' || t === 'ink';
 	}
 
 	function nodeById(id) {
@@ -843,7 +918,7 @@
 	function mathLabelY(n, labelY) {
 		// Same anchor the SVG label uses: below icons/images, above strokes,
 		// on the element for free text.
-		if (n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve') return -labelY;
+		if (isStrokeType(n.type)) return -labelY;
 		if (ICON_TYPES[n.type]) return labelY;
 		return 0; // text/equation nodes: centered on the element
 	}
@@ -879,7 +954,7 @@
 				var tex = mathLabelInner(n.label);
 				if (tex === null) return;
 				var d = nodeExtents(n);
-				var labelY = (n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve')
+				var labelY = isStrokeType(n.type)
 					? -(d.ry + 6)
 					: ICON_TYPES[n.type] ? d.ry + 13
 					: 0;
@@ -1181,7 +1256,7 @@
 			// Icon elements carry their label below (Cisco style); strokes get
 			// it above the line/curve; basic shapes have it centered inside.
 			var ext = nodeExtents(n);
-			var strokeLike = n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve';
+			var strokeLike = isStrokeType(n.type);
 			// Text nodes centre their label block on the node origin (y=0) so it is
 			// concentric with the box frame, the hit area and the in-place editor —
 			// the old +4 fudge made the text sit visibly below the dashed box.
@@ -1281,7 +1356,7 @@
 		var hw = d.rx;
 		// Strokes extend the box to cover their label above the line/curve;
 		// icon elements include their label below.
-		var strokeLike = n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve';
+		var strokeLike = isStrokeType(n.type);
 		var top = -d.ry - (strokeLike && n.label ? 14 : 0);
 		var bot = d.ry + (ICON_TYPES[n.type] ? 14 : 0);
 		var mid = (top + bot) / 2;
@@ -1293,6 +1368,11 @@
 			'class': 'sel-box',
 		}));
 
+		// Drawn strokes with free geometry edit by their VERTICES (v0.4.0), not
+		// by a scale box: endpoints as squares, curve controls as circles — the
+		// corner/edge handles would overlap them and only distort the shape.
+		var vtxMode = isStrokeType(n.type) && n.pts && n.pts.length >= 2;
+		if (vtxMode) drawVertexHandles(n);
 		var handles = [
 			{ lx: -hw, ly: top, ax: 'xy', cursor: 'nwse-resize' },
 			{ lx: 0,   ly: top, ax: 'y',  cursor: 'ns-resize' },
@@ -1303,7 +1383,7 @@
 			{ lx: -hw, ly: bot, ax: 'xy', cursor: 'nesw-resize' },
 			{ lx: -hw, ly: mid, ax: 'x',  cursor: 'ew-resize' },
 		];
-		handles.forEach(function (hd) {
+		if (!vtxMode) handles.forEach(function (hd) {
 			var p = nodeLocalToScreen(n, hd.lx, hd.ly);
 			var h = el('rect', { x: p[0] - 3.5, y: p[1] - 3.5, width: 7, height: 7, 'class': 'sel-handle' });
 			h.style.cursor = hd.cursor;
@@ -1336,6 +1416,54 @@
 		var arrow = el('text', { x: rp[0], y: rp[1] + 2.5, 'text-anchor': 'middle', 'class': 'sel-rot-arrow' });
 		arrow.textContent = '↻';
 		overlayLayer.appendChild(arrow);
+
+		// Alignment guides (v0.4.0): pink smart-guide lines painted while a move
+		// gesture is magnetised onto another element's edge/centre.
+		for (var sgi = 0; sgi < snapGuides.length; sgi++) {
+			var gd = snapGuides[sgi];
+			if (gd.axis === 'v') {
+				var gx = gd.x * PX_PER_CM * zoom + panX;
+				var gya = -gd.y0 * PX_PER_CM * zoom + panY, gyb = -gd.y1 * PX_PER_CM * zoom + panY;
+				overlayLayer.appendChild(line(gx, Math.min(gya, gyb) - 4, gx, Math.max(gya, gyb) + 4, { 'class': 'snap-guide' }));
+			} else {
+				var gsy = -gd.y * PX_PER_CM * zoom + panY;
+				var gxa = gd.x0 * PX_PER_CM * zoom + panX, gxb = gd.x1 * PX_PER_CM * zoom + panX;
+				overlayLayer.appendChild(line(Math.min(gxa, gxb) - 4, gsy, Math.max(gxa, gxb) + 4, gsy, { 'class': 'snap-guide' }));
+			}
+		}
+	}
+
+	// Vertex-editing handles for a drawn stroke (v0.4.0): endpoints as squares,
+	// curve control points as circles with dashed arms back to their endpoint —
+	// the Figma/PowerPoint Bézier affordance. Screen space like every other
+	// overlay element → constant size at any zoom; dragging routes through the
+	// 'vtx' branch of the shared pointermove handler (one undo step per drag).
+	function drawVertexHandles(n) {
+		var isCurveV = n.type === 'curve' && n.pts.length === 4;
+		function sp(i) { return nodeLocalToScreen(n, n.pts[i][0] * PX_PER_CM, -n.pts[i][1] * PX_PER_CM); }
+		if (isCurveV) {
+			var aS = sp(0), c1S = sp(1), c2S = sp(2), bS = sp(3);
+			overlayLayer.appendChild(line(aS[0], aS[1], c1S[0], c1S[1], { 'class': 'sel-arm' }));
+			overlayLayer.appendChild(line(bS[0], bS[1], c2S[0], c2S[1], { 'class': 'sel-arm' }));
+		}
+		for (var vi = 0; vi < n.pts.length; vi++) {
+			(function (idx) {
+				var p = sp(idx);
+				var isCtrl = isCurveV && (idx === 1 || idx === 2);
+				var hEl = isCtrl
+					? el('circle', { cx: p[0], cy: p[1], r: 4.5, 'class': 'sel-ctrl' })
+					: el('rect', { x: p[0] - 3.5, y: p[1] - 3.5, width: 7, height: 7, 'class': 'sel-vtx' });
+				hEl.style.cursor = 'grab';
+				hEl.addEventListener('pointerdown', function (ev) {
+					if (ev.button !== 0) return;
+					ev.stopPropagation();
+					suppressClick = true;
+					dragOp = { kind: 'vtx', id: n.id, index: idx, pushed: false };
+					capturePointer(ev);
+				});
+				overlayLayer.appendChild(hEl);
+			})(vi);
+		}
 	}
 
 	// Structural validation of the model — the "✗ error" condition for the
@@ -1739,7 +1867,7 @@
 
 	function styleSection(n) {
 		if (n.snippet) return ''; // raw snippet: not a library element, no v2 controls
-		var isStroke = n.type === 'arrow' || n.type === 'bentarrow' || n.type === 'line' || n.type === 'curve';
+		var isStroke = isStrokeType(n.type);
 		return '<div class="insp-section">Style</div>' +
 			'<div class="insp-form">' +
 				'<label for="inspShape">Shape</label><select id="inspShape" title="Change this element&#39;s shape — any library shape works">' + shapeOptions(n.type) + '</select>' +
@@ -1800,6 +1928,8 @@
 			'<textarea id="inspSnippet" spellcheck="false"></textarea>' +
 			(n.snippet ? '<div class="insp-note">custom snippet — the canvas shows the standard glyph, the export uses your code verbatim</div>' : '') +
 			'<div class="insp-actions">' +
+				'<button id="inspFront" title="Bring to front — draw on top of overlapping elements (z-order)"><span class="tbtn-ic">' + IC + '<path d="M12 20V7"/><path d="M6 13l6-6 6 6"/><path d="M5 4h14"/></svg></span>Front</button>' +
+				'<button id="inspBack" title="Send to back — draw under overlapping elements (z-order)"><span class="tbtn-ic">' + IC + '<path d="M12 4v13"/><path d="M6 11l6 6 6-6"/><path d="M5 20h14"/></svg></span>Back</button>' +
 				'<button id="inspDelete" title="Delete this element · Del"><span class="tbtn-ic">' + IC + '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></span>Delete</button>' +
 				'<button id="inspDuplicate" title="Duplicate this element · Ctrl+D"><span class="tbtn-ic">' + IC + '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>Duplicate</button>' +
 			'</div>';
@@ -1931,6 +2061,26 @@
 
 		document.getElementById('inspDelete').addEventListener('click', deleteSelected);
 		document.getElementById('inspDuplicate').addEventListener('click', duplicateSelected);
+		var frontBtn = document.getElementById('inspFront');
+		var backBtn = document.getElementById('inspBack');
+		if (frontBtn) frontBtn.addEventListener('click', function () { reorderSelected(1); });
+		if (backBtn) backBtn.addEventListener('click', function () { reorderSelected(-1); });
+	}
+
+	// Z-order (v0.4.0): draw order IS the model array order, so front/back move
+	// the selected node to the end/start of the list — one undo step each.
+	function reorderSelected(dir) {
+		if (!selected || selected.kind !== 'node') return;
+		var idx = -1;
+		for (var i = 0; i < model.nodes.length; i++) if (model.nodes[i].id === selected.id) { idx = i; break; }
+		if (idx < 0) return;
+		var to = dir > 0 ? model.nodes.length - 1 : 0;
+		if (idx === to) return;
+		recordStep();
+		var moved = model.nodes.splice(idx, 1)[0];
+		model.nodes.splice(to, 0, moved);
+		trace(dir > 0 ? 'brought ' + moved.id + ' to front' : 'sent ' + moved.id + ' to back');
+		render();
 	}
 
 	// Inspector shape change. Stroke geometry migrates with the element:
@@ -1949,6 +2099,9 @@
 				c4 = [ch[0], [r2(cc[0][0]), r2(cc[0][1])], [r2(cc[1][0]), r2(cc[1][1])], ch[1]];
 			}
 			n.pts = c4;
+		} else if (t === 'ink') {
+			// Freehand target: keep the chord as a 2-point starter stroke.
+			n.pts = from && from.length >= 2 ? chord2(from) : [[-0.75, 0], [0.75, 0]];
 		} else {
 			delete n.pts;
 		}
@@ -2022,13 +2175,14 @@
 		{ id: 'edgeDashed', key: 'b', icon: IC + '<path d="M3 12c2-3.5 4-3.5 6 0s4 3.5 6 0 4-3.5 6 0"/></svg>', label: 'eBGP', section: 'link', title: 'Dashed BGP link — drag from a source node to a target' },
 		{ id: 'line', key: 'l', icon: IC + '<path d="M5 19L19 5"/></svg>', label: 'Line', section: 'draw', title: 'Draw a straight line — drag on the canvas, release commits · endpoints snap to nodes' },
 		{ id: 'arrow', key: 'a', icon: IC + '<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>', label: 'Arrow', section: 'draw', title: 'Draw an arrow — drag from tail to head · endpoints snap to nodes' },
-		{ id: 'curve', key: 'c', icon: IC + '<path d="M4 18Q12 4 20 18"/></svg>', label: 'Curve', section: 'draw', title: 'Draw a Bézier curve — drag from start to end (auto bend) · endpoints snap to nodes' },
+		{ id: 'curve', key: 'c', icon: IC + '<path d="M4 18Q12 4 20 18"/></svg>', label: 'Curve', section: 'draw', title: 'Draw a Bézier curve — drag from start to end · Shift flips the bend · after drawing, drag its handles to shape it freely' },
+		{ id: 'pen', key: 'p', icon: IC + '<path d="M3 17c3-1 4-8 7.5-8S14 15 17 15s3.2-5 4-6"/><path d="M19.5 6.5L21 5"/></svg>', label: 'Pen', section: 'draw', title: 'Freehand pen — draw a smooth stroke by hand · it exports as a TikZ plot · the box handles scale it' },
 		{ id: 'text', key: 't', icon: IC + '<path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/></svg>', label: 'Text', section: 'draw', title: 'Place free text — click on the canvas, then type' },
 		{ id: 'delete', key: 'x', icon: IC + '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>', label: 'Delete', section: 'edit', title: 'Delete a node or edge — Del/Backspace deletes the selection' },
 	];
 	// Single-key tool activation (v0.3.10): lowercase key → tool id. Only plain
 	// keys qualify — Ctrl/Cmd/Alt combos keep their existing meanings.
-	var TOOL_KEYS = { v: 'select', m: 'equation', n: 'edge', b: 'edgeDashed', l: 'line', a: 'arrow', c: 'curve', t: 'text', x: 'delete' };
+	var TOOL_KEYS = { v: 'select', m: 'equation', n: 'edge', b: 'edgeDashed', l: 'line', a: 'arrow', c: 'curve', p: 'pen', t: 'text', x: 'delete' };
 
 	function buildToolbar() {
 		var tb = document.getElementById('toolButtons');
@@ -2248,6 +2402,8 @@
 		dragOp = null;
 		connectDrag = null;
 		drawDrag = null;
+		penDrag = null;
+		snapGuides = [];
 		removeDrawPreview();
 		document.querySelectorAll('[data-tool]').forEach(function (b) {
 			b.classList.toggle('active', b.dataset.tool === t);
@@ -2256,6 +2412,8 @@
 		stHint.textContent =
 			t === 'select' ? 'Drag to move · handles resize/rotate · arrows nudge (Shift=10px) · Ctrl+D duplicates · Del deletes · Ctrl+Z undo / Ctrl+Shift+Z redo · space/middle-drag pans · wheel zooms' :
 			isDrawTool(t) ? 'Drag on the canvas to draw a ' + NODE_DEFS[t].label.toLowerCase() + ' — endpoints snap to nodes · release commits, Esc cancels' :
+			t === 'curve' ? 'Drag to draw a curve (Shift flips the bend) — then drag its ○ handles to shape it freely · endpoints snap to nodes' :
+			t === 'pen' ? 'Draw freehand by dragging — the stroke is smoothed and exported as a TikZ plot · release commits, Esc cancels' :
 			t === 'equation' ? 'Click the canvas to place a math equation — type LaTeX between the $$ markers · the note render shows the real math' :
 			t === 'text' ? 'Click on the canvas to place text, then type it · Esc exits' :
 			t === 'delete' ? 'Click a node or edge to delete it' :
@@ -3341,8 +3499,13 @@
 	var dragOp = null;
 	// Active drag-to-connect gesture: { from, dashed, moved, px:[worldX,worldY]|null }.
 	var connectDrag = null;
-	// Active drag-to-draw gesture (phase 8b): { type, sx, sy, cm, px, moved }.
+	// Active drag-to-draw gesture (phase 8b): { type, sx, sy, cm, px, moved, flip? }.
 	var drawDrag = null;
+	// Active freehand-pen gesture (v0.4.0): { pts:[[worldPx,worldPx]…], moved }.
+	var penDrag = null;
+	// Alignment guides shown while a single node is being moved (v0.4.0):
+	// screen-space descriptors {axis:'v'|'h', …} painted by renderOverlay.
+	var snapGuides = [];
 
 	function isDrawTool(t) { return t === 'line' || t === 'arrow' || t === 'curve'; }
 
@@ -3420,7 +3583,7 @@
 		if (drawDrag.type === 'curve') {
 			var relA = [a[0] / PX_PER_CM, -a[1] / PX_PER_CM];
 			var relB = [b[0] / PX_PER_CM, -b[1] / PX_PER_CM];
-			var cc = tikzGen.curveControls(relA, relB);
+			var cc = tikzGen.curveControls(relA, relB, drawDrag.flip ? -1 : 1);
 			function W(p) { return p[0] * PX_PER_CM + ',' + (-p[1] * PX_PER_CM); }
 			g.appendChild(el('path', {
 				d: 'M' + a[0] + ',' + a[1] + ' C' + W(cc[0]) + ' ' + W(cc[1]) + ' ' + b[0] + ',' + b[1],
@@ -3439,7 +3602,9 @@
 	// a/b in cm (y up): node-snapped ends keep their exact boundary point, free
 	// ends are grid-snapped like every other placement. Everything is rounded
 	// to the export precision (2 decimals) so parse(generate(model)) === model.
-	function commitDraw(type, awx, awy, bwx, bwy, aSnap, bSnap) {
+	// `flip` (Shift held during a curve drag) bends the auto controls to the
+	// other side of the chord.
+	function commitDraw(type, awx, awy, bwx, bwy, aSnap, bSnap, flip) {
 		recordStep();
 		function ptCm(wx, wy, snap) {
 			return snap ? [r2(wx / PX_PER_CM), r2(-wy / PX_PER_CM)] : [snapCmPt(wx / PX_PER_CM), snapCmPt(-wy / PX_PER_CM)];
@@ -3449,7 +3614,7 @@
 		var rel = [[r2(a[0] - m[0]), r2(a[1] - m[1])], [r2(b[0] - m[0]), r2(b[1] - m[1])]];
 		var node;
 		if (type === 'curve') {
-			var cc = tikzGen.curveControls(rel[0], rel[1]);
+			var cc = tikzGen.curveControls(rel[0], rel[1], flip ? -1 : 1);
 			node = {
 				id: nextId(), type: 'curve', x: m[0], y: m[1], label: '', scaleX: 1, scaleY: 1, rotation: 0,
 				pts: [rel[0], [r2(cc[0][0]), r2(cc[0][1])], [r2(cc[1][0]), r2(cc[1][1])], rel[1]],
@@ -3464,8 +3629,183 @@
 		model.nodes.push(node);
 		selected = { kind: 'node', id: node.id };
 		trace('drew ' + type + ' as ' + node.id);
-		stHint.textContent = 'Drew a ' + NODE_DEFS[type].label.toLowerCase() + ' — keep drawing, Esc exits the tool';
+		stHint.textContent = type === 'curve'
+			? 'Drew a curve — drag its ○ handles to shape it freely · keep drawing, Esc exits the tool'
+			: 'Drew a ' + NODE_DEFS[type].label.toLowerCase() + ' — keep drawing, Esc exits the tool';
 		render();
+	}
+
+	// ---------- freehand pen (v0.4.0) ----------
+	// Live preview of the ink gesture: the raw sample polyline in world px.
+	function drawPenPreview() {
+		removeDrawPreview();
+		if (!penDrag || penDrag.pts.length < 2) return;
+		var d = '';
+		for (var i = 0; i < penDrag.pts.length; i++) {
+			var p = penDrag.pts[i];
+			d += (i === 0 ? 'M' : ' L') + Math.round(p[0] * zoom + panX) + ',' + Math.round(p[1] * zoom + panY);
+		}
+		edgeLayer.appendChild(el('path', { d: d, 'class': 'edge-line connect-preview', fill: 'none' }));
+	}
+
+	// Perpendicular distance from p to the segment a→b (RDP core).
+	function perpDistPt(p, a, b) {
+		var dx = b[0] - a[0], dy = b[1] - a[1];
+		var L = Math.sqrt(dx * dx + dy * dy);
+		if (L === 0) return Math.sqrt(Math.pow(p[0] - a[0], 2) + Math.pow(p[1] - a[1], 2));
+		return Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / L;
+	}
+
+	// Ramer–Douglas–Peucker: drop the points that deviate less than eps from
+	// the simplified polyline — turns a shaky hand stroke into a few dozen
+	// clean samples the smooth plot can interpolate.
+	function rdpSimplify(pts, eps) {
+		if (pts.length < 3) return pts.slice();
+		var a = pts[0], b = pts[pts.length - 1];
+		var dmax = 0, index = 0;
+		for (var i = 1; i < pts.length - 1; i++) {
+			var d = perpDistPt(pts[i], a, b);
+			if (d > dmax) { dmax = d; index = i; }
+		}
+		if (dmax > eps) {
+			var left = rdpSimplify(pts.slice(0, index + 1), eps);
+			var right = rdpSimplify(pts.slice(index), eps);
+			return left.slice(0, -1).concat(right);
+		}
+		return [a, b];
+	}
+
+	// Commit the ink gesture: simplify → cap the sample count → store as an
+	// 'ink' node whose pts are cm (y up) relative to the stroke's bbox centre.
+	// Freehand geometry is NOT grid-snapped (snapping would facet the curve);
+	// it only carries the 2-decimal export precision, so the round-trip holds.
+	function commitInk(wpts) {
+		var simp = rdpSimplify(wpts, 1.6);
+		if (simp.length > 90) { // even decimation keeps the shape, caps the TeX
+			var thin = [];
+			for (var ti = 0; ti < 90; ti++) thin.push(simp[Math.round(ti * (simp.length - 1) / 89)]);
+			if (thin[thin.length - 1] !== simp[simp.length - 1]) thin.push(simp[simp.length - 1]);
+			simp = thin;
+		}
+		recordStep();
+		var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+		simp.forEach(function (p) {
+			minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+			minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+		});
+		var mwx = (minX + maxX) / 2, mwy = (minY + maxY) / 2;
+		var pts = simp.map(function (p) {
+			return [r2((p[0] - mwx) / PX_PER_CM), r2(-(p[1] - mwy) / PX_PER_CM)];
+		});
+		var node = {
+			id: nextId(), type: 'ink', x: r2(mwx / PX_PER_CM), y: r2(-mwy / PX_PER_CM),
+			label: '', scaleX: 1, scaleY: 1, rotation: 0, pts: pts,
+		};
+		model.nodes.push(node);
+		selected = { kind: 'node', id: node.id };
+		trace('drew ink as ' + node.id + ' (' + pts.length + ' samples)');
+		stHint.textContent = 'Drew a freehand stroke — corner handles scale it · Del removes · keep drawing, Esc exits the tool';
+		render();
+	}
+
+	// ---------- vertex editing (v0.4.0: Bézier freedom) ----------
+	// World px → the node's local cm frame (inverse of nodeLocalToWorld, so a
+	// rotated/scaled stroke edits in its own coordinates like the glyph does).
+	function worldToLocalCm(n, wxp, wyp) {
+		var c = toWorld(n.x, n.y);
+		var dx = wxp - c[0], dy = wyp - c[1];
+		var a = (n.rotation || 0) * Math.PI / 180;
+		var ca = Math.cos(a), sa = Math.sin(a);
+		return [r2((dx * ca - dy * sa) / (PX_PER_CM * (n.scaleX || 1))),
+			r2(-(dx * sa + dy * ca) / (PX_PER_CM * (n.scaleY || 1)))];
+	}
+
+	// Drag one vertex of a drawn stroke: endpoints (squares) and — on curves —
+	// the two control points (circles). Endpoints magnet to another node's
+	// boundary when the pointer is over one (the same clipToBoundary used while
+	// drawing) and grid-snap otherwise; control handles move free (r2 only) so
+	// the bend can be shaped smoothly. Moving a curve endpoint carries its
+	// control arm along, preserving the tangent shape at that end.
+	function applyVertexDrag(n, idx, pt) {
+		if (!n.pts || !n.pts[idx]) return;
+		var isCurveV = n.type === 'curve' && n.pts.length === 4;
+		var isEnd = idx === 0 || idx === n.pts.length - 1;
+		var l = screenToNodeLocal(n, pt[0], pt[1]); // rotated local frame, scaled px
+		var sx = n.scaleX || 1, sy = n.scaleY || 1;
+		var free = [r2(l[0] / (PX_PER_CM * sx)), r2(-l[1] / (PX_PER_CM * sy))];
+		var np;
+		if (isEnd) {
+			var wx = (pt[0] - panX) / zoom, wy = (pt[1] - panY) / zoom;
+			var target = nodeAtWorld(wx, wy);
+			if (target && target.id !== n.id) {
+				// Snap to the other node's boundary, aimed from the far endpoint.
+				var otherIdx = idx === 0 ? n.pts.length - 1 : 0;
+				var oW = nodeLocalToWorld(n, n.pts[otherIdx][0] * PX_PER_CM, -n.pts[otherIdx][1] * PX_PER_CM);
+				var cbp = clipToBoundary(target, oW[0], oW[1]);
+				np = worldToLocalCm(n, cbp[0], cbp[1]);
+			} else {
+				np = [snapCmPt(free[0]), snapCmPt(free[1])];
+			}
+		} else {
+			np = free; // control handles: free movement, export precision only
+		}
+		var old = n.pts[idx];
+		if (np[0] === old[0] && np[1] === old[1]) return;
+		n.pts[idx] = np;
+		if (isCurveV && isEnd) {
+			var ci = idx === 0 ? 1 : 2;
+			n.pts[ci] = [r2(n.pts[ci][0] + (np[0] - old[0])), r2(n.pts[ci][1] + (np[1] - old[1]))];
+		}
+		lightRender(n);
+	}
+
+	// ---------- alignment snapping (v0.4.0) ----------
+	// While a single element is moved, its left/centre/right and top/middle/
+	// bottom magnet to the same references of every other element within ~7
+	// screen px — the closest candidate per axis wins. Returns [x, y, guides];
+	// each guide is a screen-space line renderOverlay paints in pink while the
+	// snap is live (PowerPoint's smart guides).
+	function alignSnap(n, cx, cy) {
+		var th = 7 / (zoom * PX_PER_CM); // ~7 screen px, in cm
+		var d = nodeExtents(n);
+		var rx = d.rx / PX_PER_CM, ry = d.ry / PX_PER_CM;
+		var bx = null, by = null;
+		for (var i = 0; i < model.nodes.length; i++) {
+			var o = model.nodes[i];
+			if (o.id === n.id) continue;
+			var od = nodeExtents(o);
+			var orx = od.rx / PX_PER_CM, ory = od.ry / PX_PER_CM;
+			var refsX = [o.x - orx, o.x, o.x + orx];
+			var mineX = [cx - rx, cx, cx + rx];
+			for (var ax = 0; ax < 3; ax++) {
+				for (var bxp = 0; bxp < 3; bxp++) {
+					var ddx = mineX[ax] - refsX[bxp];
+					if (Math.abs(ddx) <= th && (!bx || Math.abs(ddx) < Math.abs(bx.d))) {
+						bx = { d: ddx, tx: refsX[bxp], oy: o.y, ory: ory };
+					}
+				}
+			}
+			var refsY = [o.y - ory, o.y, o.y + ory];
+			var mineY = [cy - ry, cy, cy + ry];
+			for (var ay = 0; ay < 3; ay++) {
+				for (var byp = 0; byp < 3; byp++) {
+					var ddy = mineY[ay] - refsY[byp];
+					if (Math.abs(ddy) <= th && (!by || Math.abs(ddy) < Math.abs(by.d))) {
+						by = { d: ddy, ty: refsY[byp], ox: o.x, orx: orx };
+					}
+				}
+			}
+		}
+		var guides = [];
+		if (bx) {
+			cx = r2(cx - bx.d);
+			guides.push({ axis: 'v', x: bx.tx, y0: Math.min(cy - ry, bx.oy - bx.ory), y1: Math.max(cy + ry, bx.oy + bx.ory) });
+		}
+		if (by) {
+			cy = r2(cy - by.d);
+			guides.push({ axis: 'h', y: by.ty, x0: Math.min(cx - rx, by.ox - by.orx), x1: Math.max(cx + rx, by.ox + by.orx) });
+		}
+		return [cx, cy, guides];
 	}
 
 	function placeTextAt(ev, math) {
@@ -3515,7 +3855,16 @@
 				type: tool, sx: ev.clientX, sy: ev.clientY,
 				cm: toCm(ev.clientX, ev.clientY), px: null, moved: false,
 				anchorId: anchorNode ? anchorNode.id : null,
+				flip: false,
 			};
+			capturePointer(ev);
+			return;
+		}
+		if (tool === 'pen' && ev.button === 0) {
+			// Freehand pen (v0.4.0): collect world-px samples until release.
+			ev.preventDefault();
+			var ppd = svgPoint(ev);
+			penDrag = { pts: [[(ppd[0] - panX) / zoom, (ppd[1] - panY) / zoom]], moved: false };
 			capturePointer(ev);
 			return;
 		}
@@ -3668,7 +4017,7 @@
 			return;
 		}
 		if (ev.button === 1 || (ev.button === 0 && spaceDown)) return; // bubble to the pan handler
-		if (isDrawTool(tool) || tool === 'text' || tool === 'equation') return; // bubble: drawing tools draw from anywhere
+		if (isDrawTool(tool) || tool === 'pen' || tool === 'text' || tool === 'equation') return; // bubble: drawing tools draw from anywhere
 		ev.stopPropagation();
 		if (ev.button !== 0) return;
 		var now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -3799,7 +4148,21 @@
 			}
 			var cdp = svgPoint(ev);
 			drawDrag.px = [(cdp[0] - panX) / zoom, (cdp[1] - panY) / zoom];
+			drawDrag.flip = !!ev.shiftKey; // Shift flips the curve's bend side
 			drawDrawPreview();
+			return;
+		}
+		if (penDrag) {
+			var ppt = svgPoint(ev);
+			var pwx = (ppt[0] - panX) / zoom, pwy = (ppt[1] - panY) / zoom;
+			var lastPP = penDrag.pts[penDrag.pts.length - 1];
+			// Thin the raw stream: one sample per ≥2.5 world px keeps gestures
+			// light without visible faceting (RDP smooths the rest on commit).
+			if (Math.sqrt(Math.pow(pwx - lastPP[0], 2) + Math.pow(pwy - lastPP[1], 2)) >= 2.5) {
+				penDrag.pts.push([pwx, pwy]);
+				penDrag.moved = true;
+				drawPenPreview();
+			}
 			return;
 		}
 		if (connectDrag) {
@@ -3826,6 +4189,7 @@
 			// Multi-selection: the whole group moves by the primary's delta.
 			var ids = selectionIds();
 			if (ids.length > 1) {
+				snapGuides = []; // group moves keep raw grid snapping
 				var dx = cm[0] - n.x, dy = cm[1] - n.y;
 				for (var gi = 0; gi < ids.length; gi++) {
 					var gn = nodeById(ids[gi]);
@@ -3834,12 +4198,19 @@
 					gn.y = r2(gridSnap(gn.y + dy));
 				}
 			} else {
-				n.x = cm[0]; n.y = cm[1];
+				// Single move: PowerPoint-style alignment snapping — edges and
+				// centres of other elements magnet the dragged one, with pink
+				// guides painted while the snap is live (v0.4.0).
+				var adj = alignSnap(n, cm[0], cm[1]);
+				n.x = adj[0]; n.y = adj[1];
+				snapGuides = adj[2];
 			}
 		} else if (dragOp.kind === 'resize') {
 			applyResize(n, dragOp.handle, pt);
 		} else if (dragOp.kind === 'rotate') {
 			applyRotate(n, pt, ev.shiftKey);
+		} else if (dragOp.kind === 'vtx') {
+			applyVertexDrag(n, dragOp.index, pt);
 		}
 		lightRender(n);
 	});
@@ -3850,6 +4221,17 @@
 			if (panning.moved) suppressClick = true;
 			panning = null;
 			svg.classList.remove('panning');
+		}
+		if (penDrag) {
+			var pdone = penDrag;
+			penDrag = null;
+			removeDrawPreview();
+			if (!pdone.moved || pdone.pts.length < 3) {
+				stHint.textContent = 'Pen stroke too short — drag a longer path';
+				return;
+			}
+			commitInk(pdone.pts);
+			return;
 		}
 		if (drawDrag) {
 			var dd = drawDrag;
@@ -3862,7 +4244,7 @@
 			var udp = svgPoint(ev);
 			var uwx = (udp[0] - panX) / zoom, uwy = (udp[1] - panY) / zoom;
 			var ep = drawDragPoints(dd, uwx, uwy);
-			commitDraw(dd.type, ep.sx, ep.sy, ep.ex, ep.ey, ep.aSnap, ep.bSnap);
+			commitDraw(dd.type, ep.sx, ep.sy, ep.ex, ep.ey, ep.aSnap, ep.bSnap, dd.flip);
 			return;
 		}
 		if (connectDrag) {
@@ -3892,6 +4274,7 @@
 		}
 		if (dragOp) {
 			dragOp = null;
+			snapGuides = []; // alignment guides live only during the drag
 			render(); // full rebuild once the gesture ends
 		}
 	});

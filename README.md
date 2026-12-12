@@ -85,8 +85,16 @@ required). Everything below is also documented in-app under **Help**.
 - **Library** — built-in Network/Basic sets plus imported SVG libraries; the
   search box filters everything, section titles collapse.
 - **Tools** — select/move/resize/rotate, Link & eBGP connectors, Line/Arrow/
-  Curve strokes, text and LaTeX equation labels (KaTeX preview on the canvas,
-  real math in the note after rendering).
+  Curve strokes, a freehand **Pen** (smoothed, exported as `plot[smooth]`),
+  text and LaTeX equation labels (KaTeX preview on the canvas, real math in
+  the note after rendering).
+- **Curve vertex editing** — selecting a drawn stroke shows its vertices:
+  square endpoint handles and, on curves, round control handles with dashed
+  arms for free-form bends (S-curves, loops). Shift while drawing flips the
+  bend side; endpoints re-magnet onto other elements.
+- **Smart guides & z-order** — moving an element magnetises its edges/centres
+  onto other elements' alignment lines (pink guides); Inspector **Front**/
+  **Back** buttons control draw order.
 - **Canvas settings** — File ▸ *Canvas settings…* remembers icon-only toolbar,
   grid and snap prefs per machine; the toolbar scrolls horizontally instead of
   clipping on narrow windows.
@@ -105,7 +113,7 @@ required). Everything below is also documented in-app under **Help**.
 
 | Keys | Action |
 |---|---|
-| `V` `M` `N` `B` `L` `A` `C` `T` `X` | Switch tool: select, equation, link, eBGP, line, arrow, curve, text, delete |
+| `V` `M` `N` `B` `L` `A` `C` `P` `T` `X` | Switch tool: select, equation, link, eBGP, line, arrow, curve, pen, text, delete |
 | `Del` / `Ctrl+D` | Delete / duplicate the selection |
 | `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) | Undo / redo — history is per figure |
 | Arrow keys (+`Shift`) | Nudge the selection (coarse step with Shift) |

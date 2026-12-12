@@ -9,8 +9,9 @@
 
 export type CanvasNodeType =
 	| 'router' | 'switch' | 'firewall' | 'server' | 'host' | 'cloud' | 'box'
+	| 'database' | 'laptop' | 'mobile' | 'printer' | 'ap' | 'internet'
 	| 'rect' | 'circle' | 'diamond' | 'arrow' | 'bentarrow' | 'text'
-	| 'line' | 'curve' | 'image';
+	| 'line' | 'curve' | 'ink' | 'image';
 
 export interface CanvasNode {
 	id: string;
@@ -28,7 +29,8 @@ export interface CanvasNode {
 	/**
 	 * Stroke geometry in cm (y up), relative to the element origin (the chord
 	 * midpoint): line and drawn arrows are [start, end]; curves are
-	 * [start, ctrl1, ctrl2, end]. Absent = the type's fixed glyph.
+	 * [start, ctrl1, ctrl2, end]; ink strokes are the freehand polyline
+	 * (any length ≥ 2). Absent = the type's fixed glyph.
 	 */
 	pts?: [number, number][];
 	/** Imported-SVG back-reference (phase 9). Set by the view; carried through the model comment. */
@@ -210,6 +212,39 @@ const STYLE_HEADER = String.raw`\begin{tikzpicture}[
   boxicon/.pic={
     \draw[thick, fill=white] (-5mm,-3mm) rectangle (5mm,3mm);
   },
+  database/.pic={
+    \fill (-3.2mm,2.6mm) -- (-3.2mm,-2.6mm) arc (180:360:3.2mm and 1.4mm) -- (3.2mm,2.6mm) arc (0:180:3.2mm and 1.4mm) -- cycle;
+    \draw[white] (-3.2mm,1.9mm) arc (180:360:3.2mm and 1.2mm);
+    \draw[white] (-3.2mm,-0.5mm) arc (180:360:3.2mm and 1.2mm);
+  },
+  laptop/.pic={
+    \fill (-3.6mm,-0.2mm) rectangle (3.6mm,3.8mm);
+    \fill (-4.8mm,-1.6mm) -- (4.8mm,-1.6mm) -- (3.6mm,-0.2mm) -- (-3.6mm,-0.2mm) -- cycle;
+    \draw[white] (-2.7mm,0.7mm) rectangle (2.7mm,2.9mm);
+  },
+  mobile/.pic={
+    \fill (-2mm,-4mm) rectangle (2mm,4mm);
+    \draw[white] (-1.1mm,3.1mm) -- (1.1mm,3.1mm);
+    \fill[white] (0mm,-3.2mm) circle (0.4mm);
+  },
+  printer/.pic={
+    \fill (-4mm,-3mm) rectangle (4mm,1mm);
+    \fill (-2.5mm,1mm) rectangle (2.5mm,3.4mm);
+    \draw[white] (-2.6mm,-0.9mm) -- (2.6mm,-0.9mm);
+    \fill[white] (2.9mm,-1.9mm) circle (0.4mm);
+  },
+  wifiap/.pic={
+    \fill (-2.6mm,-4.6mm) rectangle (2.6mm,-2.6mm);
+    \fill (0mm,-1.5mm) circle (0.5mm);
+    \draw[thick] (1.53mm,-0.21mm) arc (40:140:2mm);
+    \draw[thick] (2.55mm,1.05mm) arc (45:135:3.6mm);
+  },
+  globe/.pic={
+    \draw[thick, fill=white] (4mm,0mm) arc (0:360:4mm);
+    \draw (0mm,4mm) arc (90:270:1.6mm and 4mm);
+    \draw (0mm,-4mm) arc (270:450:1.6mm and 4mm);
+    \draw (-4mm,0mm) arc (180:360:4mm and 1.3mm);
+  },
   brect/.style={rectangle, draw, thick, fill=black!4, minimum width=12mm, minimum height=8mm},
   bcirc/.style={circle, draw, thick, fill=black!4, minimum size=8mm},
   bdiamond/.style={diamond, draw, thick, fill=black!4, aspect=2},
@@ -240,6 +275,15 @@ const PIC_SPEC: Partial<Record<CanvasNodeType, PicSpec>> = {
 	host: { kind: 'fillbody', faces: ['(-4mm,-2.5mm) rectangle (4mm,2.5mm)', '(-4mm,2.5mm) -- (-2mm,4.5mm) -- (6mm,4.5mm) -- (4mm,2.5mm) -- cycle', '(4mm,2.5mm) -- (6mm,4.5mm) -- (6mm,-0.5mm) -- (4mm,-2.5mm) -- cycle'], details: ['\\draw[white] (-3mm,1.2mm) -- (3mm,1.2mm);', '\\draw[white] (-3mm,-0.2mm) -- (3mm,-0.2mm);'] },
 	cloud: { kind: 'nodeshape' },
 	box: { kind: 'borderbody', path: '(-5mm,-3mm) rectangle (5mm,3mm)' },
+	database: { kind: 'fillbody', faces: ['(-3.2mm,2.6mm) -- (-3.2mm,-2.6mm) arc (180:360:3.2mm and 1.4mm) -- (3.2mm,2.6mm) arc (0:180:3.2mm and 1.4mm) -- cycle'], details: ['\\draw[white] (-3.2mm,1.9mm) arc (180:360:3.2mm and 1.2mm);', '\\draw[white] (-3.2mm,-0.5mm) arc (180:360:3.2mm and 1.2mm);'] },
+	laptop: { kind: 'fillbody', faces: ['(-3.6mm,-0.2mm) rectangle (3.6mm,3.8mm)', '(-4.8mm,-1.6mm) -- (4.8mm,-1.6mm) -- (3.6mm,-0.2mm) -- (-3.6mm,-0.2mm) -- cycle'], details: ['\\draw[white] (-2.7mm,0.7mm) rectangle (2.7mm,2.9mm);'] },
+	mobile: { kind: 'fillbody', faces: ['(-2mm,-4mm) rectangle (2mm,4mm)'], details: ['\\draw[white] (-1.1mm,3.1mm) -- (1.1mm,3.1mm);', '\\fill[white] (0mm,-3.2mm) circle (0.4mm);'] },
+	printer: { kind: 'fillbody', faces: ['(-4mm,-3mm) rectangle (4mm,1mm)', '(-2.5mm,1mm) rectangle (2.5mm,3.4mm)'], details: ['\\draw[white] (-2.6mm,-0.9mm) -- (2.6mm,-0.9mm);', '\\fill[white] (2.9mm,-1.9mm) circle (0.4mm);'] },
+	// The AP's wifi arcs sit OUTSIDE the body on the paper background, so they
+	// are plain \draw marks (black on paper) rather than white details — white
+	// would vanish against the page. Same for the canvas glyph (.glyph-arc).
+	ap: { kind: 'fillbody', faces: ['(-2.6mm,-4.6mm) rectangle (2.6mm,-2.6mm)'], details: ['\\fill (0mm,-1.5mm) circle (0.5mm);', '\\draw[thick] (1.53mm,-0.21mm) arc (40:140:2mm);', '\\draw[thick] (2.55mm,1.05mm) arc (45:135:3.6mm);'] },
+	internet: { kind: 'borderbody', path: '(4mm,0mm) arc (0:360:4mm)', details: ['\\draw (0mm,4mm) arc (90:270:1.6mm and 4mm);', '\\draw (0mm,-4mm) arc (270:450:1.6mm and 4mm);', '\\draw (-4mm,0mm) arc (180:360:4mm and 1.3mm);'] },
 };
 
 function hasStyleOverrides(node: CanvasNode): boolean {
@@ -364,6 +408,12 @@ const ICON_PICS: Partial<Record<CanvasNodeType, { pic: string; w: number; h: num
 	host:     { pic: 'host',      w: 13, h: 10, labelYmm: -8 },
 	cloud:    { pic: 'cloudicon', w: 21, h: 13, labelYmm: -9.5 },
 	box:      { pic: 'boxicon',   w: 11, h: 7,  labelYmm: -6 },
+	database: { pic: 'database',  w: 8,  h: 10, labelYmm: -7 },
+	laptop:   { pic: 'laptop',    w: 11, h: 7,  labelYmm: -5 },
+	mobile:   { pic: 'mobile',    w: 5,  h: 9,  labelYmm: -7 },
+	printer:  { pic: 'printer',   w: 10, h: 8,  labelYmm: -6 },
+	ap:       { pic: 'wifiap',    w: 7,  h: 9,  labelYmm: -7 },
+	internet: { pic: 'globe',     w: 10, h: 10, labelYmm: -7 },
 };
 
 /**
@@ -461,12 +511,13 @@ function strokeLabelPart(node: CanvasNode): string {
 /**
  * Cubic Bézier control points for a chord a→b: both sit on the perpendicular
  * through 1/3 and 2/3 of the chord, offset by 40% of its length — the auto
- * bend used when a curve is drawn with a single drag.
+ * bend used when a curve is drawn with a single drag. `sign` flips the bend
+ * side (Shift while drawing): +1 = CCW perpendicular, −1 = CW.
  */
-export function curveControls(a: [number, number], b: [number, number]): [[number, number], [number, number]] {
+export function curveControls(a: [number, number], b: [number, number], sign = 1): [[number, number], [number, number]] {
 	const vx = b[0] - a[0], vy = b[1] - a[1];
 	const len = Math.hypot(vx, vy) || 1;
-	const k = 0.4 * len;
+	const k = sign * 0.4 * len;
 	const px = -vy / len, py = vx / len; // CCW unit perpendicular
 	return [
 		[a[0] + vx / 3 + px * k, a[1] + vy / 3 + py * k],
@@ -531,7 +582,8 @@ export function nodeSnippet(node: CanvasNode): string {
 		case 'arrow':
 		case 'bentarrow':
 		case 'line':
-		case 'curve': {
+		case 'curve':
+		case 'ink': {
 			// Stroke overrides (colour/width) apply to every drawn stroke family —
 			// the canvas paints .glyph-fg/.glyph-arrowhead inline with the same
 			// values, so canvas and note agree.
@@ -543,6 +595,14 @@ export function nodeSnippet(node: CanvasNode): string {
 			if (node.type === 'curve') {
 				const p = curvePts(node);
 				return `\\coordinate (${node.id}) at (0,0);\n\\draw[thick${so}] ${fmtPt(p[0])} .. controls ${fmtPt(p[1])} and ${fmtPt(p[2])} .. ${fmtPt(p[3])}${strokeLabelPart(node)};`;
+			}
+			if (node.type === 'ink') {
+				// Freehand stroke (v0.4.0): the sampled polyline as a smooth TikZ
+				// plot — `plot[smooth]` interpolates a Catmull-Rom-style spline
+				// through every coordinate, so the note renders the drawn curve.
+				const pts = (node.pts && node.pts.length >= 2) ? node.pts : [[-1.5, 0], [1.5, 0]];
+				const coords = pts.map(fmtPt).join(' ');
+				return `\\coordinate (${node.id}) at (0,0);\n\\draw[thick${so}] plot[smooth, tension=0.5] coordinates {${coords}}${strokeLabelPart(node)};`;
 			}
 			if (node.type === 'arrow' && node.pts && node.pts.length >= 2) {
 				const p = node.pts;
@@ -806,6 +866,12 @@ export const CANVAS_TYPES: CanvasTypeDef[] = [
 	{ type: 'host', label: 'Host', category: 'network', autoPrefix: 'PC', rx: 27, ry: 20.25 }, // 3D box 12 × 9mm
 	{ type: 'cloud', label: 'Cloud', category: 'network', autoPrefix: 'NET', rx: 45, ry: 27 }, // 20 × 12mm
 	{ type: 'box', label: 'Box', category: 'network', autoPrefix: 'BOX', rx: 22.5, ry: 13.5 }, // 10 × 6mm
+	{ type: 'database', label: 'Database', category: 'network', autoPrefix: 'DB', rx: 15, ry: 19 }, // cylinder 6.4 × 8mm
+	{ type: 'laptop', label: 'Laptop', category: 'network', autoPrefix: 'LAP', rx: 22, ry: 18 }, // 9.6 × 5.4mm
+	{ type: 'mobile', label: 'Phone', category: 'network', autoPrefix: 'MOB', rx: 9, ry: 18 }, // 4 × 8mm
+	{ type: 'printer', label: 'Printer', category: 'network', autoPrefix: 'PRN', rx: 18, ry: 16 }, // 8 × 6.4mm
+	{ type: 'ap', label: 'Access point', category: 'network', autoPrefix: 'AP', rx: 13, ry: 21 }, // wifi box + arcs
+	{ type: 'internet', label: 'Internet', category: 'network', autoPrefix: 'INT', rx: 19, ry: 19 }, // globe ⌀8mm
 	{ type: 'rect', label: 'Rectangle', category: 'basic', autoPrefix: 'RECT', rx: 27, ry: 18 }, // brect 12 × 8mm
 	{ type: 'circle', label: 'Circle', category: 'basic', autoPrefix: 'CIRC', rx: 18, ry: 18 }, // bcirc 8mm
 	{ type: 'diamond', label: 'Diamond', category: 'basic', autoPrefix: 'DIA', rx: 31.5, ry: 15.75 }, // bdiamond ~14 × 7mm
@@ -813,6 +879,7 @@ export const CANVAS_TYPES: CanvasTypeDef[] = [
 	{ type: 'bentarrow', label: 'Bent arrow', category: 'basic', autoPrefix: 'BARR', rx: 33.75, ry: 13.5 }, // 15 × 6mm
 	{ type: 'line', label: 'Line', category: 'basic', autoPrefix: 'LINE', rx: 33.75, ry: 4 }, // fallback; real extents come from pts
 	{ type: 'curve', label: 'Curve', category: 'basic', autoPrefix: 'CURV', rx: 33.75, ry: 13.5 },
+	{ type: 'ink', label: 'Freehand', category: 'basic', autoPrefix: '', rx: 33.75, ry: 13.5 }, // fallback; real extents come from pts
 	{ type: 'text', label: 'Text', category: 'basic', autoPrefix: 'TXT', rx: 12, ry: 6 },
 ];
 
@@ -857,6 +924,12 @@ export const CANVAS_LIBRARY: LibraryItem[] = [
 	{ id: 'host', label: 'Host', category: 'network', kind: 'node', preview: iconPreview('host', 'PC1') },
 	{ id: 'cloud', label: 'Cloud', category: 'network', kind: 'node', preview: iconPreview('cloud', 'NET1') },
 	{ id: 'box', label: 'Box', category: 'network', kind: 'node', preview: iconPreview('box', 'BOX1') },
+	{ id: 'database', label: 'Database', category: 'network', kind: 'node', preview: iconPreview('database', 'DB1') },
+	{ id: 'laptop', label: 'Laptop', category: 'network', kind: 'node', preview: iconPreview('laptop', 'LAP1') },
+	{ id: 'mobile', label: 'Phone', category: 'network', kind: 'node', preview: iconPreview('mobile', 'MOB1') },
+	{ id: 'printer', label: 'Printer', category: 'network', kind: 'node', preview: iconPreview('printer', 'PRN1') },
+	{ id: 'ap', label: 'Access point', category: 'network', kind: 'node', preview: iconPreview('ap', 'AP1') },
+	{ id: 'internet', label: 'Internet', category: 'network', kind: 'node', preview: iconPreview('internet', 'INT1') },
 	{ id: 'link', label: 'Link', category: 'network', kind: 'edge', dashed: false, preview: '\\draw[link] (0,0) -- (2,0);' },
 	{ id: 'bgp', label: 'BGP', category: 'network', kind: 'edge', dashed: true, preview: '\\draw[link, dashed] (0,0) -- (2,0) node[midway, above, font=\\scriptsize] {eBGP};' },
 	{ id: 'rect', label: 'Rectangle', category: 'basic', kind: 'node', preview: '\\node[brect] (x) at (0,0) {};' },
@@ -888,6 +961,8 @@ export function unescapeLatex(s: string): string {
 const PIC_TO_TYPE: Record<string, CanvasNodeType> = {
 	router: 'router', switch: 'switch', firewall: 'firewall', server: 'server',
 	host: 'host', cloudicon: 'cloud', boxicon: 'box',
+	database: 'database', laptop: 'laptop', mobile: 'mobile', printer: 'printer',
+	wifiap: 'ap', globe: 'internet',
 };
 
 const LEGACY_STYLE_TO_TYPE: Record<string, CanvasNodeType> = {
@@ -1068,6 +1143,20 @@ export function parseElementSnippet(body: string): { type: CanvasNodeType; label
 			pts: [[parseFloat(curveM[1]), parseFloat(curveM[2])], [parseFloat(curveM[3]), parseFloat(curveM[4])],
 				[parseFloat(curveM[5]), parseFloat(curveM[6])], [parseFloat(curveM[7]), parseFloat(curveM[8])]],
 		};
+	}
+	// Freehand ink (v0.4.0): the smooth-plot form nodeSnippet emits — every
+	// coordinate pair recovered as the polyline pts.
+	const inkM = /\\draw\[thick\] plot\[smooth, tension=0\.5\] coordinates \{((?:\([-,\d.]+\)\s*)+)\}/.exec(body);
+	if (inkM) {
+		const labM = strokeLab.exec(body);
+		const style = labM ? parseStyleOptions(labM[1]) : {};
+		const pts: [number, number][] = [];
+		const pairRe = /\(([-\d.]+),([-\d.]+)\)/g;
+		let pm: RegExpExecArray | null;
+		while ((pm = pairRe.exec(inkM[1]))) pts.push([parseFloat(pm[1]), parseFloat(pm[2])]);
+		if (pts.length >= 2) {
+			return { type: 'ink', label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style), pts };
+		}
 	}
 	if (/\\draw\[-latex, thick, rounded corners=1mm\]/.test(body)) {
 		const labM = strokeLab.exec(body);

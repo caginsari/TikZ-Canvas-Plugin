@@ -52,6 +52,6 @@ describe('draw tools snap to node boundaries (phase 8b)', () => {
 	it('toolbar buttons are built by the view from its TOOLS registry', async () => {
 		await bootView(); // same booted view — the IIFE runs once per module
 		expect(toolbarBtns.map((b) => b.dataset.tool)).toEqual(
-			['select', 'equation', 'edge', 'edgeDashed', 'line', 'arrow', 'curve', 'text', 'delete']);
+			['select', 'equation', 'edge', 'edgeDashed', 'line', 'arrow', 'curve', 'pen', 'text', 'delete']);
 	});
 });
