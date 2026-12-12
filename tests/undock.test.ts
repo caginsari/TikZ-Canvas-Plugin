@@ -11,19 +11,40 @@ import { routeCanvasMessage, CanvasMessageDeps } from '../src/canvasMessages';
 // ---------------------------------------------------------------------------
 
 describe('appDirFromHref (remote discovery)', () => {
+	// fileURLToPath is platform-aware by design: win32 yields drive-letter/
+	// backslash paths, posix keeps the URL path. The tests mirror that so they
+	// pass on every CI runner (v0.7.0 shipped POSIX-only expectations and the
+	// Windows job failed on them — the production code was correct).
+	const isWin = process.platform === 'win32';
+
 	it('extracts the app.asar directory from the host page URL', () => {
-		expect(appDirFromHref('file:///home/cagin/.local/share/Joplin/resources/app.asar/index.html'))
-			.toBe('/home/cagin/.local/share/Joplin/resources/app.asar');
+		if (isWin) {
+			expect(appDirFromHref('file:///C:/Tools/Joplin/resources/app.asar/index.html'))
+				.toBe('C:\\Tools\\Joplin\\resources\\app.asar');
+		} else {
+			expect(appDirFromHref('file:///home/cagin/.local/share/Joplin/resources/app.asar/index.html'))
+				.toBe('/home/cagin/.local/share/Joplin/resources/app.asar');
+		}
 	});
 
 	it('decodes percent-escapes (AppImage mount paths with spaces)', () => {
-		expect(appDirFromHref('file:///tmp/my%20apps/Joplin-3.7.22/resources/app.asar/index.html'))
-			.toBe('/tmp/my apps/Joplin-3.7.22/resources/app.asar');
+		if (isWin) {
+			expect(appDirFromHref('file:///D:/my%20apps/Joplin-3.7.22/resources/app.asar/index.html'))
+				.toBe('D:\\my apps\\Joplin-3.7.22\\resources\\app.asar');
+		} else {
+			expect(appDirFromHref('file:///tmp/my%20apps/Joplin-3.7.22/resources/app.asar/index.html'))
+				.toBe('/tmp/my apps/Joplin-3.7.22/resources/app.asar');
+		}
 	});
 
 	it('strips query and hash', () => {
-		expect(appDirFromHref('file:///opt/joplin/resources/app.asar/index.html?v=2#frag'))
-			.toBe('/opt/joplin/resources/app.asar');
+		if (isWin) {
+			expect(appDirFromHref('file:///C:/opt/joplin/resources/app.asar/index.html?v=2#frag'))
+				.toBe('C:\\opt\\joplin\\resources\\app.asar');
+		} else {
+			expect(appDirFromHref('file:///opt/joplin/resources/app.asar/index.html?v=2#frag'))
+				.toBe('/opt/joplin/resources/app.asar');
+		}
 	});
 
 	it('rejects non-file URLs and empty input (graceful fallback path)', () => {
