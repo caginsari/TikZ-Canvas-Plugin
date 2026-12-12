@@ -10,6 +10,7 @@
 export type CanvasNodeType =
 	| 'router' | 'switch' | 'firewall' | 'server' | 'host' | 'cloud' | 'box'
 	| 'database' | 'laptop' | 'mobile' | 'printer' | 'ap' | 'internet'
+	| 'modem' | 'vpn' | 'monitor'
 	| 'rect' | 'circle' | 'diamond' | 'arrow' | 'bentarrow' | 'text'
 	| 'line' | 'curve' | 'ink' | 'image';
 
@@ -197,6 +198,9 @@ const STYLE_HEADER = String.raw`\begin{tikzpicture}[
     \draw[white] (-1.5mm,2.5mm) -- (1.5mm,2.5mm);
     \draw[white] (-1.5mm,1mm) -- (1.5mm,1mm);
     \draw[white] (-1.5mm,-0.5mm) -- (1.5mm,-0.5mm);
+    \fill[white] (1.9mm,2.5mm) circle (0.3mm);
+    \fill[white] (1.9mm,1mm) circle (0.3mm);
+    \fill[white] (1.9mm,-0.5mm) circle (0.3mm);
     \fill[white] (0mm,-2.5mm) circle (0.4mm);
   },
   host/.pic={
@@ -205,9 +209,34 @@ const STYLE_HEADER = String.raw`\begin{tikzpicture}[
     \fill (4mm,2.5mm) -- (6mm,4.5mm) -- (6mm,-0.5mm) -- (4mm,-2.5mm) -- cycle;
     \draw[white] (-3mm,1.2mm) -- (3mm,1.2mm);
     \draw[white] (-3mm,-0.2mm) -- (3mm,-0.2mm);
+    \fill[white] (-2.8mm,-1.5mm) circle (0.35mm);
+    \draw[white] (0.5mm,-1.5mm) -- (2.8mm,-1.5mm);
   },
   cloudicon/.pic={
-    \node[cloud, draw, minimum width=20mm, minimum height=12mm, cloud puffs=10] {};
+    \node[cloud, draw, fill=white, minimum width=20mm, minimum height=12mm, cloud puffs=10] {};
+    \draw[->, thick] (-1.6mm,-2.2mm) -- (-1.6mm,1.8mm);
+    \draw[->, thick] (1.6mm,1.8mm) -- (1.6mm,-2.2mm);
+  },
+  modem/.pic={
+    \fill (-3.2mm,-2.2mm) rectangle (3.2mm,0.6mm);
+    \draw[thick] (2.2mm,0.6mm) -- (3mm,3.4mm);
+    \fill (3mm,3.4mm) circle (0.35mm);
+    \fill[white] (-2.1mm,-0.8mm) circle (0.3mm);
+    \fill[white] (-0.7mm,-0.8mm) circle (0.3mm);
+    \fill[white] (0.7mm,-0.8mm) circle (0.3mm);
+    \fill[white] (2.1mm,-0.8mm) circle (0.3mm);
+  },
+  padlock/.pic={
+    \draw[thick] (1.6mm,0.8mm) -- (1.6mm,2.2mm) arc (0:180:1.6mm) -- (-1.6mm,0.8mm);
+    \fill (-2.6mm,-3.4mm) rectangle (2.6mm,0.8mm);
+    \fill[white] (0mm,-1mm) circle (0.55mm);
+    \draw[white] (0mm,-1.4mm) -- (0mm,-2.6mm);
+  },
+  monitor/.pic={
+    \fill (-4mm,-0.5mm) rectangle (4mm,3.5mm);
+    \fill (-0.6mm,-2mm) rectangle (0.6mm,-0.5mm);
+    \fill (-2.2mm,-2.8mm) -- (2.2mm,-2.8mm) -- (1.4mm,-2mm) -- (-1.4mm,-2mm) -- cycle;
+    \draw[white] (-3.2mm,0.3mm) rectangle (3.2mm,2.7mm);
   },
   boxicon/.pic={
     \draw[thick, fill=white] (-5mm,-3mm) rectangle (5mm,3mm);
@@ -271,9 +300,9 @@ const PIC_SPEC: Partial<Record<CanvasNodeType, PicSpec>> = {
 	router: { kind: 'fillbody', faces: ['(-5mm,1mm) -- (-5mm,-1mm) arc (180:360:5mm and 2mm) -- (5mm,1mm) arc (0:180:5mm and 2mm) -- cycle'], details: ['\\draw[white, ->] (-0.8mm,2.1mm) -- (-3.6mm,2.1mm);', '\\draw[white, ->] (0.8mm,2.1mm) -- (3.6mm,2.1mm);', '\\draw[white, ->] (-3.6mm,0.6mm) -- (-0.8mm,0.6mm);', '\\draw[white, ->] (3.6mm,0.6mm) -- (-0.8mm,0.6mm);'] },
 	switch: { kind: 'fillbody', faces: ['(-5mm,-2.5mm) rectangle (5mm,2.5mm)'], details: ['\\draw[white, ->] (-4mm,1.2mm) -- (-0.8mm,1.2mm);', '\\draw[white, ->] (0.8mm,1.2mm) -- (4mm,1.2mm);', '\\draw[white, ->] (4mm,-1.2mm) -- (0.8mm,-1.2mm);', '\\draw[white, ->] (-0.8mm,-1.2mm) -- (-4mm,-1.2mm);'] },
 	firewall: { kind: 'borderbody', path: '(-3.5mm,-5mm) rectangle (3.5mm,5mm)', details: ['\\draw (-3.5mm,-2.5mm) -- (3.5mm,-2.5mm);', '\\draw (-3.5mm,0mm) -- (3.5mm,0mm);', '\\draw (-3.5mm,2.5mm) -- (3.5mm,2.5mm);', '\\draw (0mm,2.5mm) -- (0mm,5mm);', '\\draw (-1.75mm,0mm) -- (-1.75mm,2.5mm);', '\\draw (1.75mm,0mm) -- (1.75mm,2.5mm);', '\\draw (0mm,-2.5mm) -- (0mm,0mm);', '\\draw (-1.75mm,-5mm) -- (-1.75mm,-2.5mm);', '\\draw (1.75mm,-5mm) -- (1.75mm,-2.5mm);'] },
-	server: { kind: 'fillbody', faces: ['(-2.5mm,-5mm) rectangle (2.5mm,5mm)', '(-2.5mm,5mm) -- (-1.2mm,6.6mm) -- (3.8mm,6.6mm) -- (2.5mm,5mm) -- cycle', '(2.5mm,5mm) -- (3.8mm,6.6mm) -- (3.8mm,-3.4mm) -- (2.5mm,-5mm) -- cycle'], details: ['\\draw[white] (-1.5mm,2.5mm) -- (1.5mm,2.5mm);', '\\draw[white] (-1.5mm,1mm) -- (1.5mm,1mm);', '\\draw[white] (-1.5mm,-0.5mm) -- (1.5mm,-0.5mm);', '\\fill[white] (0mm,-2.5mm) circle (0.4mm);'] },
-	host: { kind: 'fillbody', faces: ['(-4mm,-2.5mm) rectangle (4mm,2.5mm)', '(-4mm,2.5mm) -- (-2mm,4.5mm) -- (6mm,4.5mm) -- (4mm,2.5mm) -- cycle', '(4mm,2.5mm) -- (6mm,4.5mm) -- (6mm,-0.5mm) -- (4mm,-2.5mm) -- cycle'], details: ['\\draw[white] (-3mm,1.2mm) -- (3mm,1.2mm);', '\\draw[white] (-3mm,-0.2mm) -- (3mm,-0.2mm);'] },
-	cloud: { kind: 'nodeshape' },
+	server: { kind: 'fillbody', faces: ['(-2.5mm,-5mm) rectangle (2.5mm,5mm)', '(-2.5mm,5mm) -- (-1.2mm,6.6mm) -- (3.8mm,6.6mm) -- (2.5mm,5mm) -- cycle', '(2.5mm,5mm) -- (3.8mm,6.6mm) -- (3.8mm,-3.4mm) -- (2.5mm,-5mm) -- cycle'], details: ['\\draw[white] (-1.5mm,2.5mm) -- (1.5mm,2.5mm);', '\\draw[white] (-1.5mm,1mm) -- (1.5mm,1mm);', '\\draw[white] (-1.5mm,-0.5mm) -- (1.5mm,-0.5mm);', '\\fill[white] (1.9mm,2.5mm) circle (0.3mm);', '\\fill[white] (1.9mm,1mm) circle (0.3mm);', '\\fill[white] (1.9mm,-0.5mm) circle (0.3mm);', '\\fill[white] (0mm,-2.5mm) circle (0.4mm);'] },
+	host: { kind: 'fillbody', faces: ['(-4mm,-2.5mm) rectangle (4mm,2.5mm)', '(-4mm,2.5mm) -- (-2mm,4.5mm) -- (6mm,4.5mm) -- (4mm,2.5mm) -- cycle', '(4mm,2.5mm) -- (6mm,4.5mm) -- (6mm,-0.5mm) -- (4mm,-2.5mm) -- cycle'], details: ['\\draw[white] (-3mm,1.2mm) -- (3mm,1.2mm);', '\\draw[white] (-3mm,-0.2mm) -- (3mm,-0.2mm);', '\\fill[white] (-2.8mm,-1.5mm) circle (0.35mm);', '\\draw[white] (0.5mm,-1.5mm) -- (2.8mm,-1.5mm);'] },
+	cloud: { kind: 'nodeshape', details: ['\\draw[->, thick] (-1.6mm,-2.2mm) -- (-1.6mm,1.8mm);', '\\draw[->, thick] (1.6mm,1.8mm) -- (1.6mm,-2.2mm);'] },
 	box: { kind: 'borderbody', path: '(-5mm,-3mm) rectangle (5mm,3mm)' },
 	database: { kind: 'fillbody', faces: ['(-3.2mm,2.6mm) -- (-3.2mm,-2.6mm) arc (180:360:3.2mm and 1.4mm) -- (3.2mm,2.6mm) arc (0:180:3.2mm and 1.4mm) -- cycle'], details: ['\\draw[white] (-3.2mm,1.9mm) arc (180:360:3.2mm and 1.2mm);', '\\draw[white] (-3.2mm,-0.5mm) arc (180:360:3.2mm and 1.2mm);'] },
 	laptop: { kind: 'fillbody', faces: ['(-3.6mm,-0.2mm) rectangle (3.6mm,3.8mm)', '(-4.8mm,-1.6mm) -- (4.8mm,-1.6mm) -- (3.6mm,-0.2mm) -- (-3.6mm,-0.2mm) -- cycle'], details: ['\\draw[white] (-2.7mm,0.7mm) rectangle (2.7mm,2.9mm);'] },
@@ -284,6 +313,9 @@ const PIC_SPEC: Partial<Record<CanvasNodeType, PicSpec>> = {
 	// would vanish against the page. Same for the canvas glyph (.glyph-arc).
 	ap: { kind: 'fillbody', faces: ['(-2.6mm,-4.6mm) rectangle (2.6mm,-2.6mm)'], details: ['\\fill (0mm,-1.5mm) circle (0.5mm);', '\\draw[thick] (1.53mm,-0.21mm) arc (40:140:2mm);', '\\draw[thick] (2.55mm,1.05mm) arc (45:135:3.6mm);'] },
 	internet: { kind: 'borderbody', path: '(4mm,0mm) arc (0:360:4mm)', details: ['\\draw (0mm,4mm) arc (90:270:1.6mm and 4mm);', '\\draw (0mm,-4mm) arc (270:450:1.6mm and 4mm);', '\\draw (-4mm,0mm) arc (180:360:4mm and 1.3mm);'] },
+	modem: { kind: 'fillbody', faces: ['(-3.2mm,-2.2mm) rectangle (3.2mm,0.6mm)'], details: ['\\draw[thick] (2.2mm,0.6mm) -- (3mm,3.4mm);', '\\fill (3mm,3.4mm) circle (0.35mm);', '\\fill[white] (-2.1mm,-0.8mm) circle (0.3mm);', '\\fill[white] (-0.7mm,-0.8mm) circle (0.3mm);', '\\fill[white] (0.7mm,-0.8mm) circle (0.3mm);', '\\fill[white] (2.1mm,-0.8mm) circle (0.3mm);'] },
+	vpn: { kind: 'fillbody', faces: ['(-2.6mm,-3.4mm) rectangle (2.6mm,0.8mm)'], details: ['\\draw[thick] (1.6mm,0.8mm) -- (1.6mm,2.2mm) arc (0:180:1.6mm) -- (-1.6mm,0.8mm);', '\\fill[white] (0mm,-1mm) circle (0.55mm);', '\\draw[white] (0mm,-1.4mm) -- (0mm,-2.6mm);'] },
+	monitor: { kind: 'fillbody', faces: ['(-4mm,-0.5mm) rectangle (4mm,3.5mm)', '(-0.6mm,-2mm) rectangle (0.6mm,-0.5mm)', '(-2.2mm,-2.8mm) -- (2.2mm,-2.8mm) -- (1.4mm,-2mm) -- (-1.4mm,-2mm) -- cycle'], details: ['\\draw[white] (-3.2mm,0.3mm) rectangle (3.2mm,2.7mm);'] },
 };
 
 function hasStyleOverrides(node: CanvasNode): boolean {
@@ -327,6 +359,8 @@ function variantPicDef(name: string, node: CanvasNode): string {
 		if (fC) o.push(`fill=${fC}`);
 		o.push('minimum width=20mm', 'minimum height=12mm', 'cloud puffs=10');
 		body.push(`\\node[${o.join(', ')}] {};`);
+		// nodeshape details (the cloud's up/down arrows) survive recolouring
+		(spec.details || []).forEach((d) => body.push(d));
 	}
 	return `  ${name}/.pic={\n    ${body.join('\n    ')}\n  },`;
 }
@@ -414,6 +448,9 @@ const ICON_PICS: Partial<Record<CanvasNodeType, { pic: string; w: number; h: num
 	printer:  { pic: 'printer',   w: 10, h: 8,  labelYmm: -6 },
 	ap:       { pic: 'wifiap',    w: 7,  h: 9,  labelYmm: -7 },
 	internet: { pic: 'globe',     w: 10, h: 10, labelYmm: -7 },
+	modem:   { pic: 'modem',     w: 8,  h: 8,  labelYmm: -5 },
+	vpn:     { pic: 'padlock',   w: 7,  h: 9,  labelYmm: -6 },
+	monitor: { pic: 'monitor',   w: 10, h: 8,  labelYmm: -6 },
 };
 
 /**
@@ -872,6 +909,9 @@ export const CANVAS_TYPES: CanvasTypeDef[] = [
 	{ type: 'printer', label: 'Printer', category: 'network', autoPrefix: 'PRN', rx: 18, ry: 16 }, // 8 × 6.4mm
 	{ type: 'ap', label: 'Access point', category: 'network', autoPrefix: 'AP', rx: 13, ry: 21 }, // wifi box + arcs
 	{ type: 'internet', label: 'Internet', category: 'network', autoPrefix: 'INT', rx: 19, ry: 19 }, // globe ⌀8mm
+	{ type: 'modem', label: 'Modem', category: 'network', autoPrefix: 'MDM', rx: 15, ry: 17 }, // box+antenna ~6.4 × 6mm
+	{ type: 'vpn', label: 'VPN', category: 'network', autoPrefix: 'VPN', rx: 12, ry: 18 }, // padlock ~5.2 × 7.2mm
+	{ type: 'monitor', label: 'Monitor', category: 'network', autoPrefix: 'MON', rx: 18, ry: 16 }, // screen+stand 8 × 6.3mm
 	{ type: 'rect', label: 'Rectangle', category: 'basic', autoPrefix: 'RECT', rx: 27, ry: 18 }, // brect 12 × 8mm
 	{ type: 'circle', label: 'Circle', category: 'basic', autoPrefix: 'CIRC', rx: 18, ry: 18 }, // bcirc 8mm
 	{ type: 'diamond', label: 'Diamond', category: 'basic', autoPrefix: 'DIA', rx: 31.5, ry: 15.75 }, // bdiamond ~14 × 7mm
@@ -930,6 +970,9 @@ export const CANVAS_LIBRARY: LibraryItem[] = [
 	{ id: 'printer', label: 'Printer', category: 'network', kind: 'node', preview: iconPreview('printer', 'PRN1') },
 	{ id: 'ap', label: 'Access point', category: 'network', kind: 'node', preview: iconPreview('ap', 'AP1') },
 	{ id: 'internet', label: 'Internet', category: 'network', kind: 'node', preview: iconPreview('internet', 'INT1') },
+	{ id: 'modem', label: 'Modem', category: 'network', kind: 'node', preview: iconPreview('modem', 'MDM1') },
+	{ id: 'vpn', label: 'VPN', category: 'network', kind: 'node', preview: iconPreview('vpn', 'VPN1') },
+	{ id: 'monitor', label: 'Monitor', category: 'network', kind: 'node', preview: iconPreview('monitor', 'MON1') },
 	{ id: 'link', label: 'Link', category: 'network', kind: 'edge', dashed: false, preview: '\\draw[link] (0,0) -- (2,0);' },
 	{ id: 'bgp', label: 'BGP', category: 'network', kind: 'edge', dashed: true, preview: '\\draw[link, dashed] (0,0) -- (2,0) node[midway, above, font=\\scriptsize] {eBGP};' },
 	{ id: 'rect', label: 'Rectangle', category: 'basic', kind: 'node', preview: '\\node[brect] (x) at (0,0) {};' },
@@ -962,7 +1005,7 @@ const PIC_TO_TYPE: Record<string, CanvasNodeType> = {
 	router: 'router', switch: 'switch', firewall: 'firewall', server: 'server',
 	host: 'host', cloudicon: 'cloud', boxicon: 'box',
 	database: 'database', laptop: 'laptop', mobile: 'mobile', printer: 'printer',
-	wifiap: 'ap', globe: 'internet',
+	wifiap: 'ap', globe: 'internet', modem: 'modem', padlock: 'vpn', monitor: 'monitor',
 };
 
 const LEGACY_STYLE_TO_TYPE: Record<string, CanvasNodeType> = {

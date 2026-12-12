@@ -554,6 +554,8 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
     <button id="alignRightBtn" class="tbtn icon-only" title="Align the selected element to the right edge of the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 3v10M2 4h9M5 8h6M3 12h8"/></svg></button>
     <button id="alignTopBtn" class="tbtn icon-only" title="Align the selected element to the top edge of the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 2h10M4 5v9M8 5v6M12 5v8"/></svg></button>
     <button id="alignMiddleVBtn" class="tbtn icon-only" title="Center the selected element vertically on the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8h10M4 2v12M8 4v8M12 3v10"/></svg></button>
+    <button id="distHBtn" class="tbtn icon-only" title="Distribute 3+ selected elements with equal horizontal spacing"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 2v12M8 4v8M14 2v12M4.5 8h1M10.5 8h1"/></svg></button>
+    <button id="distVBtn" class="tbtn icon-only" title="Distribute 3+ selected elements with equal vertical spacing"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 2h12M4 8h8M2 14h12M8 4.5v1M8 10.5v1"/></svg></button>
     <span class="sep"></span>
     <button id="bringFwdBtn" class="tbtn icon-only" title="Bring the selected element one step forward (draw on top)" aria-label="Bring forward"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></span></button>
     <button id="sendBwdBtn" class="tbtn icon-only" title="Send the selected element one step backward" aria-label="Send backward"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M19 12l-7 7-7-7"/></svg></span></button>
@@ -654,7 +656,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
           <ul>
             <li><b>Select</b> — click an element to select it, drag to move. Eight handles resize (corners scale both axes), the round handle above rotates.</li>
             <li><b>Smart guides</b> — while moving a single element, its edges and centres magnet onto the matching lines of other elements (within ~7 px) and a pink guide shows the alignment. Works independently of the grid Snap toggle.</li>
-            <li><b>Multi-select</b> — Ctrl/Cmd+click adds or removes elements; move, align or delete the whole group together.</li>
+            <li><b>Multi-select</b> — Ctrl/Cmd+click adds or removes elements; move, align, distribute or delete the whole group together.</li>
             <li><b>Drawing tools</b> — Line / Arrow / Curve: drag on empty canvas; endpoints snap to element boundaries. Link / eBGP: drag from a source element onto a target (or click both). Text and Equation: click, then type.</li>
             <li><b>Pen (freehand)</b> — drag to draw a stroke by hand; it is smoothed and exported as a TikZ <code>plot[smooth]</code>, so the note renders the same curve you drew. The box handles scale it like any other element.</li>
             <li><b>Curve editing</b> — select a drawn Line / Arrow / Curve to edit its <i>vertices</i>: square handles move the endpoints, and a curve additionally shows two round control handles (with dashed arms) that shape the bend freely — S-curves, loops, tight arcs. Dragging an endpoint carries its control arm along; endpoints re-magnet onto other elements. Holding <b>Shift</b> while drawing a curve flips the bend to the other side of the chord.</li>
@@ -691,7 +693,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
         <div class="help-article" id="help-library">
           <h3>Library &amp; import</h3>
           <ul>
-            <li><b>Built-in sets</b> — Network (router, switch, firewall, server, host, cloud, box, database, laptop, phone, printer, access point, internet globe) and Basic shapes. Click a section title to collapse/expand it.</li>
+            <li><b>Built-in sets</b> — Network (router, switch, firewall, server with status LEDs, host with power button, cloud with upload/download arrows, box, database, laptop, phone, printer, access point, internet globe, modem, VPN padlock, monitor) and Basic shapes. Click a section title to collapse/expand it.</li>
             <li><b>Search</b> — the box above the cards filters built-in and imported elements at once.</li>
             <li><b>Import</b> — load SVG files or a whole folder as a named library. Libraries persist in the plugin's data directory, so they are there next time you open the canvas (on this machine).</li>
             <li><b>Manage</b> — click an imported section title to collapse it; the pencil button renames the library.</li>
@@ -705,7 +707,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
             <li><b>B / I / U</b> — bold, italic and underline toggles for the selected label.</li>
             <li><b>Text colour</b> — opens a palette with real colour chips (named TikZ colours); the swatch mirrors the selection.</li>
             <li><b>Fill / stroke colour + stroke width</b> — shape bodies, text boxes and drawn strokes; edges use the stroke colour.</li>
-            <li><b>Align</b> — left/centre/right and top/middle/bottom against the visible canvas (works on multi-selections too).</li>
+            <li><b>Align &amp; distribute</b> — left/centre/right and top/middle/bottom against the visible canvas (works on multi-selections too); with 3+ elements selected the two distribute buttons space them with equal gaps.</li>
             <li><b>Layer order</b> — bring forward / send backward to change draw order.</li>
             <li><b>Canvas background</b> — colour picker plus a reset button; the export fills the diagram rectangle with it.</li>
             <li>The panel button opens the Inspector tab, which mirrors every control above plus shape swap, inner sep and the raw snippet box.</li>

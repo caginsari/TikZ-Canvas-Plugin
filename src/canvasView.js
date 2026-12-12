@@ -238,7 +238,8 @@
 	// drawn inside, rendered from the library registry by id.
 	NODE_DEFS.image = { rx: 40, ry: 25, label: 'Image' };
 	var ICON_TYPES = { router: 1, switch: 1, firewall: 1, server: 1, host: 1, cloud: 1, box: 1,
-		database: 1, laptop: 1, mobile: 1, printer: 1, ap: 1, internet: 1, image: 1 };
+		database: 1, laptop: 1, mobile: 1, printer: 1, ap: 1, internet: 1,
+		modem: 1, vpn: 1, monitor: 1, image: 1 };
 	var AUTO_LABEL_PREFIX = {};
 	tikzGen.CANVAS_TYPES.forEach(function (t) { AUTO_LABEL_PREFIX[t.type] = t.autoPrefix; });
 
@@ -601,6 +602,9 @@
 			g.appendChild(line(-6.75, -11.25, 6.75, -11.25, { 'class': 'glyph-fg-w' }));
 			g.appendChild(line(-6.75, -4.5, 6.75, -4.5, { 'class': 'glyph-fg-w' }));
 			g.appendChild(line(-6.75, 2.25, 6.75, 2.25, { 'class': 'glyph-fg-w' }));
+			[-11.25, -4.5, 2.25].forEach(function (ly) { // status LED per rack unit
+				g.appendChild(el('circle', { cx: 8.55, cy: ly, r: 1.35, 'class': 'glyph-arrowhead-w' }));
+			});
 			g.appendChild(el('circle', { cx: 0, cy: 11.25, r: 1.8, 'class': 'glyph-arrowhead-w' }));
 		} else if (type === 'host') {
 			g.appendChild(el('rect', { x: -18, y: -11.25, width: 36, height: 22.5, 'class': 'glyph-body glyph-silhouette' }));
@@ -608,11 +612,17 @@
 			g.appendChild(el('polygon', { points: '18,-11.25 27,-20.25 27,2.25 18,11.25', 'class': 'glyph-silhouette' }));
 			g.appendChild(line(-13.5, -5.4, 13.5, -5.4, { 'class': 'glyph-fg-w' }));
 			g.appendChild(line(-13.5, 0.9, 13.5, 0.9, { 'class': 'glyph-fg-w' }));
+			g.appendChild(el('circle', { cx: -12.6, cy: 6.75, r: 1.6, 'class': 'glyph-arrowhead-w' })); // power button
+			g.appendChild(line(2.25, 6.75, 12.6, 6.75, { 'class': 'glyph-fg-w' })); // drive slot
 		} else if (type === 'cloud') {
 			g.appendChild(el('path', {
 				d: 'M-42,8 A13,13 0 0 1 -32,-14 A16,16 0 0 1 -2,-26 A13,13 0 0 1 22,-20 A14,14 0 0 1 40,-2 A12,12 0 0 1 30,18 A14,14 0 0 1 2,24 A13,13 0 0 1 -26,20 A12,12 0 0 1 -42,8 Z',
 				'class': 'glyph-body glyph-whitebody',
 			}));
+			g.appendChild(line(-7.2, 9.9, -7.2, -8.1, { 'class': 'glyph-arc' })); // upload
+			arrowHead(g, -7.2, -8.1, -7.2, 9.9, 'glyph-arc-dot', 5, 2.5);
+			g.appendChild(line(7.2, -8.1, 7.2, 9.9, { 'class': 'glyph-arc' })); // download
+			arrowHead(g, 7.2, 9.9, 7.2, -8.1, 'glyph-arc-dot', 5, 2.5);
 		} else if (type === 'box') {
 			g.appendChild(el('rect', { x: -22.5, y: -13.5, width: 45, height: 27, 'class': 'glyph-body glyph-whitebody' }));
 		} else if (type === 'database') {
@@ -650,6 +660,24 @@
 			g.appendChild(el('path', { d: 'M0,-18 A7.2,18 0 0 0 0,18', 'class': 'glyph-brick' }));
 			g.appendChild(el('path', { d: 'M0,18 A7.2,18 0 0 0 0,-18', 'class': 'glyph-brick' }));
 			g.appendChild(el('path', { d: 'M-18,0 A18,5.85 0 0 0 18,0', 'class': 'glyph-brick' }));
+		} else if (type === 'modem') {
+			g.appendChild(el('rect', { x: -14.4, y: -2.7, width: 28.8, height: 12.6, 'class': 'glyph-body glyph-silhouette' }));
+			g.appendChild(line(9.9, -2.7, 13.5, -15.3, { 'class': 'glyph-arc' })); // antenna
+			g.appendChild(el('circle', { cx: 13.5, cy: -15.3, r: 1.6, 'class': 'glyph-arc-dot' }));
+			[-9.45, -3.15, 3.15, 9.45].forEach(function (lx) { // status LEDs
+				g.appendChild(el('circle', { cx: lx, cy: 3.6, r: 1.35, 'class': 'glyph-arrowhead-w' }));
+			});
+		} else if (type === 'vpn') {
+			// shackle first so the body covers its post ends cleanly
+			g.appendChild(el('path', { d: 'M-7.2,-3.6 L-7.2,-9.9 A7.2,7.2 0 0 1 7.2,-9.9 L7.2,-3.6', 'class': 'glyph-arc' }));
+			g.appendChild(el('rect', { x: -11.7, y: -3.6, width: 23.4, height: 18.9, 'class': 'glyph-body glyph-silhouette' }));
+			g.appendChild(el('circle', { cx: 0, cy: 4.5, r: 2.5, 'class': 'glyph-arrowhead-w' })); // keyhole
+			g.appendChild(line(0, 6.3, 0, 11.7, { 'class': 'glyph-fg-w' }));
+		} else if (type === 'monitor') {
+			g.appendChild(el('rect', { x: -18, y: -15.75, width: 36, height: 18, 'class': 'glyph-body glyph-silhouette' }));
+			g.appendChild(el('rect', { x: -2.7, y: 2.25, width: 5.4, height: 6.75, 'class': 'glyph-silhouette' })); // neck
+			g.appendChild(el('polygon', { points: '-9.9,12.6 9.9,12.6 6.3,9 -6.3,9', 'class': 'glyph-silhouette' })); // base
+			g.appendChild(el('rect', { x: -14.4, y: -12.15, width: 28.8, height: 10.8, 'class': 'glyph-fg-w' })); // screen
 		} else if (type === 'rect') {
 			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body fill-basic' }));
 		} else if (type === 'circle') {
@@ -781,7 +809,8 @@
 			|| t === 'router' || t === 'switch' || t === 'firewall' || t === 'server'
 			|| t === 'host' || t === 'cloud' || t === 'box'
 			|| t === 'database' || t === 'laptop' || t === 'mobile' || t === 'printer'
-			|| t === 'ap' || t === 'internet';
+			|| t === 'ap' || t === 'internet'
+			|| t === 'modem' || t === 'vpn' || t === 'monitor';
 	}
 
 	// Drawn-stroke families: free `pts` geometry, stroke-colour overrides, label
@@ -2913,6 +2942,10 @@
 			if (b) b.addEventListener('click', function () { alignSelected(mode); });
 		})(abId, alignBtns[abId]);
 	}
+	var distHBtn = document.getElementById('distHBtn');
+	if (distHBtn) distHBtn.addEventListener('click', function () { distributeSelected('h'); });
+	var distVBtn = document.getElementById('distVBtn');
+	if (distVBtn) distVBtn.addEventListener('click', function () { distributeSelected('v'); });
 	var bringFwd = document.getElementById('bringFwdBtn');
 	if (bringFwd) bringFwd.addEventListener('click', function () { orderSelected(1); });
 	var sendBwd = document.getElementById('sendBwdBtn');
@@ -3049,6 +3082,46 @@
 		}
 		render();
 		stHint.textContent = 'Aligned ' + mode + (nodes.length > 1 ? ' across ' + nodes.length + ' elements' : ' within the visible canvas');
+	}
+
+	// Equal spacing for 3+ selected nodes: outer two stay put, the gaps between
+	// neighbours become identical (edge-gap based like PowerPoint; when the
+	// selection overlaps it falls back to evenly spaced centres).
+	function distributeSelected(axis) {
+		var ids = selectionIds();
+		var nodes = ids.map(function (id) { return nodeById(id); }).filter(Boolean);
+		if (nodes.length < 3) {
+			stHint.textContent = 'Select 3 or more elements to distribute them with equal spacing.';
+			syncFormatRow();
+			return;
+		}
+		function half(n) { var e = nodeExtents(n); return axis === 'h' ? e.rx * (n.scaleX || 1) : e.ry * (n.scaleY || 1); }
+		function lead(n) { return axis === 'h' ? n.x - half(n) : n.y - half(n); }
+		nodes.sort(function (a, b) { return lead(a) - lead(b); });
+		var first = nodes[0], last = nodes[nodes.length - 1];
+		var middles = nodes.slice(1, -1);
+		var sumW = 0;
+		middles.forEach(function (m) { sumW += 2 * half(m); });
+		var gap = (lead(last) + half(last) - lead(first) - sumW) / (middles.length + 1);
+		recordStep();
+		if (gap >= 0) {
+			var cursor = lead(first) + 2 * half(first) + gap;
+			middles.forEach(function (m) {
+				var pos = Math.round((cursor + half(m)) * 100) / 100;
+				if (axis === 'h') m.x = pos; else m.y = pos;
+				cursor += 2 * half(m) + gap;
+			});
+		} else {
+			var c0 = axis === 'h' ? first.x : first.y;
+			var c1 = axis === 'h' ? last.x : last.y;
+			var step = (c1 - c0) / (nodes.length - 1);
+			nodes.forEach(function (m, i) {
+				var pos = Math.round((c0 + step * i) * 100) / 100;
+				if (axis === 'h') m.x = pos; else m.y = pos;
+			});
+		}
+		render();
+		stHint.textContent = 'Distributed ' + nodes.length + ' elements with equal ' + (axis === 'h' ? 'horizontal' : 'vertical') + ' spacing';
 	}
 
 	function orderSelected(dir) {

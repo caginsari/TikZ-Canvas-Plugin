@@ -82,8 +82,11 @@ Notes:
 Open it from the editor toolbar or **Tools → TikZ Canvas…** (Markdown editor
 required). Everything below is also documented in-app under **Help**.
 
-- **Library** — built-in Network/Basic sets plus imported SVG libraries; the
-  search box filters everything, section titles collapse.
+- **Library** — built-in Network set of 16 detailed icons (router, switch,
+  firewall, server with per-rack LEDs, host with power button, cloud with
+  upload/download arrows, box, database, laptop, phone, printer, access point,
+  internet globe, modem, VPN padlock, monitor) plus Basic shapes and imported
+  SVG libraries; the search box filters everything, section titles collapse.
 - **Tools** — select/move/resize/rotate, Link & eBGP connectors, Line/Arrow/
   Curve strokes, a freehand **Pen** (smoothed, exported as `plot[smooth]`),
   text and LaTeX equation labels (KaTeX preview on the canvas, real math in
@@ -99,7 +102,8 @@ required). Everything below is also documented in-app under **Help**.
   grid and snap prefs per machine; the toolbar scrolls horizontally instead of
   clipping on narrow windows.
 - **Formatting row & Inspector** — fonts, a named TikZ colour palette with
-  real chips, fill/stroke/width, alignment, layer order, canvas background.
+  real chips, fill/stroke/width, alignment, equal-spacing distribute for 3+
+  selected elements, layer order, canvas background.
 - **Figure tabs** — double-click a tab to rename it (names persist across
   reopens), × closes it after a confirmation; Apply updates only changed
   figures and inserts new ones at the cursor.
