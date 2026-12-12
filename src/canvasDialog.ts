@@ -123,7 +123,10 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 #banner button { margin-left:6px; border:1px solid var(--btn-border); background:var(--btn-bg); color:var(--accent); border-radius:4px; padding:1px 8px; cursor:pointer; font-size:12px; }
 
 /* ---------- toolbars (two rows) ---------- */
-.toolbar { display:flex; align-items:center; gap:6px; padding:6px 10px; background:var(--toolbar); border-bottom:1px solid var(--border); flex:0 0 auto; }
+.toolbar { display:flex; align-items:center; gap:6px; padding:6px 10px; background:var(--toolbar); border-bottom:1px solid var(--border); flex:0 0 auto; overflow-x:auto; scrollbar-width:thin; }
+/* Icon-only mode (v0.3.12): hides tool labels so the row compacts on narrow
+   windows; the horizontal scroll above is the safety net when it still overflows. */
+.toolbar.icon-only .tbtn-lb { display:none; }
 .toolbar .sep, .sep { width:1px; height:24px; background:var(--border); margin:0 5px; flex:0 0 auto; }
 .toolbar .spacer, .spacer { flex:1 1 auto; }
 .tbtn { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border-radius:6px; background:var(--btn-bg); border:1px solid var(--btn-border); color:var(--btn-text); font-size:12.5px; white-space:nowrap; cursor:pointer; transition:background .1s ease,border-color .1s ease; }
@@ -493,6 +496,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
   <div id="toolbar" class="toolbar">
     <!-- Tool buttons are built by canvasView.js from its TOOLS registry -->
     <span id="toolButtons"></span>
+    <button id="iconOnlyBtn" class="tbtn ghost" title="Show tool buttons as icons only — hides labels (setting is remembered)"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M1 1l22 22"/></svg></span><span class="tbtn-lb">Icons</span></button>
     <span class="sep"></span>
     <button id="zoomFit" class="tbtn" title="Fit to window — or double-click the canvas background"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></span>Fit</button>
     <button id="zoom100" class="tbtn ghost" title="Zoom to 100%">100%</button>
@@ -711,6 +715,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
             <li><kbd>Esc</kbd> always unwinds: menus → help → tab confirmations → colour popups → label editor → multi-selection → tool → selection.</li>
             <li>Snap on + 0.25 cm grid gives clean, consistent spacing for network diagrams without measuring anything.</li>
             <li>Rename your tabs (e.g. "Core", "Edge", "DC1") when a note holds several topologies — the names travel with the figure.</li>
+            <li>Narrow window? The <b>Icons</b> button hides tool labels (remembered between sessions); the toolbar scrolls sideways instead of clipping if it still overflows.</li>
           </ul>
         </div>
         <div class="help-article" id="help-troubleshoot">

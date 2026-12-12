@@ -226,6 +226,7 @@ for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode
 	'srcEditBtn', 'insertBtn', 'stOk', 'figureTabs', 'exportSvgBtn', 'exportPngBtn', 'exportTikzBtn', 'snapBtn',
 	'libraryWrap', 'libImportBar', 'importHint', 'importNameInput', 'libImportBtn',
 	'importFolderBtn', 'importFilesBtn', 'importCancelBtn',
+	'toolbar', 'iconOnlyBtn',
 	'styleToggleBtn', 'boldBtn', 'italicBtn', 'underlineBtn', 'fmtTextColorBtn',
 	'textColorSwatch', 'gridBtn', 'footerZoom', 'lnCol', 'rightPanel',
 	'tabConfirm', 'tabConfirmMsg', 'tabConfirmSub', 'tabConfirmCancel', 'tabConfirmOk',
@@ -274,7 +275,18 @@ function collectToolButtons(): void {
 }
 
 // Boot the real view against the stub.
-(globalThis as any).window = { addEventListener: () => { } };
+(globalThis as any).window = {
+	addEventListener: () => { },
+	// Minimal localStorage stub so persisted UI prefs (icon-only mode) are testable.
+	localStorage: (() => {
+		const store: Record<string, string> = {};
+		return {
+			getItem: (k: string) => (k in store ? store[k] : null),
+			setItem: (k: string, v: string) => { store[k] = String(v); },
+			removeItem: (k: string) => { delete store[k]; },
+		};
+	})(),
+};
 (globalThis as any).document = documentStub;
 
 export async function bootView(): Promise<void> {

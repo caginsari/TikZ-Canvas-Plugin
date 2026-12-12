@@ -2519,6 +2519,26 @@
 	var fmtTextColorBtn = document.getElementById('fmtTextColorBtn');
 	var textColorSwatch = document.getElementById('textColorSwatch');
 	var gridBtn = document.getElementById('gridBtn');
+	// Icon-only toolbar mode (v0.3.12): hides the .tbtn-lb labels via a class on
+	// #toolbar; persisted in localStorage so the choice survives dialog reopens.
+	var iconOnlyBtn = document.getElementById('iconOnlyBtn');
+	function applyIconOnly(on) {
+		var tb = document.getElementById('toolbar');
+		if (tb) tb.classList.toggle('icon-only', !!on);
+		try { if (window.localStorage) window.localStorage.setItem('tikzCanvasIconOnly', on ? '1' : '0'); } catch (e) { /* private mode */ }
+	}
+	if (iconOnlyBtn) {
+		var iconStored = '';
+		try { iconStored = (window.localStorage && window.localStorage.getItem('tikzCanvasIconOnly')) || ''; } catch (e) { /* ignore */ }
+		applyIconOnly(iconStored === '1');
+		iconOnlyBtn.classList.toggle('active', iconStored === '1');
+		iconOnlyBtn.addEventListener('click', function () {
+			var tb = document.getElementById('toolbar');
+			var on = !(tb && tb.classList.contains('icon-only'));
+			applyIconOnly(on);
+			iconOnlyBtn.classList.toggle('active', on);
+		});
+	}
 	var footerZoom = document.getElementById('footerZoom');
 	var lnCol = document.getElementById('lnCol');
 	var gridVisible = true;
