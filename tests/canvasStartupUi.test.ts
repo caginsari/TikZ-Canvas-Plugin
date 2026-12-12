@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import * as fs from 'fs';
 import { bootView, fire, registry, docKeyDown, testBody } from './canvasHarness';
 
 // ---------------------------------------------------------------------------
@@ -29,5 +30,29 @@ describe('startup panels + full screen', () => {
 		expect(testBody._classes.has('fs')).toBe(false);
 		docKeyDown({ key: 'F11', preventDefault: () => {}, stopPropagation: () => {} });
 		expect(testBody._classes.has('fs')).toBe(true);
+	});
+
+	it('the dialog template wraps everything in #tkzRoot with an fs rule', () => {
+		const src = fs.readFileSync('src/canvasDialog.ts', 'utf8'); // vitest cwd = repo root
+		expect(src).toContain('<div id="tkzRoot">');
+		expect(src).toContain('#tkzRoot.fs { position:fixed; inset:0;');
+	});
+
+	it('full screen moves the root onto body and restores it on exit', async () => {
+		await bootView();
+		const doc = (globalThis as any).document;
+		// A fake #tkzRoot inside a "dialog container", like Joplin's box.
+		const container = doc.createElement('div');
+		const root = doc.createElement('div');
+		root.id = 'tkzRoot'; // the id setter registers it in the harness registry
+		container.appendChild(root);
+
+		docKeyDown({ key: 'F11', preventDefault: () => {}, stopPropagation: () => {} });
+		expect(root._classes.has('fs')).toBe(true);
+		expect(root.parent).toBe(testBody); // escaped the container
+
+		docKeyDown({ key: 'F11', preventDefault: () => {}, stopPropagation: () => {} });
+		expect(root._classes.has('fs')).toBe(false);
+		expect(root.parent).toBe(container); // put back where it lived
 	});
 });

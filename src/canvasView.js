@@ -4660,10 +4660,30 @@
 	updatePanelToggles();
 
 	// File ▸ Full screen (F11): pin the page to the viewport — Joplin's plugin
-	// API has no detached OS window for dialogs, this is the equivalent.
+	// API has no detached OS window for dialogs, this is the equivalent. The
+	// root is MOVED onto <body> while on: Joplin may inject our HTML as a
+	// fragment inside its dialog container, and only escaping that ancestor
+	// lets position:fixed cover the whole window (clipping or transform
+	// containing blocks included). Listeners and state survive the move.
+	var fsHome = null; // [parentNode, nextSibling] to restore on exit
 	function toggleFullscreen(force) {
-		var on = typeof force === 'boolean' ? force : !document.body.classList.contains('fs');
-		document.body.classList.toggle('fs', on);
+		var root = document.getElementById('tkzRoot') || document.body;
+		var on = typeof force === 'boolean' ? force : !root.classList.contains('fs');
+		if (on) {
+			if (root !== document.body && root.parentNode !== document.body) {
+				fsHome = [root.parentNode, root.nextSibling];
+				document.body.appendChild(root);
+			} else {
+				fsHome = null;
+			}
+			root.classList.add('fs');
+		} else {
+			root.classList.remove('fs');
+			if (fsHome && fsHome[0]) {
+				fsHome[0].insertBefore(root, fsHome[1]);
+			}
+			fsHome = null;
+		}
 		updateView();
 		stHint.textContent = on
 			? 'Full screen canvas — press F11 or File ▸ Full screen to exit'

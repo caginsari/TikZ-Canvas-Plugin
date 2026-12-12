@@ -118,7 +118,15 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
    owns every pixel of the Joplin window. Joplin's plugin API exposes no
    detached OS window for dialogs — this is the closest equivalent, and the
    menu item / F11 toggle it back. */
-body.fs { position:fixed; inset:0; width:100vw; height:100vh; overflow:hidden; margin:0; }
+/* Single layout root: the flex column must hang off OUR element, because
+   Joplin may inject this HTML as a fragment into its dialog container (the
+   <body> tag is then dropped by the parser and body rules never apply to us).
+   Works either way: as body's only flex child, or at 100% of its container. */
+#tkzRoot { display:flex; flex-direction:column; flex:1 1 auto; min-height:0; height:100%; }
+/* Full screen: canvasView moves #tkzRoot straight onto <body> when toggling
+   on, so position:fixed escapes the dialog container's clipping and any
+   transform-based containing block it might sit inside. */
+#tkzRoot.fs { position:fixed; inset:0; width:100vw; height:100vh; z-index:2147483000; background:var(--bg); overflow:hidden; }
 .menu-item { padding:5px 9px; border-radius:5px; color:#c9cdd3; font-size:12.5px; cursor:default; }
 .menu-item:hover { background:var(--hover); color:#fff; }
 
@@ -505,12 +513,13 @@ function libraryCard(item: LibraryItem, preview: string | null): string {
 }
 
 // Build the dialog HTML. initJson is embedded as a JS literal the webview reads.
-function buildHtml(initJson: string, previews: Record<string, string | null>): string {
+export function buildHtml(initJson: string, previews: Record<string, string | null>): string {
 	const networkCards = CANVAS_LIBRARY.filter((i) => i.category === 'network').map((i) => libraryCard(i, previews[i.id])).join('');
 	const basicCards = CANVAS_LIBRARY.filter((i) => i.category === 'basic').map((i) => libraryCard(i, previews[i.id])).join('');
 
 	return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${CSS}</style></head>
 <body>
+  <div id="tkzRoot">
   <div id="banner"></div>
   <div id="menubar" class="menubar">
     <span class="app"><svg width="18" height="18" viewBox="0 0 64 64" aria-hidden="true"><line x1="28" y1="19" x2="38" y2="18" stroke="#8b93a1" stroke-width="2.5"/><line x1="45" y1="26" x2="41" y2="30" stroke="#8b93a1" stroke-width="2.5"/><rect x="12" y="14" width="16" height="10" rx="2.5" fill="#dfe3e8"/><polygon points="45,11.5 52.5,19 45,26.5 37.5,19" fill="#dfe3e8"/><rect x="30" y="30" width="17" height="10" rx="2.5" fill="#dfe3e8"/><path d="M12 52 C 18 46, 24 58, 30 51 S 42 46, 52 52" fill="none" stroke="#ff4f9a" stroke-width="4" stroke-linecap="round"/></svg>TikZ Canvas</span>
@@ -810,6 +819,7 @@ function buildHtml(initJson: string, previews: Record<string, string | null>): s
   </div>
   <form name="tikzcanvas"><input type="hidden" name="canvasState" id="canvasState" /><input type="hidden" name="canvasCancel" id="canvasCancel" value="" /></form>
   <script>window.__TIKZ_INIT__=${initJson};</script>
+  </div>
 </body></html>`;
 }
 
