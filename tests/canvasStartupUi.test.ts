@@ -66,6 +66,18 @@ describe('startup panels + undock menu', () => {
 		delete (globalThis as any).window.webviewApi;
 	});
 
+	it('Tools ▸ Import SVG library expands a collapsed Library panel first', async () => {
+		await bootView();
+		const rp = registry['rightPanel'];
+		rp._classes.add('collapsed');
+		fire(registry['menuTools'], 'click', {});
+		const layer = registry['menuLayer'];
+		const btn = layer.children.find((c: El) => (c.textContent || '').indexOf('Import SVG library') === 0);
+		expect(btn, 'Tools menu lacks the import item').toBeTruthy();
+		fire(btn, 'click', {});
+		expect(rp._classes.has('collapsed'), 'Library panel should auto-expand for import').toBe(false);
+	});
+
 	it('the dialog template keeps #tkzRoot and no longer carries the inert .fs rule', () => {
 		const src = fs.readFileSync('src/canvasDialog.ts', 'utf8'); // vitest cwd = repo root
 		expect(src).toContain('<div id="tkzRoot">');

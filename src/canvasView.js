@@ -2200,7 +2200,7 @@
 		{ id: 'line', key: 'l', icon: IC + '<path d="M5 19L19 5"/></svg>', label: 'Line', section: 'draw', title: 'Draw a straight line — drag on the canvas, release commits · endpoints snap to nodes' },
 		{ id: 'arrow', key: 'a', icon: IC + '<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>', label: 'Arrow', section: 'draw', title: 'Draw an arrow — drag from tail to head · endpoints snap to nodes' },
 		{ id: 'curve', key: 'c', icon: IC + '<path d="M4 18Q12 4 20 18"/></svg>', label: 'Curve', section: 'draw', title: 'Draw a Bézier curve — drag from start to end · Shift flips the bend · after drawing, drag its handles to shape it freely' },
-		{ id: 'pen', key: 'p', icon: IC + '<path d="M3 17c3-1 4-8 7.5-8S14 15 17 15s3.2-5 4-6"/><path d="M19.5 6.5L21 5"/></svg>', label: 'Pen', section: 'draw', title: 'Freehand pen — draw a smooth stroke by hand · it exports as a TikZ plot · the box handles scale it' },
+		{ id: 'pen', key: 'p', icon: IC + '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>', label: 'Pen', section: 'draw', title: 'Freehand pen — draw a smooth stroke by hand · it exports as a TikZ plot · the box handles scale it' },
 		{ id: 'text', key: 't', icon: IC + '<path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/></svg>', label: 'Text', section: 'draw', title: 'Place free text — click on the canvas, then type' },
 		{ id: 'delete', key: 'x', icon: IC + '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>', label: 'Delete', section: 'edit', title: 'Delete a node or edge — Del/Backspace deletes the selection' },
 	];
@@ -2469,6 +2469,14 @@
 	}
 	function closeImportBar() { importBarShow(false); }
 	function openImportBar() {
+		// Import lives inside the Library panel, but the Tools menu can be opened
+		// while that panel is collapsed — expand it first so the import bar (and
+		// the library list) is actually visible when the request arrives.
+		var rp = document.getElementById('rightPanel');
+		if (rp && rp.classList.contains('collapsed')) {
+			rp.classList.remove('collapsed');
+			updatePanelToggles();
+		}
 		// Preserve the Library panel's scroll position across the reflow —
 		// toggling the bar must not yank the panel to the top.
 		var wrap = document.getElementById('libraryWrap');
