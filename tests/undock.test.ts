@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { appDirFromHref, readInboxLines, canUndock, ensureBridgeDirs } from '../src/undock';
+import { appDirFromHref, appDirFromStack, readInboxLines, canUndock, ensureBridgeDirs } from '../src/undock';
 import { routeCanvasMessage, CanvasMessageDeps } from '../src/canvasMessages';
 
 // ---------------------------------------------------------------------------
@@ -194,6 +194,17 @@ describe('bridge protocol round-trip (composition of inbox -> router -> outbox)'
 function deps_getInit(): CanvasMessageDeps {
 	return { getInit: () => ({ figures: [], initialTab: 0, isNew: true }) };
 }
+
+describe('appDirFromStack (probe 3 fallback)', () => {
+	it('finds an app.asar frame in a stack trace', () => {
+		const stack = 'Error\n    at foo (/home/u/.local/Joplin-3.7.22/resources/app.asar/main-html.bundle.js:1:1)\n    at bar (x)';
+		expect(appDirFromStack(stack)).toBe('/home/u/.local/Joplin-3.7.22/resources/app.asar');
+	});
+	it('returns null when no frame lives in app.asar', () => {
+		expect(appDirFromStack('Error\n    at x (/tmp/other/file.js:1:1)')).toBeNull();
+		expect(appDirFromStack(undefined)).toBeNull();
+	});
+});
 
 describe('ensureBridgeDirs', () => {
 	it('creates a writable outbox and is idempotent (regression: responses used to ENOENT)', () => {

@@ -50,15 +50,43 @@ export function appDirFromHref(href: string): string | null {
 	}
 }
 
-function tryLoadRemoteFrom(appDir: string | null): any {
+/**
+ * Last discovery failure reason (human-readable), for diagnostics: the status
+ * hint and debug.log both surface it so a failed undock is self-explaining.
+ */
+let lastDiscoveryReason = '';
+
+/**
+ * Probe 3 fallback: scan an Error stack for any frame inside app.asar. Works
+ * regardless of whether plugin code can see `document` (Joplin's loader realm
+ * may differ), because the frontend bundle that calls into plugins appears in
+ * the call chain.
+ */
+export function appDirFromStack(stack: string | undefined): string | null {
+	if (!stack) return null;
+	const m = /([A-Za-z]:\\[\s\S]*?app\.asar|\/[^\n]*?app\.asar)(?:[\\/]|\b|$)/.exec(stack);
+	if (!m) return null;
+	let p = m[1].replace(/[\\/]$/, '');
+	return p || null;
+}
+
+function tryLoadRemoteFrom(appDir: string | null, reasons: string[]): any {
 	if (!appDir) return null;
 	const remotePath = path.join(appDir, 'node_modules', '@electron', 'remote');
 	try {
-		if (!fs.existsSync(remotePath)) return null;
+		if (!fs.existsSync(remotePath)) {
+			reasons.push(`no @electron/remote at ${remotePath}`);
+			return null;
+		}
 		const req = nodeModule.createRequire(path.join(appDir, 'tikz-undock-probe.js'));
 		const mod = req(remotePath);
-		return mod && typeof mod.BrowserWindow === 'function' ? mod : null;
-	} catch {
+		if (!mod || typeof mod.BrowserWindow !== 'function') {
+			reasons.push('remote module loaded but has no BrowserWindow');
+			return null;
+		}
+		return mod;
+	} catch (err) {
+		reasons.push(`load from ${appDir} failed: ${(err as Error).message}`);
 		return null;
 	}
 }
@@ -67,25 +95,48 @@ function tryLoadRemoteFrom(appDir: string | null): any {
 export function discoverRemote(): any | null {
 	if (remoteTried) return remoteMod;
 	remoteTried = true;
+	const reasons: string[] = [];
 	try {
 		// Probe 1: the host page URL (file:///.../resources/app.asar/index.html).
 		const doc: any = (globalThis as any).document;
 		if (doc && doc.location && typeof doc.location.href === 'string') {
-			remoteMod = tryLoadRemoteFrom(appDirFromHref(doc.location.href));
+			const href = doc.location.href;
+			const appDir = appDirFromHref(href);
+			if (!appDir) reasons.push(`probe1: page URL is not file://…/app.asar (${href.slice(0, 60)})`);
+			remoteMod = tryLoadRemoteFrom(appDir, reasons);
 			if (remoteMod) return remoteMod;
+		} else {
+			reasons.push('probe1: no document/location in plugin context');
 		}
 		// Probe 2: process.resourcesPath, when this Electron build exposes it
 		// to the renderer (some do with nodeIntegration on).
 		const rp = (process as any).resourcesPath;
 		if (typeof rp === 'string' && rp) {
-			remoteMod = tryLoadRemoteFrom(path.join(rp, 'app.asar'));
+			remoteMod = tryLoadRemoteFrom(path.join(rp, 'app.asar'), reasons);
 			if (remoteMod) return remoteMod;
+		} else {
+			reasons.push('probe2: process.resourcesPath unavailable');
 		}
+		// Probe 3: any app.asar frame in the call stack.
+		const stackDir = appDirFromStack(new Error('tikz-undock-probe').stack);
+		if (stackDir) {
+			remoteMod = tryLoadRemoteFrom(stackDir, reasons);
+			if (remoteMod) return remoteMod;
+		} else {
+			reasons.push('probe3: no app.asar frame in stack');
+		}
+		lastDiscoveryReason = reasons.join('; ');
 		return null;
-	} catch {
+	} catch (err) {
+		lastDiscoveryReason = `discovery threw: ${(err as Error).message}`;
 		remoteMod = null;
 		return null;
 	}
+}
+
+/** Human-readable reason the last discovery attempt failed ('' on success). */
+export function discoveryReason(): string {
+	return lastDiscoveryReason;
 }
 
 /** True when a real OS window can be created (desktop Joplin with remote on). */
@@ -265,7 +316,11 @@ export interface UndockOpenOpts {
  */
 export async function openUndockedCanvas(opts: UndockOpenOpts): Promise<{ ok: boolean; error?: string }> {
 	const remote = discoverRemote();
-	if (!remote) return { ok: false, error: 'new windows are only available in Joplin desktop' };
+	if (!remote) {
+		const why = discoveryReason() || 'unknown';
+		if (cfg && cfg.log) cfg.log(`[undock] discovery failed: ${why}`);
+		return { ok: false, error: `new windows are unavailable here (${why}) — see debug.log` };
+	}
 
 	let dir: string;
 	let winId: string;

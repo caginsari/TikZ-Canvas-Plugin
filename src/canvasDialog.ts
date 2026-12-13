@@ -15,7 +15,7 @@ import { generateTikz, parseCanvasModel, CANVAS_LIBRARY, LibraryItem, CanvasMode
 import type { SvgsLibrary } from './svgLibrary';
 import { CompileError } from './CompilerService';
 import { routeCanvasMessage } from './canvasMessages';
-import { openUndockedCanvas, canUndock } from './undock';
+import { openUndockedCanvas, canUndock, discoveryReason } from './undock';
 
 // Injected into the status bar so the running build is identifiable at a glance.
 const BUILD_TAG: string = 'v' + require('./manifest.json').version;
@@ -1191,7 +1191,11 @@ async function undockFromDialog(
 	importSvgs?: ImportSvgs,
 	renameLibrary?: RenameLibrary,
 ): Promise<{ ok: boolean; error?: string }> {
-	if (!canUndock()) return { ok: false, error: 'new windows are only available in Joplin desktop' };
+	if (!canUndock()) {
+		const why = discoveryReason() || 'unknown';
+		debugLog(`undockFromDialog: discovery failed: ${why}`);
+		return { ok: false, error: `new windows are unavailable here (${why}) — see debug.log` };
+	}
 
 	// The undocked view's init comes from the state travelling with the request
 	// (live, unsaved edits), not from the note — decode it once here. If that
