@@ -18,7 +18,7 @@ import joplin from 'api';
 import { ToolbarButtonLocation, ContentScriptType, SettingItemType, SettingItem, ToastType, MenuItemLocation } from 'api/types';
 import { CompilerService, RenderSettings, RenderResult, CompileError, sweepStaleTempDirs, platformKey, tempRoot } from './CompilerService';
 import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRender, hashBlockContent, TikzEdit } from './tikzBlocks';
-import { openTikzCanvas, produceEditsForUndock, CanvasEdits, FigureExportResult } from './canvasDialog';
+import { openTikzCanvas, produceEditsForUndock, FigureExportResult } from './canvasDialog';
 import { initUndock } from './undock';
 import { loadSvgsLibrary, importSvgs, renameLibrary, SvgsLibrary } from './svgLibrary';
 import { LibraryItem, CanvasModel, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, downgradeImageNode, upgradeImageNode, cropSvgViewBox } from './tikzGen';

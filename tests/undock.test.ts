@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { appDirFromHref, readInboxLines, canUndock } from '../src/undock';
+import { appDirFromHref, readInboxLines, canUndock, ensureBridgeDirs } from '../src/undock';
 import { routeCanvasMessage, CanvasMessageDeps } from '../src/canvasMessages';
 
 // ---------------------------------------------------------------------------
@@ -194,3 +194,18 @@ describe('bridge protocol round-trip (composition of inbox -> router -> outbox)'
 function deps_getInit(): CanvasMessageDeps {
 	return { getInit: () => ({ figures: [], initialTab: 0, isNew: true }) };
 }
+
+describe('ensureBridgeDirs', () => {
+	it('creates a writable outbox and is idempotent (regression: responses used to ENOENT)', () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tkz-dirs-'));
+		try {
+			ensureBridgeDirs(dir);
+			ensureBridgeDirs(dir); // second call must not throw
+			const f = path.join(dir, 'outbox', 'r1.json');
+			fs.writeFileSync(f, '{"ok":true}');
+			expect(JSON.parse(fs.readFileSync(f, 'utf8')).ok).toBe(true);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});

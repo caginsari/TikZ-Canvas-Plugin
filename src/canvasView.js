@@ -1029,11 +1029,6 @@
 		}
 	}
 
-	function setZoom(z) {
-		zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
-		updateView();
-	}
-
 	// Zoom to `z`, keeping the world point under screen (sx,sy) stationary.
 	function zoomAt(z, sx, sy) {
 		var wx = (sx - panX) / zoom, wy = (sy - panY) / zoom;
@@ -4036,10 +4031,6 @@
 			if (nodeById(id2) && ids.indexOf(id2) === -1) ids.push(id2);
 		}
 		return ids;
-	}
-
-	function clearMultiSelection() {
-		selectedMulti = [];
 	}
 
 	// Ctrl/Cmd+click toggles a node in/out of the multi-selection. The clicked

@@ -1033,7 +1033,7 @@ export interface ParsedStyle {
 	fontSize?: string;
 }
 
-/** The style keys, in model order (shared with the view's passthrough). */
+// The style keys, in model order — consumed by canvasView.js (bundled together) to walk inspector style options.
 export const STYLE_KEYS: Array<keyof ParsedStyle> = ['innerSep', 'minW', 'minH', 'align', 'fontWeight', 'underline', 'textColor', 'fontFamily', 'fontSize'];
 
 /** Extracts the Inspector v2 options from one node-option list. */

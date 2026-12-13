@@ -126,6 +126,8 @@ interface LiveWindow {
 	watcher: fs.FSWatcher | null;
 	inboxOffset: number;
 	closed: boolean;
+	/** When the window was created — a missing heartbeat is only fatal after a grace period. */
+	bornAt: number;
 }
 
 const live = new Map<string, LiveWindow>();
@@ -159,6 +161,11 @@ function cleanup(entry: LiveWindow): void {
 	live.delete(entry.winId);
 	try { entry.win.destroy(); } catch { /* window already destroyed by the user */ }
 	try { fs.rmSync(entry.dir, { recursive: true, force: true }); } catch { /* best effort */ }
+}
+
+/** Creates the bridge subdirectories a live window needs. Idempotent. */
+export function ensureBridgeDirs(dir: string): void {
+	fs.mkdirSync(path.join(dir, 'outbox'), { recursive: true });
 }
 
 function respond(dir: string, reqId: string, value: any): void {
@@ -210,7 +217,10 @@ function startSweep(): void {
 				const st = fs.statSync(path.join(entry.dir, 'heartbeat'));
 				if (now - st.mtimeMs > 15000) cleanup(entry); // user closed the window (X)
 			} catch {
-				cleanup(entry); // no heartbeat file at all
+				// No heartbeat file yet: fatal only after a grace period — on slow
+				// machines the page (and thus the shim's first beat) can take many
+				// seconds to load, and killing it here would close fresh windows.
+				if (now - entry.bornAt > 30000) cleanup(entry);
 			}
 		}
 	}, 5000);
@@ -264,6 +274,7 @@ export async function openUndockedCanvas(opts: UndockOpenOpts): Promise<{ ok: bo
 		const base = await undockBaseDir();
 		dir = path.join(base, winId);
 		fs.mkdirSync(dir, { recursive: true });
+		ensureBridgeDirs(dir); // outbox/ must exist before the first response lands
 
 		// Bridge config token -> real (JSON-escaped) directory path.
 		const html = opts.html.split('__TKZ_UNDOCK_DIR__').join(JSON.stringify(dir).slice(1, -1));
@@ -302,7 +313,7 @@ export async function openUndockedCanvas(opts: UndockOpenOpts): Promise<{ ok: bo
 		return { ok: false, error: `could not create the window: ${(err as Error).message}` };
 	}
 
-	const entry: LiveWindow = { winId, dir, win, pollTimer: null, watcher: null, inboxOffset: 0, closed: false };
+	const entry: LiveWindow = { winId, dir, win, pollTimer: null, watcher: null, inboxOffset: 0, closed: false, bornAt: Date.now() };
 	live.set(winId, entry);
 
 	const deps: CanvasMessageDeps = {
@@ -345,10 +356,4 @@ export async function openUndockedCanvas(opts: UndockOpenOpts): Promise<{ ok: bo
 	startSweep();
 
 	return { ok: true };
-}
-
-/** Test/teardown hook: close every live undocked window and remove its files. */
-export function closeAllUndocked(): void {
-	for (const entry of Array.from(live.values())) cleanup(entry);
-	if (sweepTimer) { clearInterval(sweepTimer); sweepTimer = null; }
 }

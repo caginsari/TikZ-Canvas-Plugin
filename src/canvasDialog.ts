@@ -1203,13 +1203,13 @@ async function undockFromDialog(
 			const st = decodeState(stateB64);
 			if (st && st.v2 && Array.isArray(st.v2.figures)) {
 				undockFigures = st.v2.figures.map((f: any) => ({ label: f.label || 'Figure', model: f.model || { nodes: [], edges: [] }, hadModel: true }));
-				isNew = false;
 			} else if (st && st.legacy && st.legacy.model) {
 				undockFigures = [{ label: 'Figure', model: st.legacy.model, hadModel: true }];
-				isNew = false;
 			}
 		} catch { /* keep the note figures */ }
 	}
+	// A diagram that ends up empty after decoding is a "new" diagram again.
+	isNew = undockFigures.length === 0;
 	const initTab = Math.max(0, Math.min(Number(tab) || 0, Math.max(0, undockFigures.length - 1)));
 	const html = await buildUndockHtml(
 		JSON.stringify({ figures: undockFigures, initialTab: initTab, isNew, libraries: libraries || [] }),
