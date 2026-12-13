@@ -400,6 +400,10 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .sel-arm { stroke:var(--accent); stroke-width:1; stroke-dasharray:3 2; opacity:0.75; pointer-events:none; }
 /* PowerPoint-style smart guides while a move snaps onto another element. */
 .snap-guide { stroke:#f472b6; stroke-width:1; pointer-events:none; }
+/* Stroke-endpoint snap markers (v0.8.0): open rings on every attachable end
+   while drawing; the end currently snapped fills in. */
+.snap-dot { fill:none; stroke:#f472b6; stroke-width:1.6; pointer-events:none; }
+.snap-dot.snap-dot-active { fill:#f472b6; }
 .label-input { position:absolute; border:1px solid var(--btn-border); border-radius:4px; font-size:12px; padding:2px 5px; z-index:10; background:var(--btn-bg); color:var(--text); outline:none; }
 .label-input:focus { border-color:var(--accent); }
 textarea.label-input { resize:none; line-height:1.4; font-family:inherit; white-space:pre; }

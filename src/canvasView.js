@@ -3742,19 +3742,56 @@
 	// to the boundary of a node when the pointer is over one — so you can
 	// start on one node and release on another, like drawing a link. Free ends
 	// stay at the raw position (grid-snapped on commit).
+	// v0.8.0 §P1 — stroke-endpoint snapping. While a line/curve/arrow is being
+	// drawn, the free ends of every existing stroke become snap targets (user:
+	// "match a second line from the end of the first line"). Candidates are the
+	// world-px positions of pts[0] / pts[last] of every drawn-stroke node;
+	// drawDrawPreview marks them on the canvas so the attach points are visible.
+	function strokeSnapCandidates() {
+		var out = [];
+		for (var i = 0; i < model.nodes.length; i++) {
+			var n = model.nodes[i];
+			if (!isStrokeType(n.type) || !n.pts || n.pts.length < 2) continue;
+			var first = n.pts[0], last = n.pts[n.pts.length - 1];
+			out.push(nodeLocalToWorld(n, first[0] * PX_PER_CM, -first[1] * PX_PER_CM));
+			out.push(nodeLocalToWorld(n, last[0] * PX_PER_CM, -last[1] * PX_PER_CM));
+		}
+		return out;
+	}
+	// Nearest candidate within a screen-space threshold (12 px at any zoom).
+	function nearestSnapCandidate(wx, wy) {
+		var thr = 12 / (zoom || 1);
+		var best = null, bestD = Infinity;
+		var cands = strokeSnapCandidates();
+		for (var i = 0; i < cands.length; i++) {
+			var d = Math.hypot(cands[i][0] - wx, cands[i][1] - wy);
+			if (d <= thr && d < bestD) { best = cands[i]; bestD = d; }
+		}
+		return best;
+	}
+
 	function drawDragPoints(dd, cwx, cwy) {
 		var w0 = toWorld(dd.cm[0], dd.cm[1]);
 		var sx = w0[0], sy = w0[1];
+		var aSnap = !!dd.anchorId;
 		if (dd.anchorId) {
 			var a = nodeById(dd.anchorId);
 			if (a) { var ca = clipToBoundary(a, cwx, cwy); sx = ca[0]; sy = ca[1]; }
+		} else {
+			// Start free → may attach to an existing stroke end instead. Test the
+			// RAW down point: dd.cm is grid-snapped and can sit ~11 px off it.
+			var cs = nearestSnapCandidate(dd.rx !== undefined ? dd.rx : sx, dd.ry !== undefined ? dd.ry : sy);
+			if (cs) { sx = cs[0]; sy = cs[1]; aSnap = true; }
 		}
 		var e = nodeAtWorld(cwx, cwy);
 		if (e && (!dd.anchorId || e.id !== dd.anchorId)) {
 			var cb = clipToBoundary(e, sx, sy);
-			return { sx: sx, sy: sy, ex: cb[0], ey: cb[1], aSnap: !!dd.anchorId, bSnap: true };
+			return { sx: sx, sy: sy, ex: cb[0], ey: cb[1], aSnap: aSnap, bSnap: true };
 		}
-		return { sx: sx, sy: sy, ex: cwx, ey: cwy, aSnap: !!dd.anchorId, bSnap: false };
+		// End free → stroke-end snap beats the raw pointer (and the grid).
+		var ce = nearestSnapCandidate(cwx, cwy);
+		if (ce) return { sx: sx, sy: sy, ex: ce[0], ey: ce[1], aSnap: aSnap, bSnap: true };
+		return { sx: sx, sy: sy, ex: cwx, ey: cwy, aSnap: aSnap, bSnap: false };
 	}
 
 	function drawDrawPreview() {
@@ -3776,6 +3813,15 @@
 		} else {
 			g.appendChild(line(a[0], a[1], b[0], b[1], { 'class': 'edge-line connect-preview' }));
 			if (drawDrag.type === 'arrow') arrowHead(g, b[0], b[1], a[0], a[1], 'glyph-arrowhead', 6, 3);
+		}
+		// Snap markers: every attachable stroke end while drawing, the live one
+		// (the end currently snapped) filled in — "mark the places I can snap".
+		var cands = strokeSnapCandidates();
+		var rad = Math.max(3, 5 / (zoom || 1));
+		for (var ci = 0; ci < cands.length; ci++) {
+			var c = cands[ci];
+			var live = (Math.hypot(c[0] - ep.sx, c[1] - ep.sy) < 0.5 || Math.hypot(c[0] - ep.ex, c[1] - ep.ey) < 0.5);
+			g.appendChild(el('circle', { cx: c[0], cy: c[1], r: rad, 'class': 'snap-dot' + (live ? ' snap-dot-active' : '') }));
 		}
 		edgeLayer.appendChild(g);
 	}
@@ -4044,6 +4090,9 @@
 				// Joplin the canvas svg sits below the menu/toolbar/format rows, so
 				// clientX/Y would offset every drawn element by the svg's position.
 				cm: toCm(dp[0], dp[1]), px: null, moved: false,
+				// Raw (un-grid-snapped) down point in world px: stroke-endpoint
+				// snapping tests the pointer itself, not the grid-rounded cm.
+				rx: dwx, ry: dwy,
 				anchorId: anchorNode ? anchorNode.id : null,
 				flip: false,
 			};
