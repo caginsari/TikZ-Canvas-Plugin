@@ -586,7 +586,10 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
     <button id="gridBtn" class="tbtn ghost active" title="Show or hide the canvas grid"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/></svg></span>Grid</button>
   </div>
   <div id="main">
-    <div id="leftPanel" class="panel">
+    <!-- Panels start COLLAPSED in the markup (§4.2): collapsing them from JS at
+         view boot flashed open→close on slow machines. The «/» strip buttons bring
+         them back; the view's boot-time collapse stays as a safety net. -->
+    <div id="leftPanel" class="panel collapsed">
       <div class="panel-header"><span class="panel-title">Source</span><span><button id="srcCopyBtn" title="Copy the generated TikZ to the clipboard" aria-label="Copy the generated TikZ source"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span></button><button id="srcEditBtn" title="Edit the TikZ source — Ctrl+Enter applies, Esc cancels"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></span>Edit</button><button class="panel-toggle" data-panel="leftPanel" title="Collapse / expand the Source panel">«</button></span></div>
       <div class="panel-body">
         <div id="sourceView"></div>
@@ -607,7 +610,7 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
       <div id="mathLayer" style="position:absolute;inset:24px 0 0 24px;overflow:hidden;pointer-events:none;z-index:3"></div>
       <div id="emptyState"><div>Pick an element from the library to start</div><div class="sub">Click a card to add it at the canvas center, or drag it onto the canvas. Double-click an element to rename it.</div></div>
     </div>
-    <div id="rightPanel" class="panel">
+    <div id="rightPanel" class="panel collapsed">
       <div class="panel-header">
         <div class="rp-tabs">
           <button class="rp-tab active" data-tab="library">Library</button>
@@ -944,8 +947,10 @@ export interface RenameLibraryResponse {
 export type RenameLibrary = (id: string, name: string) => Promise<RenameLibraryResponse>;
 
 /**
- * Opens the visual editor. `renderPreview` and `exportFigure` are supplied by
- * index.ts, which owns the shared CompilerService.
+ * Opens the visual editor. `renderPreview`, `exportFigure` and
+ * `readCachedPreviews` are supplied by index.ts, which owns the shared
+ * CompilerService. §4.2: previews are a disk-cache-only PEEK here — compiles
+ * happen on demand over `tikzCanvas:getPreview` after first paint.
  */
 export async function openTikzCanvas(
 	renderPreview?: (item: LibraryItem) => Promise<string | null>,
@@ -953,13 +958,14 @@ export async function openTikzCanvas(
 	libraries?: SvgsLibrary['libraries'],
 	importSvgs?: ImportSvgs,
 	renameLibrary?: RenameLibrary,
+	readCachedPreviews?: () => Promise<Record<string, string | null>>,
 ): Promise<CanvasEdits | null> {
 	if (canvasBusy) {
 		throw new CompileError('TikZ Canvas: already opening — wait for the dialog to close and try again.');
 	}
 	canvasBusy = true;
 	try {
-		return await openTikzCanvasInner(renderPreview, exportFigure, libraries, importSvgs, renameLibrary);
+		return await openTikzCanvasInner(renderPreview, exportFigure, libraries, importSvgs, renameLibrary, readCachedPreviews);
 	} finally {
 		canvasBusy = false;
 	}
@@ -971,6 +977,7 @@ async function openTikzCanvasInner(
 	libraries?: SvgsLibrary['libraries'],
 	importSvgs?: ImportSvgs,
 	renameLibrary?: RenameLibrary,
+	readCachedPreviews?: () => Promise<Record<string, string | null>>,
 ): Promise<CanvasEdits | null> {
 	const { doc, cursor, blocks } = await getEditorStateForCanvas();
 
@@ -984,15 +991,24 @@ async function openTikzCanvasInner(
 	// so it can be taken over — but untouched figures are never rewritten.
 	const { figures, initialTab } = buildNoteFigures(blocks, cursor);
 
-	// Live library previews, compiled through the shared renderer (disk-cached
-	// by the caller, so this is only slow the first time). Serialized through
-	// the renderer's single-flight queue; failures degrade to placeholders.
-	const previews: Record<string, string | null> = {};
-	if (renderPreview) {
-		for (const item of CANVAS_LIBRARY) {
-			previews[item.id] = await renderPreview(item);
-		}
-	}
+	// Library previews (§4.2 — the Linux "first load takes ~20 s" fix): the
+	// dialog must PAINT FIRST. This is a disk-cache-only peek — zero Tectonic
+	// compiles, instant even on a cold cache — and every card that still shows
+	// the placeholder asks for its preview over `tikzCanvas:getPreview` once
+	// the view is up; responses stream in one by one while the user can already
+	// draw. The old code awaited a compile per built-in icon BEFORE setHtml.
+	const tPeek = Date.now();
+	const previews: Record<string, string | null> = readCachedPreviews ? await readCachedPreviews() : {};
+	debugLog(`openTikzCanvas: preview cache peek ${Object.values(previews).filter((v) => v).length}/${CANVAS_LIBRARY.length} cached in ${Date.now() - tPeek}ms`);
+
+	// One wrapper for both transports (dialog + undocked bridge): id → compiled
+	// (or cached) preview SVG. renderPreview stays compile-on-miss, so the
+	// stream also WARMS the disk cache for the next open.
+	const getPreviewDep = async (id: string): Promise<string | null> => {
+		const item = CANVAS_LIBRARY.find((i) => i.id === id);
+		if (!item || !renderPreview) return null;
+		return await renderPreview(item);
+	};
 
 	// Reuse the session dialog (see ensureCanvasDialog). The content is
 	// re-set on every open, so a stale page from a previous session can never
@@ -1001,7 +1017,9 @@ async function openTikzCanvasInner(
 	// isNew: the note has no figure tabs at all — the dialog is "a new diagram
 	// at the cursor" (the view then shows its single auto-created tab as such).
 	const initJson = JSON.stringify({ figures, initialTab, isNew: figures.length === 0, libraries: libraries || [] });
+	const tHtml = Date.now();
 	await joplin.views.dialogs.setHtml(handle, buildHtml(initJson, previews));
+	debugLog(`openTikzCanvas: setHtml done in ${Date.now() - tHtml}ms (${BUILD_TAG})`);
 
 	// Reliable init + trace channel. The inline __TIKZ_INIT__ <script> in the
 	// HTML never executes (Joplin injects the dialog HTML via innerHTML,
@@ -1017,6 +1035,7 @@ async function openTikzCanvasInner(
 				exportFigure,
 				importSvgs,
 				renameLibrary,
+				getPreview: getPreviewDep,
 				setDialogButtons: async (mode) => {
 					// The native bar is empty while the user edits; the close
 					// mechanism (a submit-id button) is restored only for the
@@ -1024,7 +1043,7 @@ async function openTikzCanvasInner(
 					// through a submit-id button in this list.
 					await joplin.views.dialogs.setButtons(handle, mode === 'hide' ? [] : [{ id: 'submit', title: ' ' }]);
 				},
-				onUndock: (stateB64, tab) => undockFromDialog(stateB64, tab, figures, libraries, previews, exportFigure, importSvgs, renameLibrary),
+				onUndock: (stateB64, tab) => undockFromDialog(stateB64, tab, figures, libraries, previews, exportFigure, importSvgs, renameLibrary, renderPreview),
 				log: (m) => debugLog(`[view] ${m}`),
 			}),
 		);
@@ -1198,6 +1217,7 @@ async function undockFromDialog(
 	exportFigure?: ExportFigure,
 	importSvgs?: ImportSvgs,
 	renameLibrary?: RenameLibrary,
+	renderPreview?: (item: LibraryItem) => Promise<string | null>,
 ): Promise<{ ok: boolean; error?: string }> {
 	if (!canUndock()) {
 		const why = discoveryReason() || 'unknown';
@@ -1233,6 +1253,12 @@ async function undockFromDialog(
 		exportFigure,
 		importSvgs,
 		renameLibrary,
+		// §4.2: the undocked window streams its own previews over the bridge
+		// (the shim exposes the same webviewApi.postMessage channel).
+		getPreview: async (id: string) => {
+			const item = CANVAS_LIBRARY.find((i) => i.id === id);
+			return item && renderPreview ? await renderPreview(item) : null;
+		},
 		log: (m) => debugLog(`[undock] ${m}`),
 	});
 }

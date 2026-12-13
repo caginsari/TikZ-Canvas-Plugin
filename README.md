@@ -107,8 +107,12 @@ required). Everything below is also documented in-app under **Help**.
   (or F11) moves the canvas into a real OS window: resize it freely, put it on
   a second monitor, press F11 there for native fullscreen. The dialog closes;
   unsaved edits travel with the canvas and Apply from the new window inserts
-  into your note as usual. Source and Library start collapsed so the canvas
-  owns the view on open (the «/» strips bring them back).
+  into your note as usual. *Availability:* undocking needs Joplin's Electron
+  remote module enabled for plugin dialog windows; on some setups (notably
+  certain Linux AppImage builds) it is not, and the menu item then explains
+  why in the status bar — the canvas simply stays in the dialog. Source and
+  Library start collapsed (shipped collapsed in the markup, so they never
+  flash open) and the «/» strips bring them back.
 - **Formatting row & Inspector** — fonts, a named TikZ colour palette with
   real chips, fill/stroke/width, alignment, equal-spacing distribute for 3+
   selected elements, layer order, canvas background.

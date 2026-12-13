@@ -21,7 +21,7 @@ import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRende
 import { openTikzCanvas, produceEditsForUndock, FigureExportResult } from './canvasDialog';
 import { initUndock } from './undock';
 import { loadSvgsLibrary, importSvgs, renameLibrary, SvgsLibrary } from './svgLibrary';
-import { LibraryItem, CanvasModel, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, downgradeImageNode, upgradeImageNode, cropSvgViewBox } from './tikzGen';
+import { LibraryItem, CanvasModel, CANVAS_LIBRARY, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, downgradeImageNode, upgradeImageNode, cropSvgViewBox } from './tikzGen';
 import { convertPdfToPng, svgToPng, toolBin } from './SvgConverter';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -513,6 +513,30 @@ async function renderLibraryPreview(item: LibraryItem): Promise<string | null> {
 }
 
 /**
+ * §4.2 cache peek for the dialog open path: reads ONLY what is already on
+ * disk (one settings read + one dataDir lookup, then sync file reads) and
+ * never compiles — this is what lets the canvas paint instantly even when
+ * every preview is missing. Misses come back as null; the view then fetches
+ * them one by one over `tikzCanvas:getPreview` (which warms this cache).
+ */
+async function readCachedLibraryPreviews(): Promise<Record<string, string | null>> {
+	const out: Record<string, string | null> = {};
+	try {
+		const settings = await readSettings();
+		const fingerprint = hashBlockContent(JSON.stringify([settings.extraPackages, settings.fixedPreamble]));
+		const cacheDir = path.join(await joplin.plugins.dataDir(), 'preview-cache');
+		for (const item of CANVAS_LIBRARY) {
+			const key = hashBlockContent(`preview:${fingerprint}\n${item.preview}`);
+			const cachePath = path.join(cacheDir, `${key}.svg`);
+			out[item.id] = fs.existsSync(cachePath) ? fs.readFileSync(cachePath, 'utf8') : null;
+		}
+	} catch (err) {
+		debugLog(`readCachedLibraryPreviews failed: ${(err as Error).message}`);
+	}
+	return out;
+}
+
+/**
  * Phase 9b: rasterize every imported-SVG icon referenced by a canvas model
  * into PNG buffers ready for \includegraphics. Returns the staged files plus
  * the set of node ids whose asset could NOT be converted — those keep the
@@ -657,7 +681,7 @@ async function openCanvasCommand() {
 	try {
 		const dataDir = await joplin.plugins.dataDir();
 		const libraries = (await loadSvgsLibrary(dataDir)).libraries;
-		const edits = await openTikzCanvas(renderLibraryPreview, exportFigure, libraries, handleImportSvgs, handleRenameLibrary);
+		const edits = await openTikzCanvas(renderLibraryPreview, exportFigure, libraries, handleImportSvgs, handleRenameLibrary, readCachedLibraryPreviews);
 		if (edits === null) return; // user cancelled — stay silent
 		debugLog(`openCanvasCommand: canvas returned ${edits.length} edit(s)`);
 		if (edits.length > 0) {

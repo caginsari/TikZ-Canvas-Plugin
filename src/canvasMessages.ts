@@ -16,6 +16,9 @@ export interface CanvasMessageDeps {
 	exportFigure?: (label: string, model: any, format: 'svg' | 'png') => Promise<any>;
 	importSvgs?: (mode: 'file' | 'folder', libraryName: string | null) => Promise<any>;
 	renameLibrary?: (id: string, name: string) => Promise<any>;
+	/** Compiles (or cache-reads) one built-in library preview SVG — streamed to
+	 *  the view after first paint so a cold cache never blocks the dialog (§4.2). */
+	getPreview?: (id: string) => Promise<string | null>;
 	/** Dialog transport only: show/hide the native button bar. Absent when undocked. */
 	setDialogButtons?: (mode: 'hide' | 'restore') => Promise<void>;
 	/** Dialog transport only: the user asked to move the canvas into a new OS window. */
@@ -74,6 +77,16 @@ export async function routeCanvasMessage(message: any, deps: CanvasMessageDeps):
 			if (typeof deps.renameLibrary !== 'function') return { ok: false, error: 'library rename is unavailable' };
 			try {
 				return await deps.renameLibrary(String(message.id || ''), String(message.name || ''));
+			} catch (err) {
+				return { ok: false, error: (err as Error).message };
+			}
+		}
+
+		case 'tikzCanvas:getPreview': {
+			if (typeof deps.getPreview !== 'function') return { ok: false, error: 'preview unavailable' };
+			try {
+				const id = String(message.id || '');
+				return { ok: true, id, svg: (await deps.getPreview(id)) ?? null };
 			} catch (err) {
 				return { ok: false, error: (err as Error).message };
 			}

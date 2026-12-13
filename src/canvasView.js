@@ -4746,8 +4746,10 @@
 			updatePanelToggles();
 		});
 	});
-	// Start with Source and Library collapsed so the canvas owns the whole
-	// window on open; the « / » strip buttons bring either panel back.
+	// Safety net (§4.2): the dialog template now ships BOTH panels with the
+	// `collapsed` class already, so they never flash open→close at boot — this
+	// loop stays idempotent for any HTML path that forgets it (standalone
+	// harness, older builds). The « / » strip buttons bring either panel back.
 	['leftPanel', 'rightPanel'].forEach(function (pid) {
 		var p = document.getElementById(pid);
 		if (p) p.classList.add('collapsed');
@@ -4805,16 +4807,77 @@
 	// window.__TIKZ_INIT__ <script> never executes in the real dialog (it only
 	// works in the standalone harness). The reliable channel is to ASK the
 	// plugin for the init payload over webviewApi.postMessage.
+	// ---------- library preview streaming (§4.2) ----------
+	// First descendant with a class — works on the real DOM and the test
+	// harness's fake elements alike (querySelector is not available there).
+	function classWithin(root, cls) {
+		var kids = (root && root.children) || [];
+		for (var i = 0; i < kids.length; i++) {
+			if (kids[i].classList && kids[i].classList.contains(cls)) return kids[i];
+			var deep = classWithin(kids[i], cls);
+			if (deep) return deep;
+		}
+		return null;
+	}
+
+	// Mirror of canvasDialog.centerPreviewSvg: strip fixed width/height, keep
+	// the viewBox, letterbox into the card box. Duplicated (not imported)
+	// because this file is a standalone IIFE — keep the two in sync.
+	function centerPreviewInline(svg) {
+		return String(svg).replace(/<svg([^>]*)>/, function (whole, attrs) {
+			if (!/\bviewBox=/i.test(attrs)) return whole;
+			var a = attrs.replace(/\swidth="[^"]*"/i, '').replace(/\sheight="[^"]*"/i, '');
+			if (!/preserveAspectRatio/i.test(a)) a += ' preserveAspectRatio="xMidYMid meet"';
+			return '<svg' + a + ' width="100%" height="100%">';
+		});
+	}
+
+	var previewsRequested = false;
+	// After first paint, every built-in library card still showing the
+	// placeholder asks the plugin for its preview (compile-on-miss, disk-cached
+	// by the caller); each response swaps exactly that one card in. The canvas
+	// is fully usable while the thumbnails trickle — on a cold cache they used
+	// to ALL block setHtml (~20 s of blank dialog on Linux).
+	function fetchMissingPreviews() {
+		if (previewsRequested) return;
+		if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') return;
+		previewsRequested = true;
+		var cards = document.querySelectorAll('.lib-card');
+		var missing = 0;
+		for (var i = 0; i < cards.length; i++) {
+			var card = cards[i];
+			var id = card.getAttribute ? card.getAttribute('data-lib') : null;
+			if (!id) continue;
+			var prevBox = classWithin(card, 'lib-preview');
+			if (!prevBox || classWithin(prevBox, 'lib-noprev')) {
+				missing++;
+				(function (cardEl, libId) {
+					window.webviewApi.postMessage({ type: 'tikzCanvas:getPreview', id: libId }).then(function (res) {
+						if (!res || !res.ok || !res.svg) return; // failure keeps the placeholder
+						var box = classWithin(cardEl, 'lib-preview');
+						if (box) box.innerHTML = centerPreviewInline(res.svg);
+					}, function () { /* channel error — keep the placeholder */ });
+				})(card, id);
+			}
+		}
+		trace('previews: ' + missing + ' card(s) requested after boot');
+	}
+
+	function bootStart(init) {
+		start(init);
+		fetchMissingPreviews(); // stream library previews AFTER first paint (§4.2)
+	}
+
 	var fallbackInit = window.__TIKZ_INIT__ || DEFAULT_INIT;
 	if (window.webviewApi && typeof window.webviewApi.postMessage === 'function') {
 		window.webviewApi.postMessage({ type: 'tikzCanvas:getInit' }).then(function (payload) {
 			trace('boot: getInit OK');
-			start((payload && (payload.figures || payload.model)) ? payload : fallbackInit);
+			bootStart((payload && (payload.figures || payload.model)) ? payload : fallbackInit);
 		}, function (err) {
 			trace('boot: getInit failed: ' + err + ' — using inline fallback');
-			start(fallbackInit);
+			bootStart(fallbackInit);
 		});
 	} else {
-		start(fallbackInit);
+		bootStart(fallbackInit);
 	}
 })();

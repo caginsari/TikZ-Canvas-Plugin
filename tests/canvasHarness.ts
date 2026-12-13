@@ -210,6 +210,17 @@ const documentStub: any = {
 			})(registry['libraryWrap']);
 			return out;
 		}
+		// Generic single-class fallback (§4.2 preview streaming): walk the test
+		// body so view code querying static dialog markup (e.g. '.lib-card') can
+		// be driven here too. The two scoped selectors above keep priority.
+		const m = /^\.([\w-]+)$/.exec(sel);
+		if (m) {
+			const out: El[] = [];
+			(function walk(n: El): void {
+				n.children.forEach((c: El) => { if (c._classes && c._classes.has(m[1])) out.push(c); walk(c); });
+			})(bodyEl);
+			return out;
+		}
 		return [];
 	},
 	querySelector: () => null,
