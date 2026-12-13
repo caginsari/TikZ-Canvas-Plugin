@@ -99,12 +99,12 @@ describe('stroke-endpoint snapping (v0.8.0)', () => {
 
 		// Second free stroke, also well away from every existing end.
 		fire(toolBtn('line'), 'click', {});
-		fire(svgEl, 'pointerdown', { clientX: 450, clientY: 640 });
-		fire(svgEl, 'pointermove', { clientX: 700, clientY: 660 });
+		fire(svgEl, 'pointerdown', { clientX: 450, clientY: 680 });
+		fire(svgEl, 'pointermove', { clientX: 700, clientY: 700 });
 		const prev2 = drawPreview();
 		const active2 = prev2 ? prev2.children.filter((c: El) => c._classes && c._classes.has('snap-dot-active')) : [];
 		expect(active2.length).toBe(0);
-		fire(svgEl, 'pointerup', { clientX: 700, clientY: 660 });
+		fire(svgEl, 'pointerup', { clientX: 700, clientY: 700 });
 
 		const nodes = exportedModel().nodes;
 		const L3 = nodes[before], L4 = nodes[before + 1];
