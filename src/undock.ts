@@ -310,6 +310,50 @@ export interface UndockOpenOpts {
 }
 
 /**
+ * Probe 4 (diagnostic): can this WebContents open popup BrowserWindows at all?
+ *
+ * Joplin's dialog windows do NOT have @electron/remote enabled: the gate lives
+ * in the MAIN process (app.asar node_modules/@electron/remote/dist/src/main/
+ * server.js rejects every call from a non-enabled sender), so no renderer-side
+ * bypass exists and probes 1-3 can never succeed on a dialog window. The only
+ * remaining route to a real OS window is window.open() plus a postMessage
+ * bridge. This probe answers, on the user's machine, whether that route exists:
+ * open about:blank, inject a one-line script that posts a message back, wait up
+ * to 2s for the handshake. The result goes into the undock failure hint and
+ * debug.log; nothing else changes.
+ */
+export async function probePopupWindow(): Promise<string> {
+	try {
+		const win = (globalThis as any).window;
+		if (!win || typeof win.open !== 'function') return 'probe4: no window.open in this realm';
+		const popup = win.open('about:blank', 'tikz-popup-probe', 'width=700,height=500');
+		if (!popup || popup.closed) return 'probe4: window.open blocked (no handle)';
+		try {
+			popup.document.write(
+				'<script>window.opener&&window.opener.postMessage({__tikzProbe:"alive"},"*");<\/script>'
+			);
+			popup.document.close();
+		} catch {
+			return 'probe4: popup opened but document not writable (cross-origin)';
+		}
+		const alive = await new Promise<boolean>((resolve) => {
+			const timer = setTimeout(() => resolve(false), 2000);
+			const onMsg = (ev: MessageEvent) => {
+				if (ev.data && (ev.data as any).__tikzProbe === 'alive') { clearTimeout(timer); resolve(true); }
+			};
+			win.addEventListener('message', onMsg);
+			setTimeout(() => win.removeEventListener('message', onMsg), 2100);
+		});
+		try { popup.close(); } catch { /* best effort */ }
+		return alive
+			? 'probe4: popup window OK (window.open + postMessage route viable)'
+			: 'probe4: popup opened but handshake failed (scripts or messaging blocked)';
+	} catch (err) {
+		return `probe4 threw: ${(err as Error).message}`;
+	}
+}
+
+/**
  * Opens the canvas in a real OS window. Resolves {ok:true} once the window is
  * created and its bridge is running; {ok:false,error} when undocking is not
  * available (the caller then keeps the dialog open and explains why).
@@ -319,7 +363,9 @@ export async function openUndockedCanvas(opts: UndockOpenOpts): Promise<{ ok: bo
 	if (!remote) {
 		const why = discoveryReason() || 'unknown';
 		if (cfg && cfg.log) cfg.log(`[undock] discovery failed: ${why}`);
-		return { ok: false, error: `new windows are unavailable here (${why}) — see debug.log` };
+		const popup = await probePopupWindow();
+		if (cfg && cfg.log) cfg.log(`[undock] ${popup}`);
+		return { ok: false, error: `new windows are unavailable here (${why}; ${popup}) — see debug.log` };
 	}
 
 	let dir: string;
