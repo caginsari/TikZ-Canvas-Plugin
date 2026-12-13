@@ -34,6 +34,8 @@ export interface CanvasNode {
 	 * (any length ≥ 2). Absent = the type's fixed glyph.
 	 */
 	pts?: [number, number][];
+	/** Group membership (v0.8.0): nodes sharing an id move/select/clone together. */
+	group?: string;
 	/** Imported-SVG back-reference (phase 9). Set by the view; carried through the model comment. */
 	imageId?: string;
 	/** sha256 of the placed artwork — id-miss fallback after library re-imports. */

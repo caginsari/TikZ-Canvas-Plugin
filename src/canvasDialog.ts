@@ -403,6 +403,10 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 /* Stroke-endpoint snap markers (v0.8.0): open rings on every attachable end
    while drawing; the end currently snapped fills in. */
 .snap-dot { fill:none; stroke:#f472b6; stroke-width:1.6; pointer-events:none; }
+/* Right-click selection menu (v0.8.0): Group / Ungroup / Clone / Export. */
+.ctx-menu { position:absolute; z-index:60; background:var(--btn-bg); border:1px solid var(--btn-border); border-radius:6px; padding:4px; display:flex; flex-direction:column; gap:2px; min-width:110px; box-shadow:0 4px 14px rgba(0,0,0,.45); }
+.ctx-item { background:none; border:none; color:var(--text); font:inherit; text-align:left; padding:5px 9px; border-radius:4px; cursor:pointer; }
+.ctx-item:hover { background:var(--btn-hover, rgba(255,255,255,.08)); }
 .snap-dot.snap-dot-active { fill:#f472b6; }
 .label-input { position:absolute; border:1px solid var(--btn-border); border-radius:4px; font-size:12px; padding:2px 5px; z-index:10; background:var(--btn-bg); color:var(--text); outline:none; }
 .label-input:focus { border-color:var(--accent); }

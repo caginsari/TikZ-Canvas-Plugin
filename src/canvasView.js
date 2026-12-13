@@ -60,6 +60,7 @@
 		};
 		passStyle(m, n); // Inspector v2 style fields (phase 8a)
 		if (n.pts) m.pts = n.pts.map(function (p) { return [p[0], p[1]]; }); // stroke geometry (phase 8b)
+		if (n.group) m.group = n.group; // group membership (v0.8.0) — survives reopen like every other field
 		if (n.imageId) m.imageId = n.imageId; // imported SVG asset (phase 9)
 		// Content hash of the placed artwork (v0.3.11): lets the resolver find the
 		// item again after a library re-import assigned it a fresh id elsewhere.
@@ -2211,6 +2212,86 @@
 		render();
 	}
 
+	// ---------- groups (v0.8.0) ----------
+	// Right-click ▸ Group / Ungroup / Clone / Export. A click on any member of a
+	// group selects the WHOLE group (plain left click), so move/delete/clone act
+	// on it through the existing multi-selection machinery.
+	function groupIdsOf(n) {
+		if (!n || !n.group) return [];
+		var out = [];
+		for (var i = 0; i < model.nodes.length; i++) if (model.nodes[i].group === n.group) out.push(model.nodes[i].id);
+		return out;
+	}
+	function selectionNodeIds() {
+		var ids = selectedMulti.slice();
+		if (selected && selected.kind === 'node' && ids.indexOf(selected.id) === -1) ids.push(selected.id);
+		return ids;
+	}
+	function groupSelection() {
+		var ids = selectionNodeIds();
+		if (ids.length < 2) { stHint.textContent = 'Group needs at least two selected elements — Ctrl+click or marquee first.'; return; }
+		recordStep();
+		var gid = 'g' + Date.now().toString(36);
+		for (var i = 0; i < ids.length; i++) { var n = nodeById(ids[i]); if (n) n.group = gid; }
+		stHint.textContent = 'Grouped ' + ids.length + ' elements — click any member to select the whole group.';
+		render();
+	}
+	function ungroupSelection() {
+		var ids = selectionNodeIds();
+		recordStep();
+		var touched = 0;
+		for (var i = 0; i < ids.length; i++) { var n = nodeById(ids[i]); if (n && n.group) { delete n.group; touched++; } }
+		if (!touched) { stHint.textContent = 'Nothing in the selection is grouped.'; return; }
+		stHint.textContent = 'Ungrouped ' + touched + ' element(s).';
+		render();
+	}
+	function cloneSelectionAsGroup() {
+		var ids = selectionNodeIds();
+		if (!ids.length) return;
+		recordStep();
+		var gid = 'g' + Date.now().toString(36);
+		var idMap = {};
+		var copies = [];
+		for (var i = 0; i < ids.length; i++) {
+			var src = nodeById(ids[i]);
+			if (!src) continue;
+			var copy = JSON.parse(JSON.stringify(src));
+			copy.id = gid + '-' + i;
+			copy.group = gid;
+			idMap[src.id] = copy.id;
+			model.nodes.push(copy);
+			copies.push(copy);
+		}
+		// Edges between cloned members come along, remapped to the copies.
+		for (var e = 0; e < model.edges.length; e++) {
+			var ed = model.edges[e];
+			if (idMap[ed.from] && idMap[ed.to]) {
+				model.edges.push({ from: idMap[ed.from], to: idMap[ed.to], label: ed.label || '', dashed: !!ed.dashed });
+			}
+		}
+		selectedMulti = copies.map(function (c) { return c.id; });
+		selected = selectedMulti.length ? { kind: 'node', id: selectedMulti[0] } : null;
+		stHint.textContent = 'Cloned group (' + copies.length + ' elements).';
+		render();
+	}
+	function exportSelectionGroup() {
+		var ids = selectionNodeIds();
+		if (!ids.length || !window.webviewApi || typeof window.webviewApi.postMessage !== 'function') return;
+		var set = {};
+		for (var i = 0; i < ids.length; i++) set[ids[i]] = true;
+		var sub = {
+			nodes: model.nodes.filter(function (n) { return !!set[n.id]; }),
+			edges: model.edges.filter(function (e) { return !!set[e.from] && !!set[e.to]; }),
+		};
+		var f = figures[activeFig];
+		stHint.textContent = 'Exporting group…';
+		window.webviewApi.postMessage({ type: 'tikzCanvas:exportImage', format: 'svg', label: (f.label || 'figure') + '-group', model: sub }).then(function (r) {
+			if (r && r.ok) stHint.textContent = 'Exported  “' + r.filePath + '”';
+			else if (r && r.cancelled) stHint.textContent = 'Export cancelled — no file written.';
+			else stHint.textContent = 'Export failed: ' + ((r && r.error) || 'unknown error');
+		});
+	}
+
 	// ---------- status bar ----------
 	function renderStatus(ms) {
 		var modeLabel = tool === 'select' ? 'select' :
@@ -4150,8 +4231,41 @@
 	// With a modifier held, ctrl/cmd+click is a selection gesture — suppress the
 	// native context menu (macOS fires one for ctrl+click) so it cannot cover the
 	// canvas mid-multi-select. A plain right-click keeps its default.
+	var ctxMenu = null;
+	function closeCtxMenu() { if (ctxMenu && ctxMenu.parentNode) ctxMenu.parentNode.removeChild(ctxMenu); ctxMenu = null; }
+	function openCtxMenu(ev, ids) {
+		closeCtxMenu();
+		ctxMenu = document.createElement('div');
+		ctxMenu.id = 'ctxMenu';
+		var groupsSeen = {};
+		for (var i = 0; i < ids.length; i++) { var n = nodeById(ids[i]); if (n && n.group) groupsSeen[n.group] = true; }
+		var anyGroup = Object.keys(groupsSeen).length > 0;
+		var items = [];
+		if (ids.length >= 2) items.push({ label: 'Group', act: groupSelection });
+		if (anyGroup) items.push({ label: 'Ungroup', act: ungroupSelection });
+		if (ids.length) {
+			items.push({ label: 'Clone', act: cloneSelectionAsGroup });
+			items.push({ label: 'Export…', act: exportSelectionGroup });
+		}
+		for (var k = 0; k < items.length; k++) {
+			(function (it) {
+				var b = document.createElement('button');
+				b.className = 'ctx-item';
+				b.textContent = it.label;
+				b.addEventListener('click', function () { closeCtxMenu(); it.act(); });
+				ctxMenu.appendChild(b);
+			})(items[k]);
+		}
+		canvasWrap.appendChild(ctxMenu);
+		ctxMenu.style.left = ev.clientX + 'px';
+		ctxMenu.style.top = ev.clientY + 'px';
+	}
 	svg.addEventListener('contextmenu', function (ev) {
-		if (ev.ctrlKey || ev.metaKey) ev.preventDefault();
+		if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); return; } // trackpad pinch gesture
+		var ids = selectionNodeIds();
+		if (!ids.length) return; // nothing selected: leave the browser/default menu alone
+		ev.preventDefault();
+		openCtxMenu(ev, ids);
 	});
 	// Any press OUTSIDE an open inline editor commits it first. Blur alone is not
 	// enough: embedded webviews can swallow the focus change, which used to leave
@@ -4159,6 +4273,7 @@
 	// of the node and the box "couldn't be moved". Capture phase = this runs before
 	// any canvas handler sees the press.
 	canvasWrap.addEventListener('pointerdown', function (ev) {
+		closeCtxMenu();
 		if (!labelEditor) return;
 		var t = ev.target;
 		if (t && labelEditor.input.contains && labelEditor.input.contains(t)) return; // caret click inside the editor
@@ -4279,6 +4394,18 @@
 		// host environment this shows exactly what the OS delivered.
 		trace('node-pdown ' + id + ' btn=' + ev.button + ' ctrl=' + !!ev.ctrlKey + ' meta=' + !!ev.metaKey + ' tool=' + tool);
 		var modGest = ev.ctrlKey || ev.metaKey;
+		// v0.8.0: a PLAIN click on a grouped member selects the WHOLE group, so
+		// move/delete/clone act on it through the multi-selection machinery.
+		if (!modGest && tool === 'select' && !spaceDown) {
+			var gn = nodeById(id);
+			if (gn && gn.group) {
+				// Disjoint invariant like the ctrl+click toggle: `selected` holds
+				// the clicked member, selectedMulti the REST of the group.
+				selected = { kind: 'node', id: id };
+				selectedMulti = groupIdsOf(gn).filter(function (x) { return x !== id; });
+				render();
+			}
+		}
 		// A modifier press on a node is ALWAYS the multi-select toggle — whatever
 		// button code the OS delivered it with. macOS maps ctrl+click to a secondary
 		// click (button 2) and some touchpad/WM configs map it to middle-click
