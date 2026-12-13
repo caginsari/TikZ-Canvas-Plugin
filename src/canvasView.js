@@ -1073,13 +1073,19 @@
 	// ---------- rendering ----------
 	function renderEdges() {
 		clearEl(edgeLayer);
+		// Edges whose BOTH endpoints are in the current multi-node selection get a
+		// lighter highlight: they reference node ids, so they follow the selection
+		// on move and die with it on delete — highlighting keeps that honest for
+		// marquee and ctrl+click results alike. User edge colours paint inline and
+		// still win (same lesson as .edge.selected).
+		var selIds = selected && selected.kind === 'node' && selectionIds().length > 1 ? selectionIds() : [];
 		model.edges.forEach(function (e, idx) {
 			var a = nodeById(e.from), b = nodeById(e.to);
 			if (!a || !b) return;
 			var pa = toWorld(a.x, a.y), pb = toWorld(b.x, b.y);
 			var c1 = clipToBoundary(a, pb[0], pb[1]);
 			var c2 = clipToBoundary(b, pa[0], pa[1]);
-			var g = el('g', { 'class': 'edge' + (e.dashed ? ' edge-dashed' : '') + (selected && selected.kind === 'edge' && selected.index === idx ? ' selected' : '') });
+			var g = el('g', { 'class': 'edge' + (e.dashed ? ' edge-dashed' : '') + (selIds.length && selIds.indexOf(e.from) !== -1 && selIds.indexOf(e.to) !== -1 ? ' edge-linked' : '') + (selected && selected.kind === 'edge' && selected.index === idx ? ' selected' : '') });
 			var hit = line(c1[0], c1[1], c2[0], c2[1], { 'class': 'edge-hit' });
 			hit.addEventListener('click', function (ev) { onEdgeClick(ev, idx); });
 			hit.addEventListener('dblclick', function (ev) {
@@ -2193,7 +2199,7 @@
 	// up the button's text colour for free.
 	var IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">';
 	var TOOLS = [
-		{ id: 'select', key: 'v', icon: IC + '<path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>', label: 'Select', section: 'select', title: 'Select / move — Esc deselects' },
+		{ id: 'select', key: 'v', icon: IC + '<path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>', label: 'Select', section: 'select', title: 'Select / move — drag empty canvas to marquee-select · Esc deselects' },
 		{ id: 'equation', key: 'm', icon: IC + '<path d="M18 4H6l7 8-7 8h12"/></svg>', label: 'Equation', section: 'select', title: 'Place a LaTeX math equation — click the canvas, then type TeX between the $$ markers · the note render shows the real math' },
 		{ id: 'edge', key: 'n', icon: IC + '<path d="M10 13a5 5 0 0 0 7.54-.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>', label: 'Link', section: 'link', title: 'Solid link — drag from a source node to a target (or click both)' },
 		{ id: 'edgeDashed', key: 'b', icon: IC + '<path d="M3 12c2-3.5 4-3.5 6 0s4 3.5 6 0 4-3.5 6 0"/></svg>', label: 'eBGP', section: 'link', title: 'Dashed BGP link — drag from a source node to a target' },
@@ -3581,6 +3587,9 @@
 	var drawDrag = null;
 	// Active freehand-pen gesture (v0.4.0): { pts:[[worldPx,worldPx]…], moved }.
 	var penDrag = null;
+	// Active marquee-selection drag (v0.7.4): { sx, sy, moved, band } — screen-px
+	// anchor of the rubber band started on empty background in select mode.
+	var marquee = null;
 	// Alignment guides shown while a single node is being moved (v0.4.0):
 	// screen-space descriptors {axis:'v'|'h', …} painted by renderOverlay.
 	var snapGuides = [];
@@ -3953,6 +3962,17 @@
 			return;
 		}
 		if ((tool === 'text' || tool === 'equation') && ev.button === 0) placeTextAt(ev, tool === 'equation');
+		if (tool === 'select' && ev.button === 0 && !spaceDown) {
+			// Marquee selection (v0.7.4): a left-drag on empty background starts a
+			// rubber band. Node presses and resize/rotate handles stopPropagation
+			// before this point, so only genuine background reaches here; a press
+			// that never passes the jitter threshold stays a plain click (the svg
+			// click handler then clears the selection, exactly as before).
+			ev.preventDefault();
+			var mp = svgPoint(ev);
+			marquee = { sx: mp[0], sy: mp[1], moved: false, band: null };
+			capturePointer(ev);
+		}
 	});
 	// Background double-click → fit (the Fit tooltip promises this; manual
 	// detection, same reason as the node double-click above).
@@ -4062,6 +4082,49 @@
 			selectedMulti.splice(0, 1);
 		}
 		trace('multi-toggle ' + id + ' -> sel=' + (selected ? selected.id : '-') + ' multi=[' + selectedMulti.join(',') + ']');
+	}
+
+	// Screen-space axis-aligned box of a node: project its four extent corners
+	// through nodeLocalToScreen (scale + rotation included — the same projection
+	// the selection overlay uses), then take min/max. Marquee containment tests
+	// against this, so a node joins the selection only when its whole visual
+	// box lies inside the band.
+	function nodeScreenAABB(n) {
+		var d = nodeExtents(n);
+		var corners = [[-d.rx, -d.ry], [d.rx, -d.ry], [d.rx, d.ry], [-d.rx, d.ry]];
+		var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+		for (var i = 0; i < corners.length; i++) {
+			var p = nodeLocalToScreen(n, corners[i][0], corners[i][1]);
+			if (p[0] < minX) minX = p[0];
+			if (p[0] > maxX) maxX = p[0];
+			if (p[1] < minY) minY = p[1];
+			if (p[1] > maxY) maxY = p[1];
+		}
+		return [minX, minY, maxX, maxY];
+	}
+
+	// Marquee commit: every node whose screen AABB lies fully inside the band
+	// becomes the selection — first in model order is primary, the rest members.
+	// Edges need no explicit selection: they reference node ids, so moving or
+	// deleting the selection carries them along automatically (renderEdges()
+	// highlights exactly those).
+	function commitMarquee(x0, y0, x1, y1) {
+		var mx0 = Math.min(x0, x1), mx1 = Math.max(x0, x1);
+		var my0 = Math.min(y0, y1), my1 = Math.max(y0, y1);
+		var hits = [];
+		for (var i = 0; i < model.nodes.length; i++) {
+			var b = nodeScreenAABB(model.nodes[i]);
+			if (b[0] >= mx0 && b[2] <= mx1 && b[1] >= my0 && b[3] <= my1) hits.push(model.nodes[i].id);
+		}
+		trace('marquee commit: ' + hits.length + ' node(s) fully inside');
+		if (!hits.length) {
+			selected = null; selectedMulti = [];
+			stHint.textContent = 'Marquee selection — no element fully inside the band';
+			return;
+		}
+		selected = { kind: 'node', id: hits[0] };
+		selectedMulti = hits.slice(1);
+		stHint.textContent = 'Marquee selected ' + hits.length + ' node(s) — drag to move · Del removes them and their edges';
 	}
 
 	function onNodePointerDown(ev, id) {
@@ -4257,6 +4320,24 @@
 			drawConnectPreview();
 			return;
 		}
+		if (marquee) {
+			var mq = svgPoint(ev);
+			if (!marquee.moved) {
+				var jmq = Math.sqrt(Math.pow(mq[0] - marquee.sx, 2) + Math.pow(mq[1] - marquee.sy, 2));
+				if (jmq < 4) return; // click jitter, not a drag
+				marquee.moved = true;
+			}
+			if (!marquee.band) {
+				marquee.band = el('rect', { 'class': 'marquee-band' });
+				overlayLayer.appendChild(marquee.band);
+			}
+			var bnd = marquee.band;
+			bnd.setAttribute('x', String(Math.min(mq[0], marquee.sx)));
+			bnd.setAttribute('y', String(Math.min(mq[1], marquee.sy)));
+			bnd.setAttribute('width', String(Math.abs(mq[0] - marquee.sx)));
+			bnd.setAttribute('height', String(Math.abs(mq[1] - marquee.sy)));
+			return;
+		}
 		if (!dragOp) return;
 		var n = nodeById(dragOp.id);
 		if (!n) { dragOp = null; return; }
@@ -4301,6 +4382,16 @@
 			if (panning.moved) suppressClick = true;
 			panning = null;
 			svg.classList.remove('panning');
+		}
+		if (marquee) {
+			var mqDone = marquee;
+			marquee = null;
+			if (!mqDone.moved) return; // plain click — the svg click handler clears the selection as before
+			suppressClick = true; // the click after pointerup must not wipe the new selection
+			var upq = svgPoint(ev);
+			commitMarquee(mqDone.sx, mqDone.sy, upq[0], upq[1]);
+			render(); // full rebuild: sel boxes for primary + members, linked-edge highlight
+			return;
 		}
 		if (penDrag) {
 			var pdone = penDrag;
@@ -4389,6 +4480,9 @@
 
 	document.addEventListener('keydown', function (ev) {
 		if (ev.key === 'Escape') {
+			// An in-progress marquee band is cancelled first — it owns the pointer,
+			// and Esc must never leave a half-drawn band stuck on the canvas.
+			if (marquee) { marquee = null; render(); return; }
 			// Overlays take Escape before the canvas gestures.
 			if (closeOpenMenu()) return;
 			if (closeHelp()) return;

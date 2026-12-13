@@ -332,6 +332,11 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .edge-line { stroke:#e8eaed; stroke-width:1.6; fill:none; pointer-events:none; }
 .edge-hit { stroke:transparent; stroke-width:10; fill:none; cursor:pointer; }
 .edge-dashed .edge-line { stroke-dasharray:6 4; }
+/* Both endpoints in the current node selection → the edge follows it on
+   move/delete, so show it as part of the selection (user colours paint
+   inline and still win). Listed BEFORE .edge.selected so an explicitly
+   selected edge keeps its orange highlight. */
+.edge.edge-linked .edge-line { stroke:var(--accent); stroke-width:2; }
 .edge.selected .edge-line { stroke:#e67e22; stroke-width:2.4; }
 .edge-label { fill:#9aa0a6; font-size:9px; pointer-events:none; text-anchor:middle; }
 .node .glyph-fg, .node .glyph-fg-thin, .node .glyph-dot, .node .glyph-thin { stroke:#333; }
@@ -379,6 +384,9 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .node.selected .glyph-body { stroke:#e67e22; stroke-width:2.4; }
 .node.edge-source .glyph-body { stroke:#27ae60; stroke-width:2.2; }
 .sel-box { fill:none; stroke:var(--accent); stroke-width:1.2; stroke-dasharray:4 3; pointer-events:none; }
+/* Rubber band of the marquee selection (v0.7.4) — screen-space rect on the
+   overlay layer, live-updated during the drag. */
+.marquee-band { fill:rgba(122,162,255,0.10); stroke:var(--accent); stroke-width:1; stroke-dasharray:4 3; pointer-events:none; }
 .sel-handle { fill:#fff; stroke:var(--accent); stroke-width:1.2; }
 .sel-rot-line { stroke:var(--accent); stroke-width:1; pointer-events:none; }
 .sel-rot { fill:#fff; stroke:var(--accent); stroke-width:1.2; cursor:grab; }
