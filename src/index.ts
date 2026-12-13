@@ -21,7 +21,7 @@ import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRende
 import { openTikzCanvas, produceEditsForUndock, FigureExportResult } from './canvasDialog';
 import { initUndock } from './undock';
 import { loadSvgsLibrary, importSvgs, renameLibrary, SvgsLibrary } from './svgLibrary';
-import { LibraryItem, CanvasModel, CANVAS_LIBRARY, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, downgradeImageNode, upgradeImageNode, cropSvgViewBox } from './tikzGen';
+import { LibraryItem, CanvasModel, CANVAS_LIBRARY, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, downgradeImageNode, upgradeImageNode, cropSvgViewBox, inlineSvgCss } from './tikzGen';
 import { convertPdfToPng, svgToPng, toolBin } from './SvgConverter';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -590,7 +590,9 @@ async function stageImageAssets(
 				// contains ONLY the artwork, its aspect matches imageCarrierMm, and
 				// \includegraphics fills the carrier exactly — edge tips touch the glyph
 				// instead of stopping at the icon's internal transparent padding.
-				const rasterSrc = cropSvgViewBox(src, n.imgInk);
+				// Inline <style> CSS classes first: MuPDF ignores them and would
+				// rasterise class-coloured library icons pure black (v0.8.0 fix).
+				const rasterSrc = inlineSvgCss(cropSvgViewBox(src, n.imgInk));
 				await svgToPng(toolBin(binDir, 'mutool'), rasterSrc, outPng, { timeoutMs: 15_000, dpi: 300 });
 				files.push({ name: imagePngName(n.id), data: fs.readFileSync(outPng) });
 			} catch (err) {

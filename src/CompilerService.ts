@@ -14,6 +14,7 @@ import * as os from 'os';
 import { spawn } from 'child_process';
 import { convertPdfToSvg, ConvertError, toolBin, unrefTimer } from './SvgConverter';
 import { parseTectonicLog, toUserLine } from './logParser';
+import { CANVAS_MODEL_PREFIX } from './tikzGen';
 
 export class CompileError extends Error {
 	constructor(
@@ -93,6 +94,14 @@ export function buildWrapper(source: string, settings: RenderSettings): { tex: s
 		// \includegraphics (phase 9b). Unused packages cost nothing at compile.
 		'\\usepackage{graphicx}',
 	];
+	// Canvas-generated diagrams get a sans-serif document font: the canvas view
+	// draws labels in the UI sans face, while LaTeX's default (Latin Modern
+	// Roman) read as "looks different" next to it (user report 2026-12-13).
+	// Gated on the embedded model comment so hand-written TikZ blocks keep the
+	// document default they were written against.
+	if (source.includes(CANVAS_MODEL_PREFIX)) {
+		header.push('\\usepackage{lmodern}', '\\renewcommand{\\familydefault}{\\sfdefault}');
+	}
 	for (const pkg of settings.extraPackages) {
 		const trimmed = pkg.trim();
 		if (trimmed) header.push(trimmed.startsWith('\\') ? trimmed : `\\usepackage{${trimmed}}`);

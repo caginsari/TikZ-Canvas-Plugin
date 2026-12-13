@@ -93,3 +93,60 @@ antidepressant per profile — irrelevant here, noted only so future chats don't
 (canvas UI: draw tools, panels, inspector hooks), `tests/*.test.ts` (incl.
 `canvasDrawOffset.test.ts`, `canvasStartupUi.test.ts` — keep rect-nonzero geometry in
 harnesses; a zero rect hides coordinate bugs), `assets/logo.svg`, `publish/` (build output).
+
+
+## 7. Deferred: real-OS-window fullscreen / undock (user note, 2026-12-13)
+
+User deliberately parked this and may come back to it later. In-dialog fullscreen
+(F11 / File ▸ Full screen canvas) stays as-is for now. The `@electron/remote` route is
+confirmed dead in this build (see the probe log in §2), so if we resume: re-run probe 4, then
+try option B (`window.open` + postMessage bridge) or accept option C. Do not re-open this
+topic during unrelated work.
+
+## 8. RESOLVED (diagnosis 2026-12-13): rendered output black & white — root cause found
+
+User exported `TikZrender20261213213924.svg` (debug.log: written by `renderNote` at that exact
+timestamp) from a coloured diagram. Verified end-to-end with the bundled toolchain
+(tectonic 0.17 + mutool 1.28, linux-x64):
+
+* **tikzGen is NOT the bug.** A model with fillColor/strokeColor/textColor/edge.color/background
+generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compiled PDF keeps them;
+  `mutool draw -F svg` emits coloured strokes/fills and **vector** glyph paths (`#font_4_*` are
+  `<path>` outlines — the earlier "bitmap Type-3 glyphs" reading was wrong; the `<mask>`+PNG
+  pairs in the user's file belong to the ICONS, not the text).
+* **The bug is icon rasterisation.** The user's diagram is 12 `image` nodes (Fortinet library
+  icons). Those SVGs carry their colours as CSS classes inside `<style>` blocks
+  (`.cls-2{fill:#d9291c}`). Browsers (the canvas) apply them; **MuPDF's SVG parser ignores
+  class rules in `<style>`**, so `svgToPng` produced pure-black bitmaps — verified: the red
+  Fortinet flame rasterises to 100% `(0,0,0)` pixels with the bundled mutool. Hence "coloured
+  on canvas, B&W everywhere rendered/exported".
+* **Fix:** inline CSS class rules into `style="…"` attributes before rasterising
+  (`inlineSvgCss()` in tikzGen.ts, applied in `stageImageAssets` — the single hook shared by
+  renderNote and exportFigure). Covered by tests/svgInlineCss.test.ts.
+* **Parity nit:** canvas labels are UI sans; LaTeX default is serif. buildWrapper now pins
+  `\renewcommand{\familydefault}{\sfdefault}` (+ lmodern) for canvas-generated blocks only
+  (gated on the model comment), leaving hand-written TikZ untouched.
+
+## 9. v0.8.0 todo list (work order; tick as done)
+
+1. [x] §4.1 marquee selection (commit efffc1a)
+2. [x] §4.2 Linux load fixes (commit 51e7b56)
+3. [ ] **Render colour fix** (§8): `inlineSvgCss` + font pinning + tests
+4. [ ] **PDF export**: exportFigure gains a `pdf` format — the compile already produces
+   main.pdf; copy it to `tikz-<slug>.pdf` (vector, crisp text) alongside svg/png.
+5. [ ] **§4.3 edge inspector**: arrowheads on BOTH ends + line style (solid/dashed/dash-dot)
+   via SVG `stroke-dasharray` in preview and TikZ dash patterns on export; inspector tab UI.
+6. [ ] **§4.5 line-tool dropdown** with selectable line types; REMOVE the redundant
+   "dashed bgp link" / "solid link" toolbar buttons.
+7. [ ] **Snapping line ends**: while drawing a line/curve/arrow, mark snap candidates
+   (node anchors + existing stroke endpoints); pointer within threshold snaps the moving end
+   exactly onto the candidate (start or end of an existing stroke).
+8. [ ] **Grouping**: multi-select → right-click ▸ Group; group moves/deletes as one; single
+   left click on a member selects the WHOLE group; right-click menu on a group/selection:
+   clone, export (group only), ungroup.
+9. [ ] **Insert images** (png/svg/jpg): Insert ▸ Add image (file picker) AND clipboard paste;
+   stored like library items (dataDir, hash-keyed) so lines/arrows can connect to them —
+   image nodes already participate in the connection system.
+10. [ ] §4.6 design pass — DEFERRED: needs user approval loop on mockups before shipping.
+11. Release: bump package.json + src/manifest.json to 0.8.0, write v0.8.0.md notes, tag,
+    push branch+tags, watch the release pipeline (build matrix → .jpl assets → GitHub Release).

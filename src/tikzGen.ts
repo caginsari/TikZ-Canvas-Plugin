@@ -732,6 +732,75 @@ export function cropSvgViewBox(src: string, ink?: { l: number; t: number; r: num
 }
 
 /**
+ * Inline CSS class/element rules from `<style>` blocks into `style="…"`
+ * attributes (v0.8.0 render-colour fix).
+ *
+ * Why: library SVGs (Fortinet & co.) carry their colours as CSS classes inside
+ * `<style>` blocks — `.cls-2{fill:#d9291c}`. Browsers apply them (the canvas
+ * shows coloured icons), but MuPDF's SVG parser IGNORES class rules in
+ * `<style>`, so `svgToPng` rasterised every icon pure black: "coloured on the
+ * canvas, B&W in every render/export" (user report 2026-12-13, verified with
+ * the bundled mutool: the red flame icon came out 100% (0,0,0)).
+ *
+ * Scope is deliberately pragmatic — machine-generated icon SVGs only:
+ * simple selectors (`.cls`, `tag`, `#id`), grouped selector lists,
+ * declarations copied verbatim. At-rules (@media…), pseudo/child/attribute
+ * selectors are skipped rather than mis-applied. Existing inline `style`
+ * wins over inlined rules (CSS cascade: inline beats stylesheet). Elements
+ * without a matching rule and documents without `<style>` pass through
+ * byte-identical.
+ */
+export function inlineSvgCss(src: string): string {
+	if (!src || !/<style[\s>]/i.test(src)) return src;
+	// 1. Collect rules in document order from every <style> block.
+	const rules: Array<{ sel: string; decl: string }> = [];
+	const withoutStyles = src.replace(/<style[^>]*>([\s\S]*?)<\/style>/gi, (_m, css: string) => {
+		for (const rm of String(css).replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+			const decl = rm[2].trim();
+			if (decl) rules.push({ sel: rm[1], decl });
+		}
+		return '';
+	});
+	if (!rules.length) return withoutStyles;
+	// 2. Match each element against the rules and merge into its style attr.
+	return withoutStyles.replace(
+		/<([a-zA-Z][\w:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g,
+		(tagFull: string, tagName: string, attrs: string, selfClose: string) => {
+			if (tagName === 'style') return tagFull;
+			const clsM = /\sclass\s*=\s*"([^"]*)"|\sclass\s*=\s*'([^']*)'/.exec(attrs);
+			const idM = /\sid\s*=\s*"([^"]*)"|\sid\s*=\s*'([^']*)'/.exec(attrs);
+			const classes = (clsM ? (clsM[1] ?? clsM[2]) || '' : '').split(/\s+/).filter(Boolean);
+			const id = idM ? (idM[1] ?? idM[2]) || '' : '';
+			let merged = '';
+			for (const rule of rules) {
+				// A grouped selector list counts once per rule, not once per match.
+				let hit = false;
+				for (const rawSel of rule.sel.split(',')) {
+					const sel = rawSel.trim();
+					// Only simple selectors are supported; anything else (pseudo,
+					// child/attribute, at-rules…) is skipped rather than mis-applied.
+					if (/^\.[\w-]+$/.test(sel)) hit = classes.includes(sel.slice(1));
+					else if (/^#[\w-]+$/.test(sel)) hit = id === sel.slice(1);
+					else if (/^[a-zA-Z][\w-]*$/.test(sel)) hit = tagName.toLowerCase() === sel.toLowerCase();
+					if (hit) break;
+				}
+				if (hit) merged += (merged ? ';' : '') + rule.decl;
+			}
+			if (!merged) return tagFull;
+			const inlineM = /\sstyle\s*=\s*"([^"]*)"|\sstyle\s*=\s*'([^']*)'/.exec(attrs);
+			// Cascade: inlined rules first, the element's own inline style last
+			// (inline beats stylesheet), so pre-existing styles win.
+			const finalStyle = inlineM ? `${merged};${(inlineM[1] ?? inlineM[2]) || ''}` : merged;
+			// Rebuild: drop any existing style attr (its content is already merged
+			// in, last so the cascade keeps it winning), append the merged one.
+			const outAttrs = attrs.replace(/\sstyle\s*=\s*("[^"]*"|'[^']*')/, '');
+			const q = finalStyle.includes('"') ? "'" : '"';
+			return `<${tagName}${outAttrs} style=${q}${finalStyle}${q}${selfClose}>`;
+		},
+	);
+}
+
+/**
  * Imported-SVG icon, embedded (phase 9b). The render pipeline rasterizes the
  * library SVG to a transparent PNG (mutool, 300 dpi) and stages it in the
  * compile dir; \includegraphics letterboxes it into exactly the same carrier
