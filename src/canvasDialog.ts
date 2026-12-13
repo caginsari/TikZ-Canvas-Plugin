@@ -332,6 +332,7 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .edge-line { stroke:#e8eaed; stroke-width:1.6; fill:none; pointer-events:none; }
 .edge-hit { stroke:transparent; stroke-width:10; fill:none; cursor:pointer; }
 .edge-dashed .edge-line { stroke-dasharray:6 4; }
+.edge-dashdot .edge-line { stroke-dasharray:9 3 2 3; }
 /* Both endpoints in the current node selection → the edge follows it on
    move/delete, so show it as part of the selection (user colours paint
    inline and still win). Listed BEFORE .edge.selected so an explicitly
@@ -568,6 +569,8 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
     <span class="color-btn" title="Fill color of the selected shape — any colour"><input type="color" id="fillColorInput" class="swatch-input" value="#2f6fed"></span>
     <span class="color-btn" title="Stroke color of the selected shape — any colour"><input type="color" id="strokeColorInput" class="swatch-input" value="#f0b429"></span>
     <span class="dd" title="Stroke width of the selected shape"><select id="strokeWidthDd" style="max-width:70px"><option value="">Default</option><option value="1">1 pt</option><option value="2">2 pt</option><option value="3">3 pt</option><option value="4">4 pt</option></select></span>
+    <span class="dd" title="Stroke pattern of the selected link — solid, dashed or dash-dot (exports as TikZ dashed / dash dot)"><select id="edgeStyleDd" style="max-width:104px" disabled><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dashdot">Dash-dot</option></select></span>
+    <span class="dd" title="Arrowheads of the selected link — none, one at the target end, or both ends (exports as TikZ -> / <->)"><select id="edgeArrowDd" style="max-width:96px" disabled><option value="none">No arrows</option><option value="end">Arrow →</option><option value="both">↔ Both ends</option></select></span>
     <span class="sep"></span>
     <button id="alignLeftBtn" class="tbtn icon-only" title="Align the selected element to the left edge of the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3v10M5 4h9M5 8h6M5 12h8"/></svg></button>
     <button id="alignCenterHBtn" class="tbtn icon-only" title="Center the selected element horizontally on the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3v10M2 4h12M4 8h8M3 12h10"/></svg></button>

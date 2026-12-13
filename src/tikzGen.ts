@@ -92,10 +92,31 @@ export interface CanvasEdge {
 	to: string;
 	label?: string;
 	dashed?: boolean;
+	/**
+	 * Stroke pattern (v0.8.0): solid | dashed | dash-dot. Supersedes `dashed`
+	 * (kept for round-trip with older builds); absent = derived from it.
+	 */
+	lineStyle?: 'solid' | 'dashed' | 'dashdot';
+	/**
+	 * Arrowheads (v0.8.0): none | end | both — `end` is the `to` node, `both`
+	 * adds the `from` one. Absent = none (the historical link look).
+	 */
+	arrow?: 'none' | 'end' | 'both';
 	/** Stroke colour (CSS hex) — the link's \draw option. */
 	color?: string;
 	/** Stroke width in pt — overrides `link/.style={thick}`. */
 	width?: number;
+}
+
+/** Effective stroke pattern of an edge, with the legacy `dashed` fallback. */
+export function edgeLineStyle(e: CanvasEdge): 'solid' | 'dashed' | 'dashdot' {
+	if (e.lineStyle === 'solid' || e.lineStyle === 'dashed' || e.lineStyle === 'dashdot') return e.lineStyle;
+	return e.dashed ? 'dashed' : 'solid';
+}
+
+/** Effective arrowhead mode of an edge (absent = none, historical look). */
+export function edgeArrow(e: CanvasEdge): 'none' | 'end' | 'both' {
+	return e.arrow === 'end' || e.arrow === 'both' ? e.arrow : 'none';
 }
 
 export interface CanvasModel {
@@ -931,7 +952,16 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 	}
 
 	for (const edge of model.edges) {
-		let style = edge.dashed ? 'link, dashed' : 'link';
+		let style = 'link';
+		// Stroke pattern: TikZ's own dash patterns mirror the canvas preview
+		// (stroke-dasharray 6 4 ↔ dashed, 9 3 2 3 ↔ dash dot).
+		const ls = edgeLineStyle(edge);
+		if (ls === 'dashed') style += ', dashed';
+		else if (ls === 'dashdot') style += ', dash dot';
+		// Arrowheads: `end` = ->, `both` = <->; none keeps the plain link look.
+		const ar = edgeArrow(edge);
+		if (ar === 'end') style += ', ->';
+		else if (ar === 'both') style += ', <->';
 		if (HEX_RE.test(edge.color || '')) style += `, draw=${customColorName(edge.color!)}`;
 		if (edge.width !== undefined) style += `, line width=${round2(edge.width)}pt`;
 		const labelPart = edge.label
@@ -1042,8 +1072,6 @@ export const CANVAS_LIBRARY: LibraryItem[] = [
 	{ id: 'modem', label: 'Modem', category: 'network', kind: 'node', preview: iconPreview('modem', 'MDM1') },
 	{ id: 'vpn', label: 'VPN', category: 'network', kind: 'node', preview: iconPreview('vpn', 'VPN1') },
 	{ id: 'monitor', label: 'Monitor', category: 'network', kind: 'node', preview: iconPreview('monitor', 'MON1') },
-	{ id: 'link', label: 'Link', category: 'network', kind: 'edge', dashed: false, preview: '\\draw[link] (0,0) -- (2,0);' },
-	{ id: 'bgp', label: 'BGP', category: 'network', kind: 'edge', dashed: true, preview: '\\draw[link, dashed] (0,0) -- (2,0) node[midway, above, font=\\scriptsize] {eBGP};' },
 	{ id: 'rect', label: 'Rectangle', category: 'basic', kind: 'node', preview: '\\node[brect] (x) at (0,0) {};' },
 	{ id: 'circle', label: 'Circle', category: 'basic', kind: 'node', preview: '\\node[bcirc] (x) at (0,0) {};' },
 	{ id: 'diamond', label: 'Diamond', category: 'basic', kind: 'node', preview: '\\node[bdiamond] (x) at (0,0) {};' },

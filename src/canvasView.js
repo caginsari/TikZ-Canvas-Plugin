@@ -95,7 +95,18 @@
 			hadModel: !!hadModel,
 			model: {
 				nodes: ((m && m.nodes) || []).map(mapNode),
-				edges: ((m && m.edges) || []).map(function (e) { return { from: e.from, to: e.to, label: e.label || '', dashed: !!e.dashed }; }),
+				// Keep EVERY edge field across a reopen — this mapping used to keep
+				// only {from,to,label,dashed}, silently dropping user stroke colours,
+				// widths and (v0.8.0) line styles/arrowheads whenever a note was
+				// reopened: the canvas forgot what Apply had written.
+				edges: ((m && m.edges) || []).map(function (e) {
+					var out = { from: e.from, to: e.to, label: e.label || '', dashed: !!e.dashed };
+					if (e.lineStyle === 'solid' || e.lineStyle === 'dashed' || e.lineStyle === 'dashdot') out.lineStyle = e.lineStyle;
+					if (e.arrow === 'end' || e.arrow === 'both') out.arrow = e.arrow;
+					if (typeof e.color === 'string' && e.color) out.color = e.color;
+					if (typeof e.width === 'number') out.width = e.width;
+					return out;
+				}),
 			},
 			history: canvasHistory.createHistory(200),
 			panX: 0, panY: 0, zoom: 1, selected: null,
@@ -516,7 +527,11 @@
 		document.body.appendChild(form);
 	}
 
-	var tool = 'select'; // select | edge | edgeDashed | line | arrow | curve | text | delete
+	var tool = 'select'; // select | edge | line | arrow | curve | text | delete
+	// Stroke pattern for NEW links (v0.8.0 §4.5): the Link tool's dropdown.
+	// Replaces the old separate eBGP/dashed-link buttons — one connector, a
+	// style selector next to it, and per-edge overrides in the format row.
+	var newEdgeStyle = 'solid';
 	var edgeSource = null;
 	var selected = null; // {kind:'node'|'edge', id|index}
 	var labelCounter = 1;
@@ -548,10 +563,12 @@
 		var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx * dx + dy * dy) || 1;
 		var ux = dx / len, uy = dy / len;
 		var bx = x2 - ux * L, by = y2 - uy * L;
-		g.appendChild(el('polygon', {
+		var p = el('polygon', {
 			points: x2 + ',' + y2 + ' ' + (bx - uy * W) + ',' + (by + ux * W) + ' ' + (bx + uy * W) + ',' + (by - ux * W),
 			'class': cls,
-		}));
+		});
+		g.appendChild(p);
+		return p; // callers may recolour it inline (edge arrows follow e.color)
 	}
 
 	function arrowLine(g, x1, y1, x2, y2, bothEnds) {
@@ -1085,7 +1102,8 @@
 			var pa = toWorld(a.x, a.y), pb = toWorld(b.x, b.y);
 			var c1 = clipToBoundary(a, pb[0], pb[1]);
 			var c2 = clipToBoundary(b, pa[0], pa[1]);
-			var g = el('g', { 'class': 'edge' + (e.dashed ? ' edge-dashed' : '') + (selIds.length && selIds.indexOf(e.from) !== -1 && selIds.indexOf(e.to) !== -1 ? ' edge-linked' : '') + (selected && selected.kind === 'edge' && selected.index === idx ? ' selected' : '') });
+			var ls = tikzGen.edgeLineStyle(e);
+			var g = el('g', { 'class': 'edge' + (ls === 'dashed' ? ' edge-dashed' : ls === 'dashdot' ? ' edge-dashdot' : '') + (selIds.length && selIds.indexOf(e.from) !== -1 && selIds.indexOf(e.to) !== -1 ? ' edge-linked' : '') + (selected && selected.kind === 'edge' && selected.index === idx ? ' selected' : '') });
 			var hit = line(c1[0], c1[1], c2[0], c2[1], { 'class': 'edge-hit' });
 			hit.addEventListener('click', function (ev) { onEdgeClick(ev, idx); });
 			hit.addEventListener('dblclick', function (ev) {
@@ -1101,6 +1119,17 @@
 			if (e.color) fgL.style.stroke = e.color;
 			if (e.width !== undefined) fgL.style.strokeWidth = String(e.width);
 			g.appendChild(fgL);
+			// Arrowheads (v0.8.0): explicit polygons like the glyph arrows — SVG
+			// markers would scale with stroke width × zoom and drift from the tips.
+			var arMode = tikzGen.edgeArrow(e);
+			if (arMode !== 'none') {
+				var headEnd = arrowHead(g, c2[0], c2[1], c1[0], c1[1], 'glyph-arrowhead', 7, 3.5);
+				if (e.color && headEnd) headEnd.style.fill = e.color;
+				if (arMode === 'both') {
+					var headStart = arrowHead(g, c1[0], c1[1], c2[0], c2[1], 'glyph-arrowhead', 7, 3.5);
+					if (e.color && headStart) headStart.style.fill = e.color;
+				}
+			}
 			if (e.label) {
 				var t = el('text', { x: (c1[0] + c2[0]) / 2, y: (c1[1] + c2[1]) / 2 - 6, 'class': 'edge-label' });
 				t.textContent = e.label;
@@ -2185,7 +2214,7 @@
 	// ---------- status bar ----------
 	function renderStatus(ms) {
 		var modeLabel = tool === 'select' ? 'select' :
-			tool === 'edge' ? 'link' : tool === 'edgeDashed' ? 'ebgp' :
+			tool === 'edge' ? 'link' :
 			isDrawTool(tool) ? 'draw:' + tool : tool;
 		stMode.textContent = 'Mode: ' + modeLabel;
 		stSel.textContent = 'Sel: ' + (selected ? (selectedMulti.length + (selected.kind === 'node' ? 1 : 0)) : 0);
@@ -2207,8 +2236,7 @@
 	var TOOLS = [
 		{ id: 'select', key: 'v', icon: IC + '<path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>', label: 'Select', section: 'select', title: 'Select / move — drag empty canvas to marquee-select · Esc deselects' },
 		{ id: 'equation', key: 'm', icon: IC + '<path d="M18 4H6l7 8-7 8h12"/></svg>', label: 'Equation', section: 'select', title: 'Place a LaTeX math equation — click the canvas, then type TeX between the $$ markers · the note render shows the real math' },
-		{ id: 'edge', key: 'n', icon: IC + '<path d="M10 13a5 5 0 0 0 7.54-.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>', label: 'Link', section: 'link', title: 'Solid link — drag from a source node to a target (or click both)' },
-		{ id: 'edgeDashed', key: 'b', icon: IC + '<path d="M3 12c2-3.5 4-3.5 6 0s4 3.5 6 0 4-3.5 6 0"/></svg>', label: 'eBGP', section: 'link', title: 'Dashed BGP link — drag from a source node to a target' },
+		{ id: 'edge', key: 'n', icon: IC + '<path d="M10 13a5 5 0 0 0 7.54-.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>', label: 'Link', section: 'link', title: 'Connect two nodes — drag from a source to a target (or click both) · stroke pattern follows the dropdown next to this tool' },
 		{ id: 'line', key: 'l', icon: IC + '<path d="M5 19L19 5"/></svg>', label: 'Line', section: 'draw', title: 'Draw a straight line — drag on the canvas, release commits · endpoints snap to nodes' },
 		{ id: 'arrow', key: 'a', icon: IC + '<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>', label: 'Arrow', section: 'draw', title: 'Draw an arrow — drag from tail to head · endpoints snap to nodes' },
 		{ id: 'curve', key: 'c', icon: IC + '<path d="M4 18Q12 4 20 18"/></svg>', label: 'Curve', section: 'draw', title: 'Draw a Bézier curve — drag from start to end · Shift flips the bend · after drawing, drag its handles to shape it freely' },
@@ -2218,7 +2246,7 @@
 	];
 	// Single-key tool activation (v0.3.10): lowercase key → tool id. Only plain
 	// keys qualify — Ctrl/Cmd/Alt combos keep their existing meanings.
-	var TOOL_KEYS = { v: 'select', m: 'equation', n: 'edge', b: 'edgeDashed', l: 'line', a: 'arrow', c: 'curve', p: 'pen', t: 'text', x: 'delete' };
+	var TOOL_KEYS = { v: 'select', m: 'equation', n: 'edge', l: 'line', a: 'arrow', c: 'curve', p: 'pen', t: 'text', x: 'delete' };
 
 	function buildToolbar() {
 		var tb = document.getElementById('toolButtons');
@@ -2246,6 +2274,26 @@
 			b.appendChild(icWrap);
 			b.appendChild(lbSpan);
 			tb.appendChild(b);
+			// §4.5: the stroke-pattern dropdown rides next to the Link tool —
+			// one connector button, three patterns (the old eBGP button is gone).
+			if (t.id === 'edge' && !document.getElementById('linkStyleSel')) {
+				var sel = document.createElement('select');
+				sel.id = 'linkStyleSel';
+				sel.title = 'Stroke pattern for new links — solid, dashed or dash-dot (per-edge override: select the link)';
+				sel.style.maxWidth = '104px';
+				[['solid', 'Solid'], ['dashed', 'Dashed'], ['dashdot', 'Dash-dot']].forEach(function (o) {
+					var opt = document.createElement('option');
+					opt.value = o[0];
+					opt.textContent = o[1];
+					sel.appendChild(opt);
+				});
+				sel.value = newEdgeStyle;
+				sel.addEventListener('change', function () {
+					newEdgeStyle = sel.value === 'dashed' || sel.value === 'dashdot' ? sel.value : 'solid';
+					stHint.textContent = 'New links will be ' + (newEdgeStyle === 'dashdot' ? 'dash-dot' : newEdgeStyle) + '.';
+				});
+				tb.appendChild(sel);
+			}
 		});
 	}
 
@@ -2972,10 +3020,19 @@
 	var fillColorInput = document.getElementById('fillColorInput');
 	var strokeColorInput = document.getElementById('strokeColorInput');
 	var strokeWidthDdEl = document.getElementById('strokeWidthDd');
+	var edgeStyleDd = document.getElementById('edgeStyleDd');
+	var edgeArrowDd = document.getElementById('edgeArrowDd');
 	var bgColorInput = document.getElementById('bgColorInput');
 	function selectedEdge() {
 		if (!selected || selected.kind !== 'edge') return null;
 		return model.edges[selected.index] || null;
+	}
+	// Canonical edge shape for a stroke pattern: solid leaves the legacy fields
+	// untouched, dashed uses the historical flag, dash-dot needs lineStyle.
+	function makeEdge(from, to, ls) {
+		var e = { from: from, to: to, label: '', dashed: ls === 'dashed' };
+		if (ls === 'dashdot') e.lineStyle = 'dashdot';
+		return e;
 	}
 	function applyRowStyle(key, v) {
 		var n = selectedStyleNode();
@@ -3015,6 +3072,27 @@
 		}
 		stHint.textContent = 'Select an element first — stroke width applies to the selection.'; syncFormatRow();
 	}
+
+	// §4.3 edge inspector: stroke pattern + arrowheads of the SELECTED link.
+	// Same apply-record-render shape as the row controls above.
+	function applyEdgeLineStyle(v) {
+		var e = selectedEdge();
+		if (!e) { stHint.textContent = 'Select a link first — line style applies to links.'; syncFormatRow(); return; }
+		recordStep();
+		// Canonical shape per pattern: solid = no fields, dashed = legacy flag,
+		// dash-dot = lineStyle. Keeps models (and test snapshots) minimal.
+		if (v === 'solid') { delete e.lineStyle; e.dashed = false; }
+		else if (v === 'dashed') { delete e.lineStyle; e.dashed = true; }
+		else { e.lineStyle = 'dashdot'; e.dashed = false; }
+		render();
+	}
+	function applyEdgeArrow(v) {
+		var e = selectedEdge();
+		if (!e) { stHint.textContent = 'Select a link first — arrowheads apply to links.'; syncFormatRow(); return; }
+		recordStep();
+		if (v === 'end' || v === 'both') e.arrow = v; else delete e.arrow;
+		render();
+	}
 	// Honest feedback: only rect/circle/diamond compile fill/stroke/width today
 	// (network icons are fixed-colour \pic exports — recoloring is planned).
 	function styleHintIfNotStyleable(n) {
@@ -3027,6 +3105,8 @@
 	if (fillColorInput) fillColorInput.addEventListener('change', function () { applyRowStyle('fillColor', fillColorInput.value); });
 	if (strokeColorInput) strokeColorInput.addEventListener('change', function () { applyRowStyle('strokeColor', strokeColorInput.value); });
 	if (strokeWidthDdEl) strokeWidthDdEl.addEventListener('change', function () { applyRowLineWidth(strokeWidthDdEl.value); });
+	if (edgeStyleDd) edgeStyleDd.addEventListener('change', function () { applyEdgeLineStyle(edgeStyleDd.value); });
+	if (edgeArrowDd) edgeArrowDd.addEventListener('change', function () { applyEdgeArrow(edgeArrowDd.value); });
 	// Canvas background is MODEL-level, not per-node.
 	if (bgColorInput) bgColorInput.addEventListener('change', function () {
 		recordStep();
@@ -3178,6 +3258,15 @@
 		var eSel = selectedEdge();
 		if (strokeColorInput) strokeColorInput.value = (n && n.strokeColor) || (eSel && eSel.color) || '#f0b429';
 		if (strokeWidthDdEl) strokeWidthDdEl.value = (n && n.lineWidth !== undefined) ? String(n.lineWidth) : ((eSel && eSel.width !== undefined) ? String(eSel.width) : '');
+		// Edge-only controls: live only while a link is selected.
+		if (edgeStyleDd) {
+			edgeStyleDd.disabled = !eSel;
+			edgeStyleDd.value = eSel ? tikzGen.edgeLineStyle(eSel) : 'solid';
+		}
+		if (edgeArrowDd) {
+			edgeArrowDd.disabled = !eSel;
+			edgeArrowDd.value = eSel ? tikzGen.edgeArrow(eSel) : 'none';
+		}
 		if (bgColorInput) bgColorInput.value = model.background || '#191b1f';
 		if (styleToggleBtn) styleToggleBtn.classList.toggle('active', rightTab === 'inspector');
 		// Immediate feedback: selecting a fixed-colour pic/image explains up front
@@ -3528,7 +3617,7 @@
 		var kind = card.dataset.kind;
 		card.addEventListener('click', function () {
 			if (kind === 'edge') {
-				setTool(card.dataset.dashed === '1' ? 'edgeDashed' : 'edge');
+				setTool('edge');
 				return;
 			}
 			if (id.indexOf('img:') === 0) {
@@ -3635,7 +3724,8 @@
 		if (!a) return;
 		var c = clipToBoundary(a, connectDrag.px[0], connectDrag.px[1]);
 		var l = line(c[0], c[1], connectDrag.px[0], connectDrag.px[1], { id: 'connectPreview', 'class': 'edge-line connect-preview' });
-		if (connectDrag.dashed) l.setAttribute('stroke-dasharray', '6 4');
+		var dash = connectDrag.ls === 'dashed' ? '6 4' : connectDrag.ls === 'dashdot' ? '9 3 2 3' : '';
+		if (dash) l.setAttribute('stroke-dasharray', dash);
 		edgeLayer.appendChild(l);
 	}
 
@@ -4205,11 +4295,11 @@
 				// without moving (a click), edgeSource stays armed for the
 				// click-click flow. Real clicks jitter a few px, so 'moved'
 				// is only set past a threshold.
-				connectDrag = { from: id, dashed: tool === 'edgeDashed', moved: false, px: null, sx: ev.clientX, sy: ev.clientY };
+				connectDrag = { from: id, ls: newEdgeStyle, moved: false, px: null, sx: ev.clientX, sy: ev.clientY };
 				capturePointer(ev);
 			} else if (edgeSource !== id) {
 				recordStep();
-				model.edges.push({ from: edgeSource, to: id, label: '', dashed: tool === 'edgeDashed' });
+				model.edges.push(makeEdge(edgeSource, id, newEdgeStyle));
 				trace('link created (click): ' + edgeSource + ' -> ' + id);
 				stHint.textContent = 'Link created: ' + edgeSource + ' → ' + id;
 				edgeSource = null;
@@ -4437,7 +4527,7 @@
 				trace('connect drop at world(' + Math.round(wx) + ',' + Math.round(wy) + ') target=' + (target ? target.id : 'none'));
 				if (target && target.id !== cd.from) {
 					recordStep();
-					model.edges.push({ from: cd.from, to: target.id, label: '', dashed: cd.dashed });
+					model.edges.push(makeEdge(cd.from, target.id, cd.ls));
 					stHint.textContent = 'Link created: ' + cd.from + ' → ' + target.id;
 				} else {
 					stHint.textContent = 'Link cancelled — no target node at the drop point (' + Math.round(wx / PX_PER_CM * 10) / 10 + ', ' + Math.round(-wy / PX_PER_CM * 10) / 10 + ' cm)';

@@ -36,7 +36,7 @@ describe('tool keyboard shortcuts (v0.3.10)', () => {
 		expect(bar).toBeTruthy();
 		// Tool buttons live under #toolButtons in the real dialog; the harness
 		// registers them by id tool-<id>.
-		for (const [id, key] of [['select', 'V'], ['equation', 'M'], ['edge', 'N'], ['edgeDashed', 'B'],
+		for (const [id, key] of [['select', 'V'], ['equation', 'M'], ['edge', 'N'],
 			['line', 'L'], ['arrow', 'A'], ['curve', 'C'], ['text', 'T'], ['delete', 'X']] as Array<[string, string]>) {
 			const b = registry['tool-' + id] as El;
 			expect(b, 'button tool-' + id).toBeTruthy();
