@@ -55,6 +55,23 @@ describe('export (phase 8d)', () => {
 		expect(registry['stHint']!.textContent).toContain('compile failed');
 	});
 
+	it('exports pdf through the same message contract', async () => {
+		const msgs: any[] = [];
+		(globalThis as any).window.__TIKZ_INIT__ = INIT;
+		(globalThis as any).window.webviewApi = {
+			postMessage: async (msg: any) => { if (msg.type === 'tikzCanvas:exportImage') msgs.push(msg); return { ok: true, filePath: '/tmp/exported/tikz-fig-1.pdf' }; },
+		};
+		await bootView();
+		await flush();
+
+		fire(registry['exportPdfBtn'] as El, 'click', {});
+		await flush();
+
+		expect(msgs.length).toBe(1);
+		expect(msgs[0].format).toBe('pdf');
+		expect(registry['stHint']!.textContent).toContain('/tmp/exported/tikz-fig-1.pdf');
+	});
+
 	it('degrades gracefully when webviewApi is missing (standalone harness)', async () => {
 		delete (globalThis as any).window.webviewApi;
 

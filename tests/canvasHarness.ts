@@ -234,7 +234,7 @@ export const svgEl = makeEl('svg'); svgEl.clientWidth = 1200; svgEl.clientHeight
 registerId('canvas', svgEl);
 for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode', 'stSel', 'stEl', 'stPerf', 'stHint',
 	'zoomPct', 'emptyState', 'undoBtn', 'redoBtn', 'zoomIn', 'zoomOut', 'zoom100', 'zoomFit', 'srcCopyBtn',
-	'srcEditBtn', 'insertBtn', 'stOk', 'figureTabs', 'exportSvgBtn', 'exportPngBtn', 'exportTikzBtn', 'snapBtn',
+	'srcEditBtn', 'insertBtn', 'stOk', 'figureTabs', 'exportSvgBtn', 'exportPngBtn', 'exportPdfBtn', 'exportTikzBtn', 'snapBtn',
 	'libraryWrap', 'libImportBar', 'importHint', 'importNameInput', 'libImportBtn',
 	'importFolderBtn', 'importFilesBtn', 'importCancelBtn',
 	'toolbar', 'canvasSettings', 'setIconOnly', 'setGrid', 'setSnap', 'settingsCloseBtn',

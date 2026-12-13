@@ -1812,6 +1812,7 @@
 		if (exporting) return;
 		var btnSvg = document.getElementById('exportSvgBtn');
 		var btnPng = document.getElementById('exportPngBtn');
+		var btnPdf = document.getElementById('exportPdfBtn');
 		if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') {
 			stHint.textContent = 'Export is only available inside Joplin — the file is written to a folder you pick.';
 			return;
@@ -1819,6 +1820,7 @@
 		exporting = true;
 		if (btnSvg) btnSvg.disabled = true;
 		if (btnPng) btnPng.disabled = true;
+		if (btnPdf) btnPdf.disabled = true;
 		var f = figures[activeFig];
 		stHint.textContent = 'Exporting ' + format.toUpperCase() + ' — compiling “' + f.label + '”…';
 		window.webviewApi.postMessage({
@@ -1827,6 +1829,7 @@
 			exporting = false;
 			if (btnSvg) btnSvg.disabled = false;
 			if (btnPng) btnPng.disabled = false;
+			if (btnPdf) btnPdf.disabled = false;
 			if (r && r.ok) {
 				stHint.textContent = 'Exported  “' + r.filePath + '”';
 			} else if (r && r.cancelled) {
@@ -1838,6 +1841,7 @@
 			exporting = false;
 			if (btnSvg) btnSvg.disabled = false;
 			if (btnPng) btnPng.disabled = false;
+			if (btnPdf) btnPdf.disabled = false;
 			stHint.textContent = 'Export failed: ' + (err || 'unknown error');
 		});
 	}
@@ -1845,6 +1849,8 @@
 	if (exportSvgBtn) exportSvgBtn.addEventListener('click', function () { exportCurrentFigure('svg'); });
 	var exportPngBtn = document.getElementById('exportPngBtn');
 	if (exportPngBtn) exportPngBtn.addEventListener('click', function () { exportCurrentFigure('png'); });
+	var exportPdfBtn = document.getElementById('exportPdfBtn');
+	if (exportPdfBtn) exportPdfBtn.addEventListener('click', function () { exportCurrentFigure('pdf'); });
 
 	// "Insert into note" = the dialog's Apply button: Joplin's webview host
 	// forwards a form submit to the dialog's submit button (id 'submit'),
@@ -3202,7 +3208,7 @@
 
 	// Exports + Insert live in the File menu / menubar now (phase 10) — the
 	// buttons stay in the DOM so menus/tests drive the same handlers.
-	['exportTikzBtn', 'exportSvgBtn', 'exportPngBtn', 'insertBtn', 'menuLayer', 'helpOverlay'].forEach(function (id) {
+	['exportTikzBtn', 'exportSvgBtn', 'exportPngBtn', 'exportPdfBtn', 'insertBtn', 'menuLayer', 'helpOverlay'].forEach(function (id) {
 		var b = document.getElementById(id);
 		if (b) b.hidden = true; // mirror the static HTML (harness stubs default to visible)
 	});
@@ -3318,6 +3324,7 @@
 				{ label: 'TikZ — copy source to clipboard', act: function () { clickBtn('exportTikzBtn'); } },
 				{ label: 'SVG — save a vector file…', act: function () { clickBtn('exportSvgBtn'); } },
 				{ label: 'PNG — save a raster file…', act: function () { clickBtn('exportPngBtn'); } },
+				{ label: 'PDF — save a vector print file…', act: function () { clickBtn('exportPdfBtn'); } },
 			] },
 			{ sep: true },
 			{ label: 'Open in new window', mk: 'F11', hideWhenUndocked: true, act: function () { undockToWindow(); } },

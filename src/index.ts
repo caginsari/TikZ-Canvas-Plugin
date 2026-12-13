@@ -615,7 +615,7 @@ async function stageImageAssets(
 async function exportFigure(
 	label: string,
 	model: CanvasModel,
-	format: 'svg' | 'png',
+	format: 'svg' | 'png' | 'pdf',
 ): Promise<FigureExportResult> {
 	try {
 		// Pick the folder BEFORE compiling — compilation can take a minute.
@@ -638,6 +638,10 @@ async function exportFigure(
 			const pngPath = path.join(path.dirname(result.pdfPath), 'render.png');
 			await convertPdfToPng(toolBin(service.binDir, 'mutool'), result.pdfPath, pngPath, { timeoutMs: 30_000, dpi: 300 }); // 300 dpi — standard print quality
 			outPath = pngPath;
+		} else if (format === 'pdf') {
+			// The compile already produced the PDF — ship it as-is: vector text,
+			// vector strokes, true print geometry (no mutool round-trip).
+			outPath = result.pdfPath;
 		}
 
 		const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'figure';

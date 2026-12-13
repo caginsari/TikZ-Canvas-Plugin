@@ -550,6 +550,7 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
     <button id="exportTikzBtn" class="tbtn" hidden title="Copy the generated TikZ source to the clipboard — paste it into any TikZ renderer">↓ TikZ</button>
     <button id="exportSvgBtn" class="tbtn" hidden title="Export this figure as a vector .svg file (pick a folder)">↓ SVG</button>
     <button id="exportPngBtn" class="tbtn" hidden title="Export this figure as a raster .png file (pick a folder)">↓ PNG</button>
+    <button id="exportPdfBtn" class="tbtn" hidden title="Export this figure as a vector .pdf file (pick a folder) — crisp text, print quality">↓ PDF</button>
     <span class="spacer"></span>
     <button id="insertBtn" class="tbtn primary" hidden title="Insert the diagram as a tikz code block at the cursor (same as Apply & insert)">✓ Insert into note</button>
   </div>
@@ -921,7 +922,7 @@ export type FigureExportResult =
 export type ExportFigure = (
 	label: string,
 	model: CanvasModel,
-	format: 'svg' | 'png',
+	format: 'svg' | 'png' | 'pdf',
 ) => Promise<FigureExportResult>;
 
 /** One import attempt in the dialog — the plugin owns the file picker. */
