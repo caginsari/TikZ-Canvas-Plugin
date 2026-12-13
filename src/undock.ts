@@ -306,6 +306,7 @@ export interface UndockOpenOpts {
 	exportFigure?: CanvasMessageDeps['exportFigure'];
 	importSvgs?: CanvasMessageDeps['importSvgs'];
 	renameLibrary?: CanvasMessageDeps['renameLibrary'];
+	addImageItem?: CanvasMessageDeps['addImageItem'];
 	/** §4.2: library preview streaming for the undocked window's view. */
 	getPreview?: CanvasMessageDeps['getPreview'];
 	log?: (msg: string) => void;
@@ -424,6 +425,7 @@ export async function openUndockedCanvas(opts: UndockOpenOpts): Promise<{ ok: bo
 		exportFigure: opts.exportFigure,
 		importSvgs: opts.importSvgs,
 		renameLibrary: opts.renameLibrary,
+		addImageItem: opts.addImageItem,
 		getPreview: opts.getPreview,
 		// No setDialogButtons / onUndock: an undocked window has no native bar
 		// and cannot re-undock itself.

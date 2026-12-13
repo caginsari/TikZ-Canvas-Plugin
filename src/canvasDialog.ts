@@ -562,6 +562,9 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
     <button id="exportPdfBtn" class="tbtn" hidden title="Export this figure as a vector .pdf file (pick a folder) — crisp text, print quality">↓ PDF</button>
     <span class="spacer"></span>
     <button id="insertBtn" class="tbtn primary" hidden title="Insert the diagram as a tikz code block at the cursor (same as Apply & insert)">✓ Insert into note</button>
+    <!-- v0.8.0 Insert ▸ Add image: file picker for png/jpg/svg; rasters are wrapped
+         in an SVG carrier client-side and stored as library items. -->
+    <input type="file" id="insertImageInput" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" style="display:none">
   </div>
   <div id="formatBar" class="toolbar">
     <button id="styleToggleBtn" class="tbtn ghost icon-only" title="Show the style panel — switches the right panel to the Inspector tab" aria-label="Show the style panel"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg></span></button>
@@ -971,13 +974,14 @@ export async function openTikzCanvas(
 	importSvgs?: ImportSvgs,
 	renameLibrary?: RenameLibrary,
 	readCachedPreviews?: () => Promise<Record<string, string | null>>,
+	addImageItem?: (name: string, src: string) => Promise<any>,
 ): Promise<CanvasEdits | null> {
 	if (canvasBusy) {
 		throw new CompileError('TikZ Canvas: already opening — wait for the dialog to close and try again.');
 	}
 	canvasBusy = true;
 	try {
-		return await openTikzCanvasInner(renderPreview, exportFigure, libraries, importSvgs, renameLibrary, readCachedPreviews);
+		return await openTikzCanvasInner(renderPreview, exportFigure, libraries, importSvgs, renameLibrary, readCachedPreviews, addImageItem);
 	} finally {
 		canvasBusy = false;
 	}
@@ -990,6 +994,7 @@ async function openTikzCanvasInner(
 	importSvgs?: ImportSvgs,
 	renameLibrary?: RenameLibrary,
 	readCachedPreviews?: () => Promise<Record<string, string | null>>,
+	addImageItem?: (name: string, src: string) => Promise<any>,
 ): Promise<CanvasEdits | null> {
 	const { doc, cursor, blocks } = await getEditorStateForCanvas();
 
@@ -1047,6 +1052,7 @@ async function openTikzCanvasInner(
 				exportFigure,
 				importSvgs,
 				renameLibrary,
+				addImageItem,
 				getPreview: getPreviewDep,
 				setDialogButtons: async (mode) => {
 					// The native bar is empty while the user edits; the close
@@ -1055,7 +1061,7 @@ async function openTikzCanvasInner(
 					// through a submit-id button in this list.
 					await joplin.views.dialogs.setButtons(handle, mode === 'hide' ? [] : [{ id: 'submit', title: ' ' }]);
 				},
-				onUndock: (stateB64, tab) => undockFromDialog(stateB64, tab, figures, libraries, previews, exportFigure, importSvgs, renameLibrary, renderPreview),
+				onUndock: (stateB64, tab) => undockFromDialog(stateB64, tab, figures, libraries, previews, exportFigure, importSvgs, renameLibrary, renderPreview, addImageItem),
 				log: (m) => debugLog(`[view] ${m}`),
 			}),
 		);
@@ -1230,6 +1236,7 @@ async function undockFromDialog(
 	importSvgs?: ImportSvgs,
 	renameLibrary?: RenameLibrary,
 	renderPreview?: (item: LibraryItem) => Promise<string | null>,
+	addImageItem?: (name: string, src: string) => Promise<any>,
 ): Promise<{ ok: boolean; error?: string }> {
 	if (!canUndock()) {
 		const why = discoveryReason() || 'unknown';
@@ -1265,6 +1272,7 @@ async function undockFromDialog(
 		exportFigure,
 		importSvgs,
 		renameLibrary,
+		addImageItem,
 		// §4.2: the undocked window streams its own previews over the bridge
 		// (the shim exposes the same webviewApi.postMessage channel).
 		getPreview: async (id: string) => {

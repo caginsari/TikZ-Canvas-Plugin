@@ -14,6 +14,8 @@ export interface CanvasMessageDeps {
 	/** Payload for `tikzCanvas:getInit` ({figures, initialTab, isNew, build, libraries}). */
 	getInit: () => any | Promise<any>;
 	exportFigure?: (label: string, model: any, format: 'svg' | 'png' | 'pdf') => Promise<any>;
+	/** v0.8.0 Insert ▸ Add image / paste: persist an asset as a library item. */
+	addImageItem?: (name: string, src: string) => Promise<any>;
 	importSvgs?: (mode: 'file' | 'folder', libraryName: string | null) => Promise<any>;
 	renameLibrary?: (id: string, name: string) => Promise<any>;
 	/** Compiles (or cache-reads) one built-in library preview SVG — streamed to
@@ -57,6 +59,15 @@ export async function routeCanvasMessage(message: any, deps: CanvasMessageDeps):
 			try {
 				const format = message.format === 'png' ? 'png' : message.format === 'pdf' ? 'pdf' : 'svg';
 				return await deps.exportFigure(String(message.label || 'figure'), message.model, format);
+			} catch (err) {
+				return { ok: false, error: (err as Error).message };
+			}
+		}
+
+		case 'tikzCanvas:addImageItem': {
+			if (typeof deps.addImageItem !== 'function') return { ok: false, error: 'image insert is unavailable' };
+			try {
+				return await deps.addImageItem(String(message.name || 'image'), String(message.src || ''));
 			} catch (err) {
 				return { ok: false, error: (err as Error).message };
 			}

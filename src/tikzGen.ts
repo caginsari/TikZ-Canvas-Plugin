@@ -110,6 +110,17 @@ export interface CanvasEdge {
 	width?: number;
 }
 
+/**
+ * Wrap a raster data URL (PNG/JPG) in an SVG carrier so inserted images flow
+ * through the ENTIRE existing image pipeline unchanged: library item src is SVG,
+ * the canvas previews it inline, cropSvgViewBox/ink measurement apply, and
+ * stageImageAssets rasterises it back to PNG for \includegraphics. v0.8.0.
+ */
+export function rasterToSvgWrapper(dataUrl: string, w: number, h: number): string {
+	const W = Math.max(1, Math.round(w)), H = Math.max(1, Math.round(h));
+	return '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '"><image x="0" y="0" width="' + W + '" height="' + H + '" preserveAspectRatio="none" xlink:href="' + dataUrl + '"/></svg>';
+}
+
 /** Effective stroke pattern of an edge, with the legacy `dashed` fallback. */
 export function edgeLineStyle(e: CanvasEdge): 'solid' | 'dashed' | 'dashdot' {
 	if (e.lineStyle === 'solid' || e.lineStyle === 'dashed' || e.lineStyle === 'dashdot') return e.lineStyle;

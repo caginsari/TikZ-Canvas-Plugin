@@ -1882,6 +1882,68 @@
 	var exportPdfBtn = document.getElementById('exportPdfBtn');
 	if (exportPdfBtn) exportPdfBtn.addEventListener('click', function () { exportCurrentFigure('pdf'); });
 
+	// ---------- Insert ▸ Add image + clipboard paste (v0.8.0) ----------
+	// PNG/JPG become an SVG carrier (tikzGen.rasterToSvgWrapper) so the whole
+	// library → preview → ink-measure → rasterise pipeline applies unchanged;
+	// SVG sources go in verbatim. The item is persisted plugin-side and lands in
+	// the reserved "Inserted images" library, then gets placed like a drop.
+	function insertImageFile(file) {
+		if (!file) return;
+		var name = String(file.name || 'image');
+		var isSvg = /\.svg$/i.test(name) || (file.type && file.type.indexOf('svg') !== -1);
+		var done = function (src) {
+			if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') return;
+			window.webviewApi.postMessage({ type: 'tikzCanvas:addImageItem', name: name, src: src }).then(function (r) {
+				if (!r || !r.ok) { stHint.textContent = 'Insert image failed: ' + ((r && r.error) || 'unknown error'); return; }
+				var lib = null;
+				for (var i = 0; i < importedLibraries.length; i++) if (importedLibraries[i].name === 'Inserted images') lib = importedLibraries[i];
+				if (!lib) { lib = { id: 'inserted-images-local', name: 'Inserted images', items: [] }; importedLibraries.push(lib); }
+				var item = { id: r.id, label: name, src: src, hash: r.hash || undefined };
+				lib.items.push(item);
+				placeImage(item, viewCenterCm());
+				stHint.textContent = 'Inserted “' + name + '” — lines and arrows can connect to it like a library icon.';
+			});
+		};
+		if (isSvg && typeof file.text === 'function') {
+			file.text().then(function (t) { done(t); }, function () { stHint.textContent = 'Insert image failed: could not read the file.'; });
+			return;
+		}
+		if (!isSvg && typeof FileReader !== 'undefined') {
+			var fr = new FileReader();
+			fr.onload = function () {
+				var dataUrl = String(fr.result || '');
+				var finish = function (w, h) { done(tikzGen.rasterToSvgWrapper(dataUrl, w, h)); };
+				if (typeof Image !== 'undefined') {
+					var im = new Image();
+					im.onload = function () { finish(im.naturalWidth || 300, im.naturalHeight || 150); };
+					im.onerror = function () { finish(300, 150); };
+					im.src = dataUrl;
+				} else { finish(300, 150); }
+			};
+			fr.readAsDataURL(file);
+			return;
+		}
+		stHint.textContent = 'Insert image failed: this host cannot read the picked file.';
+	}
+	var insertImageInput = document.getElementById('insertImageInput');
+	if (insertImageInput) insertImageInput.addEventListener('change', function () {
+		var f = insertImageInput.files && insertImageInput.files[0];
+		insertImageFile(f);
+		insertImageInput.value = '';
+	});
+	document.addEventListener('paste', function (ev) {
+		var cd = ev.clipboardData;
+		if (!cd || !cd.items) return;
+		for (var i = 0; i < cd.items.length; i++) {
+			var it = cd.items[i];
+			if (it.kind === 'file' && /^image\/(png|jpeg|jpg|svg\+xml)/.test(it.type || '')) {
+				ev.preventDefault();
+				insertImageFile(it.getAsFile ? it.getAsFile() : null);
+				return;
+			}
+		}
+	});
+
 	// "Insert into note" = the dialog's Apply button: Joplin's webview host
 	// forwards a form submit to the dialog's submit button (id 'submit'),
 	// which closes the dialog with the model in formData.
@@ -3523,6 +3585,7 @@
 		],
 		insert: [
 			{ label: 'Add equations', act: function () { clickBtn('tool-equation'); } },
+			{ label: 'Add image…', act: function () { var inp = document.getElementById('insertImageInput'); if (inp) inp.click(); } },
 			{ label: 'New figure tab', act: function () { clickBtn('figAddBtn'); } },
 		],
 		format: [

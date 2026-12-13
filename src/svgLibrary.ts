@@ -37,6 +37,8 @@ export interface SvgsLibrary {
 
 /** The bucket used when a file is imported without a library name. */
 export const UNGROUPED_LIBRARY_NAME = 'Ungrouped';
+/** v0.8.0: Insert ▸ Add image / clipboard paste land here (rasters wrapped in SVG). */
+export const INSERTED_LIBRARY_NAME = 'Inserted images';
 
 const REGISTRY_FILE = 'svg-library.json';
 
@@ -177,6 +179,27 @@ export async function importSvgs(
 	}
 	await saveSvgsLibrary(dataDir, lib);
 	return { library, added, skipped };
+}
+
+/**
+ * Store an inserted asset (Insert ▸ Add image, clipboard paste) as a library
+ * item in the reserved `Inserted images` library. Rasters arrive already wrapped
+ * in an SVG carrier (tikzGen.rasterToSvgWrapper); SVG sources go in verbatim.
+ * Deduped by content like importSvgs so re-inserting is free.
+ */
+export async function appendImageItem(dataDir: string, name: string, src: string): Promise<ImportedItem> {
+	const lib = await loadSvgsLibrary(dataDir);
+	let target = lib.libraries.find((l) => l.name === INSERTED_LIBRARY_NAME);
+	if (!target) {
+		target = { id: makeId('lib'), name: INSERTED_LIBRARY_NAME, items: [] };
+		lib.libraries.push(target);
+	}
+	const existing = target.items.find((i) => i.src === src);
+	if (existing) return existing;
+	const item: ImportedItem = { id: makeId('item'), hash: contentHash(src), label: name || 'image', src };
+	target.items.push(item);
+	await saveSvgsLibrary(dataDir, lib);
+	return item;
 }
 
 /** Rename an imported library; refuses to collide with another library's name. */

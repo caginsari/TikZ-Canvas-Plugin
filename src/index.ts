@@ -20,7 +20,7 @@ import { CompilerService, RenderSettings, RenderResult, CompileError, sweepStale
 import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRender, hashBlockContent, TikzEdit } from './tikzBlocks';
 import { openTikzCanvas, produceEditsForUndock, FigureExportResult } from './canvasDialog';
 import { initUndock } from './undock';
-import { loadSvgsLibrary, importSvgs, renameLibrary, SvgsLibrary } from './svgLibrary';
+import { loadSvgsLibrary, importSvgs, renameLibrary, appendImageItem, SvgsLibrary } from './svgLibrary';
 import { LibraryItem, CanvasModel, CANVAS_LIBRARY, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, downgradeImageNode, upgradeImageNode, cropSvgViewBox, inlineSvgCss } from './tikzGen';
 import { convertPdfToPng, svgToPng, toolBin } from './SvgConverter';
 import * as path from 'path';
@@ -612,6 +612,12 @@ async function stageImageAssets(
  * folder the user picks in a native directory picker (compiled first —
  * Tectonic can take a minute on a cold cache).
  */
+/** v0.8.0 Insert ▸ Add image / paste: persist the picked asset as a library item. */
+async function handleAddImageItem(name: string, src: string) {
+	const item = await appendImageItem(await joplin.plugins.dataDir(), name, src);
+	return { ok: true, id: item.id, hash: item.hash, label: item.label };
+}
+
 async function exportFigure(
 	label: string,
 	model: CanvasModel,
@@ -687,7 +693,7 @@ async function openCanvasCommand() {
 	try {
 		const dataDir = await joplin.plugins.dataDir();
 		const libraries = (await loadSvgsLibrary(dataDir)).libraries;
-		const edits = await openTikzCanvas(renderLibraryPreview, exportFigure, libraries, handleImportSvgs, handleRenameLibrary, readCachedLibraryPreviews);
+		const edits = await openTikzCanvas(renderLibraryPreview, exportFigure, libraries, handleImportSvgs, handleRenameLibrary, readCachedLibraryPreviews, handleAddImageItem);
 		if (edits === null) return; // user cancelled — stay silent
 		debugLog(`openCanvasCommand: canvas returned ${edits.length} edit(s)`);
 		if (edits.length > 0) {
