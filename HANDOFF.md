@@ -131,22 +131,20 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
 
 1. [x] §4.1 marquee selection (commit efffc1a)
 2. [x] §4.2 Linux load fixes (commit 51e7b56)
-3. [ ] **Render colour fix** (§8): `inlineSvgCss` + font pinning + tests
-4. [ ] **PDF export**: exportFigure gains a `pdf` format — the compile already produces
-   main.pdf; copy it to `tikz-<slug>.pdf` (vector, crisp text) alongside svg/png.
-5. [ ] **§4.3 edge inspector**: arrowheads on BOTH ends + line style (solid/dashed/dash-dot)
-   via SVG `stroke-dasharray` in preview and TikZ dash patterns on export; inspector tab UI.
-6. [ ] **§4.5 line-tool dropdown** with selectable line types; REMOVE the redundant
-   "dashed bgp link" / "solid link" toolbar buttons.
-7. [ ] **Snapping line ends**: while drawing a line/curve/arrow, mark snap candidates
-   (node anchors + existing stroke endpoints); pointer within threshold snaps the moving end
-   exactly onto the candidate (start or end of an existing stroke).
-8. [ ] **Grouping**: multi-select → right-click ▸ Group; group moves/deletes as one; single
-   left click on a member selects the WHOLE group; right-click menu on a group/selection:
-   clone, export (group only), ungroup.
-9. [ ] **Insert images** (png/svg/jpg): Insert ▸ Add image (file picker) AND clipboard paste;
-   stored like library items (dataDir, hash-keyed) so lines/arrows can connect to them —
-   image nodes already participate in the connection system.
+3. [x] **Render colour fix** (§8): `inlineSvgCss` + font pinning + tests (33ceb0f)
+4. [x] **PDF export**: File ▸ Export  PDF ships the compile's main.pdf (8dcc5ce)
+5. [x] **§4.3 edge inspector**: stroke pattern + arrowheads none/end/both, dasharray
+   preview, TikZ `dashed`/`dash dot` + `->`/`<->` export, format-row UI (67e1709)
+6. [x] **§4.5 line-tool dropdown**: Link tool style selector; eBGP button and the
+   redundant library link/BGP entries removed (67e1709)
+7. [x] **Snapping line ends**: stroke-end snap markers + exact attach within 12 px
+   on both drag ends, raw pointer position tested (f573d9b, c9a4009)
+8. [x] **Grouping**: right-click ▸ Group/Ungroup/Clone/Export; member click selects the
+   whole group (disjoint multi-selection invariant); clone remaps inter-member edges
+   (fe73487)
+9. [x] **Insert images** (png/svg/jpg): Insert ▸ Add image + clipboard paste; rasters
+   wrapped in an SVG carrier so the whole library pipeline applies; persisted in the
+   reserved "Inserted images" library; placed like a drop → connectable (81b5e22)
 10. [ ] §4.6 design pass — DEFERRED: needs user approval loop on mockups before shipping.
 11. Release: bump package.json + src/manifest.json to 0.8.0, write v0.8.0.md notes, tag,
     push branch+tags, watch the release pipeline (build matrix → .jpl assets → GitHub Release).
