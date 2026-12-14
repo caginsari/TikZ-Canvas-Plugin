@@ -410,7 +410,10 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
    main face arms the tool, the caret picks the stroke pattern for new links.
    Attached to the button (no gap) so it reads as ONE control, like a split
    button in every other editor. */
-.tbtn-caret { margin-left:-1px; padding:0 5px; border-top-left-radius:0; border-bottom-left-radius:0; min-width:20px; }
+/* v0.8.2: the split box stretches both faces to one height — the caret used
+   to come out shorter than the Link button (padding-only height). */
+.split-btn { display:inline-flex; align-items:stretch; flex:0 0 auto; }
+.tbtn-caret { margin-left:-1px; padding:0 5px; border-top-left-radius:0; border-bottom-left-radius:0; min-width:20px; height:auto; }
 .tbtn-caret.open { background:var(--btn-hover, rgba(255,255,255,.08)); }
 /* The pattern popup under the caret — fixed-positioned (viewport coords),
    same visual language as the right-click menu. */

@@ -196,4 +196,16 @@ describe('edge line styles + arrowheads (v0.8.0)', () => {
 		await flush();
 		expect(exportedModel().edges).toHaveLength(before);
 	});
+
+	it('the Link caret shares ONE stretching box with the Link button (equal heights)', async () => {
+		(globalThis as any).window.__TIKZ_INIT__ = INIT;
+		await bootView();
+		await flush();
+		const linkBtn = registry['tool-edge'] as El;
+		const caret = registry['linkStyleBtn'] as El;
+		expect(caret).toBeTruthy();
+		// Same .split-btn wrapper → align-items:stretch gives both faces one height.
+		expect(linkBtn.parentNode).toBe(caret.parentNode);
+		expect((linkBtn.parentNode as El)._classes.has('split-btn')).toBe(true);
+	});
 });

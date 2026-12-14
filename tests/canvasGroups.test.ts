@@ -109,4 +109,28 @@ describe('grouping (v0.8.0)', () => {
 		expect(m3.nodes.find((n: any) => n.id === ids[0]).group).toBeUndefined();
 		expect(m3.nodes.find((n: any) => n.id === ids[1]).group).toBeUndefined();
 	});
+	it('a press inside the open menu keeps it alive so the item click can run (real-browser path)', async () => {
+		(globalThis as any).window.__TIKZ_INIT__ = INIT;
+		await bootView();
+		await flush();
+		dropNode('router', 450, 350);
+		dropNode('box', 750, 350);
+		const ids = exportedModel().nodes.map((n: any) => n.id);
+		fire(nodeEl(ids[0]), 'pointerdown', { clientX: 450, clientY: 350, ctrlKey: true });
+		fire(registry['canvas'], 'contextmenu', { clientX: 400, clientY: 300 });
+		const menu = registry['ctxMenu'] as El;
+		expect(menu.parentNode).toBeTruthy(); // menu is open
+		// Real browsers deliver pointerdown (capture phase) BEFORE click. The
+		// capture handler on canvasWrap used to remove the menu mid-gesture,
+		// killing the item's click — "Group/Clone/Export do nothing" in Joplin
+		// while harness tests passed. v0.8.2: presses inside the menu are ignored.
+		const groupItem = ctxItems().find((c) => c.textContent === 'Group');
+		expect(groupItem).toBeTruthy();
+		fire(registry['canvasWrap'], 'pointerdown', { clientX: 400, clientY: 300, target: groupItem });
+		expect(menu.parentNode).toBeTruthy(); // still open after the press
+		fire(groupItem, 'click', {});
+		const m = exportedModel();
+		expect(m.nodes[0].group).toBeTruthy();
+		expect(m.nodes[1].group).toBe(m.nodes[0].group);
+	});
 });

@@ -2463,6 +2463,17 @@
 				tb.appendChild(s);
 			}
 			lastSection = t.section;
+			var host = tb;
+			if (t.id === 'edge') {
+				// v0.8.2: main face + caret share ONE stretching flex box
+				// (align-items:stretch) so the caret is exactly as tall as the
+				// Link button; as free siblings in the toolbar row the caret
+				// came out visibly shorter (user screenshot 2026-12-14).
+				var split = document.createElement('span');
+				split.className = 'split-btn';
+				tb.appendChild(split);
+				host = split;
+			}
 			var b = document.createElement('button');
 			b.className = 'tbtn';
 			b.id = 'tool-' + t.id; // menus/tests drive tools by id
@@ -2477,7 +2488,7 @@
 			lbSpan.textContent = t.label;
 			b.appendChild(icWrap);
 			b.appendChild(lbSpan);
-			tb.appendChild(b);
+			host.appendChild(b);
 			// v0.8.1: the stroke-pattern picker is a split-caret ATTACHED to the
 			// Link button (one control, like every other editor's split buttons) —
 			// the old separate <select> next to the tool read as a stray widget.
@@ -2495,7 +2506,7 @@
 					if (ev && ev.stopPropagation) ev.stopPropagation();
 					toggleLinkStylePop(caret);
 				});
-				tb.appendChild(caret);
+				host.appendChild(caret);
 			}
 		});
 	}
@@ -4504,7 +4515,16 @@
 	// the textarea covering its box — presses then landed on the textarea instead
 	// of the node and the box "couldn't be moved". Capture phase = this runs before
 	// any canvas handler sees the press.
+	// True when `n` is `root` or sits inside it. parentNode-walk instead of
+	// closest() so the harness (which has no closest()) exercises the same path.
+	function elContains(root, n) { while (n) { if (n === root) return true; n = n.parentNode; } return false; }
+
 	canvasWrap.addEventListener('pointerdown', function (ev) {
+		// v0.8.2: a press INSIDE the open right-click menu must not close it —
+		// removing the item button mid-gesture killed its click event in real
+		// browsers ("Group/Clone/Export do nothing") while harness tests passed,
+		// because they fire click straight at the button.
+		if (ctxMenu && elContains(ctxMenu, ev.target)) return;
 		closeCtxMenu();
 		if (!labelEditor) return;
 		var t = ev.target;

@@ -156,3 +156,10 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
 13. [x] **Link-creation selection semantics**: click-click stays armed and selects nothing
     (multi-link flow; restores the phase-7 desync contract in canvasUndoRedo); the DRAG flow
     still lands in Select mode with the new link selected (edge-styles test now drives drag).
+14. [x] **Right-click menu items dead + Link caret height** (user report 2026-12-14):
+    Group/Clone/Export did nothing in real Joplin because the capture-phase pointerdown on
+    canvasWrap removed the open ctx menu mid-gesture, killing the item click (harness fired
+    click directly and never saw it) — presses inside the menu are now ignored by that handler
+    (regression test drives press-then-click). The Link split-caret came out shorter than the
+    button face (padding-only height); main face + caret now share one `.split-btn` flex box
+    with align-items:stretch, so heights match exactly (structure test added).
