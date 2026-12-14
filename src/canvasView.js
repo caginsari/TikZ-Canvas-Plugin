@@ -28,6 +28,12 @@
 (function () {
 	'use strict';
 
+	// v0.8.1: 'color' (current look) or 'bw' (old v0.7 silhouette icons + Roman
+	// font). Chosen in File ▸ Canvas settings… ▸ Export settings; the plugin
+	// persists it and gates rasterisation/compilation on it. Declared at IIFE
+	// top so every scope below (settings dialog, bootStart) sees one binding.
+	var renderStyle = 'color';
+
 	// Explicit .ts extension: webpack resolves it fine, and it keeps the view
 	// loadable from Node-based test harnesses (plain './tikzGen' is not).
 	var tikzGen = require('./tikzGen.ts');
@@ -338,6 +344,19 @@
 	function strokeSamplesWorld(n) {
 		var local = strokePtsLocalPx(n);
 		if (!local) return null;
+		// v0.8.1: straight strokes sample ALONG the segment too — clicking the
+		// middle of a long line selects it (with only the two ends sampled, body
+		// clicks missed unless they landed within 6 px of an endpoint, which made
+		// snapped lines hard to grab and edit). nodeExtents min/max are unchanged.
+		if (local.length === 2 && (n.type === 'line' || n.type === 'arrow')) {
+			var a = local[0], b = local[1];
+			local = [a];
+			for (var si = 1; si < 12; si++) {
+				var u = si / 12;
+				local.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]);
+			}
+			local.push(b);
+		}
 		return local.map(function (p) { return nodeLocalToWorld(n, p[0], p[1]); });
 	}
 
@@ -2029,12 +2048,28 @@
 
 		if (selected.kind === 'edge') {
 			var e = model.edges[selected.index];
-			inspectorBody.innerHTML = !e ? '<div class="insp-empty">Nothing selected.</div>' :
-				'<div class="section-title">Edge</div>' +
-				inspRow('From', e.from) +
-				inspRow('To', e.to) +
-				inspRow('Style', e.dashed ? 'dashed' : 'solid') +
-				inspRow('Label', e.label || '—');
+			if (!e) { inspectorBody.innerHTML = '<div class="insp-empty">Nothing selected.</div>'; return; }
+			// v0.8.1: the Edge section is a real inspector — pattern + arrowheads
+			// selects (mirroring the format row), an editable label and delete.
+			var eLs = tikzGen.edgeLineStyle(e), eAr = tikzGen.edgeArrow(e);
+			function eOpt(v, cur, txt) { return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + txt + '</option>'; }
+			inspectorBody.innerHTML =
+				'<div class="section-title">Link · ' + escapeHtml(e.from) + ' → ' + escapeHtml(e.to) + '</div>' +
+				'<div class="insp-section">Stroke</div>' +
+				'<div class="insp-form">' +
+					'<label for="inspEdgeStyle">Pattern</label><select id="inspEdgeStyle">' +
+						eOpt('solid', eLs, 'Solid') + eOpt('dashed', eLs, 'Dashed') + eOpt('dashdot', eLs, 'Dash-dot') +
+					'</select>' +
+					'<label for="inspEdgeArrow">Arrowheads</label><select id="inspEdgeArrow">' +
+						eOpt('none', eAr, 'None') + eOpt('end', eAr, 'One (→)') + eOpt('both', eAr, 'Both (↔)') +
+					'</select>' +
+				'</div>' +
+				'<div class="insp-section">Label</div>' +
+				'<input id="inspEdgeLabel" type="text" value="' + escapeHtml(e.label || '') + '" placeholder="(none — or double-click the link)">' +
+				'<div class="insp-actions">' +
+					'<button id="inspEdgeDelete" title="Delete this link · Del"><span class="tbtn-ic">' + IC + '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></span>Delete</button>' +
+				'</div>';
+			wireEdgeInspector();
 			return;
 		}
 
@@ -2063,6 +2098,32 @@
 			'</div>';
 		document.getElementById('inspSnippet').value = tikzGen.nodeSnippet(n);
 		wireInspector(n);
+	}
+
+	// v0.8.1: Edge inspector wiring — same apply-record-render shape as the
+	// format-row controls; the selects re-render (and re-mirror) on change.
+	function wireEdgeInspector() {
+		var e = selected && selected.kind === 'edge' ? model.edges[selected.index] : null;
+		if (!e) return;
+		var st = document.getElementById('inspEdgeStyle');
+		if (st) st.addEventListener('change', function () { applyEdgeLineStyle(st.value); });
+		var ar = document.getElementById('inspEdgeArrow');
+		if (ar) ar.addEventListener('change', function () { applyEdgeArrow(ar.value); });
+		var lb = document.getElementById('inspEdgeLabel');
+		if (lb) lb.addEventListener('change', function () {
+			if ((e.label || '') === lb.value) return;
+			recordStep();
+			e.label = lb.value;
+			render();
+		});
+		var del = document.getElementById('inspEdgeDelete');
+		if (del) del.addEventListener('click', function () {
+			if (!selected || selected.kind !== 'edge') return;
+			recordStep();
+			model.edges.splice(selected.index, 1);
+			selected = null;
+			render();
+		});
 	}
 
 	function wireInspector(n) {
@@ -2379,7 +2440,7 @@
 	var TOOLS = [
 		{ id: 'select', key: 'v', icon: IC + '<path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>', label: 'Select', section: 'select', title: 'Select / move — drag empty canvas to marquee-select · Esc deselects' },
 		{ id: 'equation', key: 'm', icon: IC + '<path d="M18 4H6l7 8-7 8h12"/></svg>', label: 'Equation', section: 'select', title: 'Place a LaTeX math equation — click the canvas, then type TeX between the $$ markers · the note render shows the real math' },
-		{ id: 'edge', key: 'n', icon: IC + '<path d="M10 13a5 5 0 0 0 7.54-.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>', label: 'Link', section: 'link', title: 'Connect two nodes — drag from a source to a target (or click both) · stroke pattern follows the dropdown next to this tool' },
+		{ id: 'edge', key: 'n', icon: IC + '<path d="M10 13a5 5 0 0 0 7.54-.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>', label: 'Link', section: 'link', title: 'Connect two nodes — drag from a source to a target (or click both) · the ▾ beside this button picks the stroke pattern for new links' },
 		{ id: 'line', key: 'l', icon: IC + '<path d="M5 19L19 5"/></svg>', label: 'Line', section: 'draw', title: 'Draw a straight line — drag on the canvas, release commits · endpoints snap to nodes' },
 		{ id: 'arrow', key: 'a', icon: IC + '<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>', label: 'Arrow', section: 'draw', title: 'Draw an arrow — drag from tail to head · endpoints snap to nodes' },
 		{ id: 'curve', key: 'c', icon: IC + '<path d="M4 18Q12 4 20 18"/></svg>', label: 'Curve', section: 'draw', title: 'Draw a Bézier curve — drag from start to end · Shift flips the bend · after drawing, drag its handles to shape it freely' },
@@ -2417,27 +2478,70 @@
 			b.appendChild(icWrap);
 			b.appendChild(lbSpan);
 			tb.appendChild(b);
-			// §4.5: the stroke-pattern dropdown rides next to the Link tool —
-			// one connector button, three patterns (the old eBGP button is gone).
-			if (t.id === 'edge' && !document.getElementById('linkStyleSel')) {
-				var sel = document.createElement('select');
-				sel.id = 'linkStyleSel';
-				sel.title = 'Stroke pattern for new links — solid, dashed or dash-dot (per-edge override: select the link)';
-				sel.style.maxWidth = '104px';
-				[['solid', 'Solid'], ['dashed', 'Dashed'], ['dashdot', 'Dash-dot']].forEach(function (o) {
-					var opt = document.createElement('option');
-					opt.value = o[0];
-					opt.textContent = o[1];
-					sel.appendChild(opt);
+			// v0.8.1: the stroke-pattern picker is a split-caret ATTACHED to the
+			// Link button (one control, like every other editor's split buttons) —
+			// the old separate <select> next to the tool read as a stray widget.
+			if (t.id === 'edge' && !document.getElementById('linkStyleBtn')) {
+				var caret = document.createElement('button');
+				caret.type = 'button';
+				caret.className = 'tbtn tbtn-caret';
+				caret.id = 'linkStyleBtn';
+				caret.title = 'Stroke pattern for new links — solid, dashed or dash-dot (per-link override: select the link)';
+				var cvIc = document.createElement('span');
+				cvIc.className = 'tbtn-ic';
+				cvIc.innerHTML = IC + '<path d="m6 9 6 6 6-6"/></svg>';
+				caret.appendChild(cvIc);
+				caret.addEventListener('click', function (ev) {
+					if (ev && ev.stopPropagation) ev.stopPropagation();
+					toggleLinkStylePop(caret);
 				});
-				sel.value = newEdgeStyle;
-				sel.addEventListener('change', function () {
-					newEdgeStyle = sel.value === 'dashed' || sel.value === 'dashdot' ? sel.value : 'solid';
-					stHint.textContent = 'New links will be ' + (newEdgeStyle === 'dashdot' ? 'dash-dot' : newEdgeStyle) + '.';
-				});
-				tb.appendChild(sel);
+				tb.appendChild(caret);
 			}
 		});
+	}
+
+	// ---------- Link-tool pattern popup (v0.8.1 split caret) ----------
+	var linkStylePop = null;
+	function closeLinkStylePop() {
+		if (linkStylePop && !linkStylePop.hidden) linkStylePop.hidden = true;
+		var cb = document.getElementById('linkStyleBtn');
+		if (cb) cb.classList.remove('open');
+	}
+	function toggleLinkStylePop(caret) {
+		if (linkStylePop && !linkStylePop.hidden) { closeLinkStylePop(); return; }
+		if (!linkStylePop) {
+			linkStylePop = document.createElement('div');
+			linkStylePop.id = 'linkStylePop';
+			linkStylePop.hidden = true;
+			document.body.appendChild(linkStylePop);
+			[['solid', 'Solid'], ['dashed', 'Dashed'], ['dashdot', 'Dash-dot']].forEach(function (o) {
+				var b = document.createElement('button');
+				b.type = 'button';
+				b.className = 'ctx-item';
+				b.dataset.ls = o[0];
+				b.textContent = o[1];
+				b.addEventListener('click', function (ev) {
+					if (ev && ev.stopPropagation) ev.stopPropagation();
+					setNewEdgeStyle(o[0]);
+					closeLinkStylePop();
+				});
+				linkStylePop.appendChild(b);
+			});
+		}
+		// Mark the active pattern, then position under the caret (fixed coords).
+		for (var li = 0; li < linkStylePop.children.length; li++) {
+			var it = linkStylePop.children[li];
+			it.classList.toggle('on', it.dataset.ls === newEdgeStyle);
+		}
+		var r = caret.getBoundingClientRect ? caret.getBoundingClientRect() : { left: 0, bottom: 0 };
+		linkStylePop.style.left = Math.max(4, (r && r.left) || 0) + 'px';
+		linkStylePop.style.top = (((r && r.bottom) || 0) + 4) + 'px';
+		linkStylePop.hidden = false;
+		caret.classList.add('open');
+	}
+	function setNewEdgeStyle(v) {
+		newEdgeStyle = v === 'dashed' || v === 'dashdot' ? v : 'solid';
+		stHint.textContent = 'New links will be ' + (newEdgeStyle === 'dashdot' ? 'dash-dot' : newEdgeStyle) + '.';
 	}
 
 	// ---------- figure tabs (phase 8c) ----------
@@ -2949,6 +3053,11 @@
 		if (io) io.checked = !!(tb && tb.classList.contains('icon-only'));
 		if (gr) gr.checked = gridVisible;
 		if (sn) sn.checked = snapEnabled;
+		// v0.8.1: Export settings — rendering style radios mirror the stored mode.
+		var rc = document.getElementById('setRenderColor');
+		var rb = document.getElementById('setRenderBw');
+		if (rc) rc.checked = renderStyle !== 'bw';
+		if (rb) rb.checked = renderStyle === 'bw';
 		settingsEl.hidden = false;
 	}
 	function closeCanvasSettings() {
@@ -2968,6 +3077,18 @@
 				? 'Snap on — placements align to the 0.25 cm grid.'
 				: 'Snap off — placements use exact (2-decimal) coordinates.';
 		});
+		var rcCb = document.getElementById('setRenderColor');
+		var rbCb = document.getElementById('setRenderBw');
+		function onRenderStyleChange() {
+			var mode = (rbCb && rbCb.checked) ? 'bw' : 'color';
+			renderStyle = mode;
+			postPluginMessage({ type: 'tikzCanvas:setRenderStyle', mode: mode });
+			stHint.textContent = mode === 'bw'
+				? 'Rendering style: black & white icons + old Roman font — re-render the note to apply.'
+				: 'Rendering style: colour icons + sans labels — re-render the note to apply.';
+		}
+		if (rcCb) rcCb.addEventListener('change', onRenderStyleChange);
+		if (rbCb) rbCb.addEventListener('change', onRenderStyleChange);
 		var scBtn = document.getElementById('settingsCloseBtn');
 		if (scBtn) scBtn.addEventListener('click', closeCanvasSettings);
 		settingsEl.addEventListener('click', function (ev) { if (ev && ev.target === settingsEl) closeCanvasSettings(); });
@@ -3705,6 +3826,7 @@
 		// Click anywhere outside an open menu closes it. Menu-internal clicks
 		// stop propagation, so reaching here means "outside".
 		if (openMenuBtn) closeOpenMenu();
+		closeLinkStylePop(); // the caret's own click stops propagation — this is "outside"
 	});
 
 	if (helpCloseBtn) helpCloseBtn.addEventListener('click', closeHelp);
@@ -3897,18 +4019,21 @@
 			var n = model.nodes[i];
 			if (!isStrokeType(n.type) || !n.pts || n.pts.length < 2) continue;
 			var first = n.pts[0], last = n.pts[n.pts.length - 1];
-			out.push(nodeLocalToWorld(n, first[0] * PX_PER_CM, -first[1] * PX_PER_CM));
-			out.push(nodeLocalToWorld(n, last[0] * PX_PER_CM, -last[1] * PX_PER_CM));
+			// v0.8.1: carry the owning node id so a vertex drag can exclude its
+			// OWN ends (snapping an endpoint onto itself would freeze the drag).
+			out.push({ x: nodeLocalToWorld(n, first[0] * PX_PER_CM, -first[1] * PX_PER_CM)[0], y: nodeLocalToWorld(n, first[0] * PX_PER_CM, -first[1] * PX_PER_CM)[1], id: n.id });
+			out.push({ x: nodeLocalToWorld(n, last[0] * PX_PER_CM, -last[1] * PX_PER_CM)[0], y: nodeLocalToWorld(n, last[0] * PX_PER_CM, -last[1] * PX_PER_CM)[1], id: n.id });
 		}
 		return out;
 	}
 	// Nearest candidate within a screen-space threshold (12 px at any zoom).
-	function nearestSnapCandidate(wx, wy) {
+	function nearestSnapCandidate(wx, wy, excludeId) {
 		var thr = 12 / (zoom || 1);
 		var best = null, bestD = Infinity;
 		var cands = strokeSnapCandidates();
 		for (var i = 0; i < cands.length; i++) {
-			var d = Math.hypot(cands[i][0] - wx, cands[i][1] - wy);
+			if (excludeId && cands[i].id === excludeId) continue;
+			var d = Math.hypot(cands[i].x - wx, cands[i].y - wy);
 			if (d <= thr && d < bestD) { best = cands[i]; bestD = d; }
 		}
 		return best;
@@ -3924,17 +4049,22 @@
 		} else {
 			// Start free → may attach to an existing stroke end instead. Test the
 			// RAW down point: dd.cm is grid-snapped and can sit ~11 px off it.
-			var cs = nearestSnapCandidate(dd.rx !== undefined ? dd.rx : sx, dd.ry !== undefined ? dd.ry : sy);
-			if (cs) { sx = cs[0]; sy = cs[1]; aSnap = true; }
+			var cs = nearestSnapCandidate(dd.rx !== undefined ? dd.rx : sx, dd.ry !== undefined ? dd.ry : sy, null);
+			if (cs) { sx = cs.x; sy = cs.y; aSnap = true; }
 		}
+		// v0.8.1: ENDPOINT candidates are tested FIRST and win over everything.
+		// The old order magnetised to any stroke's boundary rectangle before the
+		// end-snap ran, which landed the free end mid-line ("it tries to snap to
+		// the middle of the line"). Stroke BODIES no longer magnetise at all —
+		// only their marked ends do; shapes/icons keep boundary clipping.
+		var ce = nearestSnapCandidate(cwx, cwy, dd.anchorId || null);
+		if (ce) return { sx: sx, sy: sy, ex: ce.x, ey: ce.y, aSnap: aSnap, bSnap: true };
 		var e = nodeAtWorld(cwx, cwy);
 		if (e && (!dd.anchorId || e.id !== dd.anchorId)) {
+			if (e.pts) return { sx: sx, sy: sy, ex: cwx, ey: cwy, aSnap: aSnap, bSnap: false };
 			var cb = clipToBoundary(e, sx, sy);
 			return { sx: sx, sy: sy, ex: cb[0], ey: cb[1], aSnap: aSnap, bSnap: true };
 		}
-		// End free → stroke-end snap beats the raw pointer (and the grid).
-		var ce = nearestSnapCandidate(cwx, cwy);
-		if (ce) return { sx: sx, sy: sy, ex: ce[0], ey: ce[1], aSnap: aSnap, bSnap: true };
 		return { sx: sx, sy: sy, ex: cwx, ey: cwy, aSnap: aSnap, bSnap: false };
 	}
 
@@ -3964,8 +4094,8 @@
 		var rad = Math.max(3, 5 / (zoom || 1));
 		for (var ci = 0; ci < cands.length; ci++) {
 			var c = cands[ci];
-			var live = (Math.hypot(c[0] - ep.sx, c[1] - ep.sy) < 0.5 || Math.hypot(c[0] - ep.ex, c[1] - ep.ey) < 0.5);
-			g.appendChild(el('circle', { cx: c[0], cy: c[1], r: rad, 'class': 'snap-dot' + (live ? ' snap-dot-active' : '') }));
+			var live = (Math.hypot(c.x - ep.sx, c.y - ep.sy) < 0.5 || Math.hypot(c.x - ep.ex, c.y - ep.ey) < 0.5);
+			g.appendChild(el('circle', { cx: c.x, cy: c.y, r: rad, 'class': 'snap-dot' + (live ? ' snap-dot-active' : '') }));
 		}
 		edgeLayer.appendChild(g);
 	}
@@ -4113,15 +4243,23 @@
 		var np;
 		if (isEnd) {
 			var wx = (pt[0] - panX) / zoom, wy = (pt[1] - panY) / zoom;
-			var target = nodeAtWorld(wx, wy);
-			if (target && target.id !== n.id) {
-				// Snap to the other node's boundary, aimed from the far endpoint.
-				var otherIdx = idx === 0 ? n.pts.length - 1 : 0;
-				var oW = nodeLocalToWorld(n, n.pts[otherIdx][0] * PX_PER_CM, -n.pts[otherIdx][1] * PX_PER_CM);
-				var cbp = clipToBoundary(target, oW[0], oW[1]);
-				np = worldToLocalCm(n, cbp[0], cbp[1]);
+			// v0.8.1: other strokes' ENDS win first (exact attach); a stroke BODY
+			// never magnetises (the old clipToBoundary landed mid-line and made
+			// snapped lines hard to edit); shapes/icons still clip to boundary.
+			var csV = nearestSnapCandidate(wx, wy, n.id);
+			if (csV) {
+				np = worldToLocalCm(n, csV.x, csV.y);
 			} else {
-				np = [snapCmPt(free[0]), snapCmPt(free[1])];
+				var target = nodeAtWorld(wx, wy);
+				if (target && target.id !== n.id && !target.pts) {
+					// Snap to the other node's boundary, aimed from the far endpoint.
+					var otherIdx = idx === 0 ? n.pts.length - 1 : 0;
+					var oW = nodeLocalToWorld(n, n.pts[otherIdx][0] * PX_PER_CM, -n.pts[otherIdx][1] * PX_PER_CM);
+					var cbp = clipToBoundary(target, oW[0], oW[1]);
+					np = worldToLocalCm(n, cbp[0], cbp[1]);
+				} else {
+					np = [snapCmPt(free[0]), snapCmPt(free[1])];
+				}
 			}
 		} else {
 			np = free; // control handles: free movement, export precision only
@@ -4228,6 +4366,9 @@
 			var dp = svgPoint(ev);
 			var dwx = (dp[0] - panX) / zoom, dwy = (dp[1] - panY) / zoom;
 			var anchorNode = nodeAtWorld(dwx, dwy); // start on a node → snap to it
+			// v0.8.1: a stroke BODY is not an anchor (its ends snap as candidates);
+			// anchoring to one would clip the start onto the boundary mid-line.
+			if (anchorNode && anchorNode.pts) anchorNode = null;
 			drawDrag = {
 				type: tool, sx: ev.clientX, sy: ev.clientY,
 				// svgPoint (rect-corrected) local px — NOT raw client coords: in
@@ -4300,6 +4441,11 @@
 		closeCtxMenu();
 		ctxMenu = document.createElement('div');
 		ctxMenu.id = 'ctxMenu';
+		// v0.8.1 fix: the class carries ALL the styling (position:absolute, panel
+		// colours, border, shadow). Without it the menu rendered as an unstyled
+		// in-flow div — invisible/misplaced in real Joplin ("right-click … nothing
+		// happens") even though the harness tests passed.
+		ctxMenu.className = 'ctx-menu';
 		var groupsSeen = {};
 		for (var i = 0; i < ids.length; i++) { var n = nodeById(ids[i]); if (n && n.group) groupsSeen[n.group] = true; }
 		var anyGroup = Object.keys(groupsSeen).length > 0;
@@ -4320,11 +4466,34 @@
 			})(items[k]);
 		}
 		canvasWrap.appendChild(ctxMenu);
-		ctxMenu.style.left = ev.clientX + 'px';
-		ctxMenu.style.top = ev.clientY + 'px';
+		// Position in canvasWrap-local coordinates (the wrap sits below the
+		// menubar/toolbar — raw clientX/Y would land the menu ~120 px low/right)
+		// and clamp it inside the visible canvas.
+		var wr = canvasWrap.getBoundingClientRect ? canvasWrap.getBoundingClientRect() : { left: 0, top: 0 };
+		var mw = 170, mh = items.length * 30 + 12;
+		var ww = canvasWrap.clientWidth || 1200, wh = canvasWrap.clientHeight || 700;
+		var lx = ev.clientX - (wr.left || 0), ly = ev.clientY - (wr.top || 0);
+		if (lx + mw > ww) lx = Math.max(4, ww - mw - 4);
+		if (ly + mh > wh) ly = Math.max(4, wh - mh - 4);
+		ctxMenu.style.left = Math.max(4, lx) + 'px';
+		ctxMenu.style.top = Math.max(4, ly) + 'px';
 	}
 	svg.addEventListener('contextmenu', function (ev) {
 		if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); return; } // trackpad pinch gesture
+		// v0.8.1: right-clicking an element that is NOT selected makes it the
+		// selection first — "select the icons and right-click" now works even when
+		// only one of them was picked up, and a lone right-click on an icon still
+		// offers Clone/Export.
+		var t = ev.target;
+		var g = t && t.closest ? t.closest('g.node') : null;
+		if (g && g.dataset && g.dataset.id) {
+			var gid = g.dataset.id;
+			if (selectionNodeIds().indexOf(gid) === -1) {
+				selected = { kind: 'node', id: gid };
+				selectedMulti = [];
+				render();
+			}
+		}
 		var ids = selectionNodeIds();
 		if (!ids.length) return; // nothing selected: leave the browser/default menu alone
 		ev.preventDefault();
@@ -4540,8 +4709,12 @@
 				recordStep();
 				model.edges.push(makeEdge(edgeSource, id, newEdgeStyle));
 				trace('link created (click): ' + edgeSource + ' -> ' + id);
-				stHint.textContent = 'Link created: ' + edgeSource + ' → ' + id;
+				var srcId = edgeSource; // keep the pair for the hint
 				edgeSource = null;
+				// Click-click stays armed for the next link (multi-link flow) and
+			// nothing is auto-selected — click the new link to inspect it. The
+			// DRAG flow does select its target (one-shot gesture, see pointerup).
+				stHint.textContent = 'Link created: ' + srcId + ' → ' + id + ' — double-click it to label · pattern/arrowheads in the bar & Inspector';
 			}
 			render();
 			return;
@@ -4767,7 +4940,12 @@
 				if (target && target.id !== cd.from) {
 					recordStep();
 					model.edges.push(makeEdge(cd.from, target.id, cd.ls));
-					stHint.textContent = 'Link created: ' + cd.from + ' → ' + target.id;
+					// v0.8.1: land in Select mode WITH the new link selected — the
+					// Link tool used to stay armed and existing links looked
+					// unselectable ("I can't select the links once they are added").
+					setTool('select');
+					selected = { kind: 'edge', index: model.edges.length - 1 };
+					stHint.textContent = 'Link created: ' + cd.from + ' → ' + target.id + ' — double-click it to label · pattern/arrowheads in the bar & Inspector';
 				} else {
 					stHint.textContent = 'Link cancelled — no target node at the drop point (' + Math.round(wx / PX_PER_CM * 10) / 10 + ', ' + Math.round(-wy / PX_PER_CM * 10) / 10 + ' cm)';
 				}
@@ -4825,6 +5003,7 @@
 			if (closeTabConfirm()) return;
 			if (closeCanvasSettings()) return;
 			if (closeColorPop()) return;
+			if (linkStylePop && !linkStylePop.hidden) { closeLinkStylePop(); return; }
 			closeLabelEdit(false);
 			if (selectedMulti.length) { selectedMulti = []; render(); return; }
 			if (tool !== 'select') setTool('select');
@@ -5200,6 +5379,7 @@
 	}
 
 	function bootStart(init) {
+		if (init && (init.renderStyle === 'bw' || init.renderStyle === 'color')) renderStyle = init.renderStyle;
 		start(init);
 		fetchMissingPreviews(); // stream library previews AFTER first paint (§4.2)
 	}

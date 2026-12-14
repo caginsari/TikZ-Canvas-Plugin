@@ -835,6 +835,18 @@ export function inlineSvgCss(src: string): string {
 }
 
 /**
+ * Black & white mode (v0.8.1): strip every `<style>` block so MuPDF sees no CSS
+ * at all — class-coloured library icons then rasterise as solid black silhouettes,
+ * byte-identical to the pre-v0.8.0 ("old version") rendering the user preferred.
+ * Presentation attributes (fill="…" in the markup) are kept, exactly like MuPDF
+ * always honoured them. Documents without <style> pass through unchanged.
+ */
+export function stripSvgCss(src: string): string {
+	if (!src || !/<style[\s>]/i.test(src)) return src;
+	return src.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '');
+}
+
+/**
  * Imported-SVG icon, embedded (phase 9b). The render pipeline rasterizes the
  * library SVG to a transparent PNG (mutool, 300 dpi) and stages it in the
  * compile dir; \includegraphics letterboxes it into exactly the same carrier

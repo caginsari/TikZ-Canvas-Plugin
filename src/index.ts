@@ -21,7 +21,7 @@ import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRende
 import { openTikzCanvas, produceEditsForUndock, FigureExportResult } from './canvasDialog';
 import { initUndock } from './undock';
 import { loadSvgsLibrary, importSvgs, renameLibrary, appendImageItem, SvgsLibrary } from './svgLibrary';
-import { LibraryItem, CanvasModel, CANVAS_LIBRARY, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, downgradeImageNode, upgradeImageNode, cropSvgViewBox, inlineSvgCss } from './tikzGen';
+import { LibraryItem, CanvasModel, CANVAS_LIBRARY, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, downgradeImageNode, upgradeImageNode, cropSvgViewBox, inlineSvgCss, stripSvgCss } from './tikzGen';
 import { convertPdfToPng, svgToPng, toolBin } from './SvgConverter';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -226,7 +226,7 @@ async function resourceExists(resourceId: string): Promise<boolean> {
 }
 
 async function readSettings(): Promise<RenderSettings> {
-	const values = await joplin.settings.values(['extraPackages', 'fixedPreamble', 'timeoutSec']);
+	const values = await joplin.settings.values(['extraPackages', 'fixedPreamble', 'timeoutSec', 'iconRenderMode']);
 	const extraPackages: string[] = Array.isArray(values.extraPackages)
 		? values.extraPackages.map((s) => String(s ?? '').trim()).filter((s) => s.length > 0)
 		: (String(values.extraPackages ?? '').trim() ? [String(values.extraPackages)] : []);
@@ -234,6 +234,7 @@ async function readSettings(): Promise<RenderSettings> {
 		extraPackages,
 		fixedPreamble: String(values.fixedPreamble ?? ''),
 		timeoutSec: Number(values.timeoutSec ?? TIMEOUT_DEFAULT),
+		iconRenderMode: String(values.iconRenderMode ?? 'color') === 'bw' ? 'bw' : 'color',
 	};
 }
 
@@ -301,8 +302,8 @@ async function renderNote() {
 	// (phase 9b): imported icons are now embedded via \includegraphics instead of
 	// dashed placeholders, so pre-existing renders must be invalidated once —
 	// otherwise the hash-skip below would keep showing the old placeholder boxes.
-	const RENDER_FORMAT_VERSION = 'imgembed-v1';
-	const settingsFingerprint = hashBlockContent(RENDER_FORMAT_VERSION + JSON.stringify([settings.extraPackages, settings.fixedPreamble]));
+	const RENDER_FORMAT_VERSION = 'imgembed-v2'; // v0.8.1: icon render mode joins the fingerprint — toggling colour/bw re-renders once
+	const settingsFingerprint = hashBlockContent(RENDER_FORMAT_VERSION + JSON.stringify([settings.extraPackages, settings.fixedPreamble, settings.iconRenderMode]));
 	const compiledResources: ({ id: string; hash: string } | null)[] = new Array(blocks.length).fill(null);
 	for (let i = 0; i < blocks.length; i++) {
 		const block = blocks[i];
@@ -328,7 +329,7 @@ async function renderNote() {
 			// parsing only for hand-written blocks without a comment.
 			const model = parseCanvasModel(content) ?? parseCanvasSource(content);
 			if (model && model.nodes.some((n) => n.type === 'image' && !n.snippet)) {
-				const staged = await stageImageAssets(model, await joplin.plugins.dataDir(), compiler.binDir);
+				const staged = await stageImageAssets(model, await joplin.plugins.dataDir(), compiler.binDir, settings.iconRenderMode);
 				for (const n of model.nodes) {
 					if (n.type !== 'image' || n.snippet) continue;
 					// Drift-tolerant: the old exact-string match silently missed blocks
@@ -479,6 +480,17 @@ async function registerDefaultSettings() {
 			public: true,
 			section: 'tikzRenderer',
 		},
+		iconRenderMode: {
+			value: 'color',
+			type: SettingItemType.String,
+			label: 'Rendering style (icons + font)',
+			description:
+				'How renders/exports look. color — imported icons keep their artwork colours and labels use the sans font (current). ' +
+				'bw — the old v0.7 look: class-coloured icons render as solid black silhouettes and labels use the old Latin Modern Roman font. ' +
+				'Switching re-renders existing blocks once. Chosen in File ▸ Canvas settings… ▸ Export settings (hidden here on purpose).',
+			public: false,
+			section: 'tikzRenderer',
+		},
 	};
 	await joplin.settings.registerSettings(settings);
 }
@@ -547,7 +559,12 @@ async function stageImageAssets(
 	model: CanvasModel,
 	dataDir: string,
 	binDir: string,
+	iconMode?: string,
 ): Promise<{ files: { name: string; data: Buffer }[]; unresolved: Set<string> }> {
+	// v0.8.1: 'bw' reproduces the old (pre-v0.8.0) solid-black rendering by
+	// stripping <style> blocks instead of inlining them; 'color' keeps the
+	// artwork colours (v0.8.0 behaviour, unchanged).
+	const bw = iconMode === 'bw';
 	const files: { name: string; data: Buffer }[] = [];
 	const unresolved = new Set<string>();
 	const imageNodes = model.nodes.filter((n) => n.type === 'image' && !n.snippet);
@@ -590,9 +607,11 @@ async function stageImageAssets(
 				// contains ONLY the artwork, its aspect matches imageCarrierMm, and
 				// \includegraphics fills the carrier exactly — edge tips touch the glyph
 				// instead of stopping at the icon's internal transparent padding.
-				// Inline <style> CSS classes first: MuPDF ignores them and would
-				// rasterise class-coloured library icons pure black (v0.8.0 fix).
-				const rasterSrc = inlineSvgCss(cropSvgViewBox(src, n.imgInk));
+				// Colour mode: inline <style> CSS classes first — MuPDF ignores them
+				// and would rasterise class-coloured icons pure black (v0.8.0 fix).
+				// B&W mode (v0.8.1): strip the CSS entirely for the old silhouette look.
+				const cropped = cropSvgViewBox(src, n.imgInk);
+				const rasterSrc = bw ? stripSvgCss(cropped) : inlineSvgCss(cropped);
 				await svgToPng(toolBin(binDir, 'mutool'), rasterSrc, outPng, { timeoutMs: 15_000, dpi: 300 });
 				files.push({ name: imagePngName(n.id), data: fs.readFileSync(outPng) });
 			} catch (err) {
@@ -635,9 +654,9 @@ async function exportFigure(
 		const service = await getService();
 		// Rasterize imported icons first; unresolved ones fall back to the
 		// dashed placeholder inside generateTikz.
-		const staged = await stageImageAssets(model, await joplin.plugins.dataDir(), service.binDir);
-		const code = generateTikz(model, [...staged.unresolved]);
 		const settings = await readSettings();
+		const staged = await stageImageAssets(model, await joplin.plugins.dataDir(), service.binDir, settings.iconRenderMode);
+		const code = generateTikz(model, [...staged.unresolved]);
 		const result = await service.render(code, settings, staged.files.length > 0 ? staged.files : undefined);
 		let outPath = result.svgPath;
 		if (format === 'png') {

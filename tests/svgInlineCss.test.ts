@@ -8,7 +8,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as zlib from 'zlib';
-import { inlineSvgCss } from '../src/tikzGen';
+import { inlineSvgCss, stripSvgCss } from '../src/tikzGen';
 import { svgToPng } from '../src/SvgConverter';
 
 const MUTOOL = path.join(
@@ -108,6 +108,21 @@ describe('inlineSvgCss', () => {
 	});
 });
 
+describe('stripSvgCss (v0.8.1 B&W mode)', () => {
+	it('removes <style> blocks but keeps the markup and classes', () => {
+		const src = '<svg><defs><style>.a{fill:red}.b{stroke:blue}</style></defs><path class="a b" d="M0 0h9v9z"/></svg>';
+		const out = stripSvgCss(src);
+		expect(out).not.toContain('<style');
+		expect(out).toContain('class="a b"');
+		expect(out).toContain('d="M0 0h9v9z"');
+	});
+	it('passes documents without <style> through byte-identical', () => {
+		const src = '<svg><rect fill="#000"/></svg>';
+		expect(stripSvgCss(src)).toBe(src);
+		expect(stripSvgCss('')).toBe('');
+	});
+});
+
 (mutoolExists ? describe : describe.skip)('inlineSvgCss end-to-end (bundled mutool)', () => {
 	const classStyled = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">' +
 		'<defs><style>.cls-1{fill:#464646;}.cls-2{fill:#d9291c;}</style></defs>' +
@@ -136,6 +151,19 @@ describe('inlineSvgCss', () => {
 				if (a > 200 && Math.abs(img.px[i] - 0xd9) < 12 && Math.abs(img.px[i + 1] - 0x29) < 12 && Math.abs(img.px[i + 2] - 0x1c) < 12) { foundRed = true; break; }
 			}
 			expect(foundRed).toBe(true);
+		} finally { fs.rmSync(dir, { recursive: true, force: true }); }
+	});
+
+	it('the stripped Fortinet flame rasterises SOLID BLACK (the old B&W look, v0.8.1)', async () => {
+		// Same artwork as the colour test below; stripSvgCss removes the class
+		// rules so MuPDF falls back to its default black fill — byte-for-byte the
+		// pre-v0.8.0 rendering the user asked to keep as an option.
+		const src = '<?xml version="1.0" encoding="UTF-8"?><svg id="Security_Networking" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><defs><style>.cls-1{fill:#464646;}.cls-1,.cls-2{stroke-width:0px;}.cls-2{fill:#d9291c;}</style></defs><path class="cls-2" d="m122.13,117.7c-.73,2.43-1.78,4.53-3.01,6.34-5.7,8.3-15.31,10.49-15.31,10.49,0,0,5.93-4.74,8.8-12.81.45-1.25.83-2.59,1.09-4.01.28-1.5.44-3.07.44-4.73,0 0 .1-4.6-1.3-8.2z"/><path class="cls-1" d="m90,178.01c-41.91,0-76.01-34.1-76.01-76.01S48.09,26.01,89.99,25.99c.53,0,1.04.21,1.41.59.38.38.59.88.59,1.41v72h72.01c1.1,0,2,.9,2,2,0,41.91-34.09,76.01-76,76.01Z"/></svg>';
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inlinecss-'));
+		try {
+			const out = path.join(dir, 'bw.png');
+			await svgToPng(MUTOOL, stripSvgCss(src), out, { timeoutMs: 15_000, dpi: 300 });
+			expect(isAllBlack(decodePng(fs.readFileSync(out)))).toBe(true);
 		} finally { fs.rmSync(dir, { recursive: true, force: true }); }
 	});
 

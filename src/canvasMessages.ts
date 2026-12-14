@@ -11,8 +11,10 @@
 // there would create a cycle (canvasDialog -> undock -> canvasMessages).
 
 export interface CanvasMessageDeps {
-	/** Payload for `tikzCanvas:getInit` ({figures, initialTab, isNew, build, libraries}). */
+	/** Payload for `tikzCanvas:getInit` ({figures, initialTab, isNew, build, libraries, renderStyle}). */
 	getInit: () => any | Promise<any>;
+	/** v0.8.1: persist the rendering style chosen in File ▸ Canvas settings… ▸ Export settings. */
+	setRenderStyle?: (mode: string) => Promise<void>;
 	exportFigure?: (label: string, model: any, format: 'svg' | 'png' | 'pdf') => Promise<any>;
 	/** v0.8.0 Insert ▸ Add image / paste: persist an asset as a library item. */
 	addImageItem?: (name: string, src: string) => Promise<any>;
@@ -43,6 +45,9 @@ export async function routeCanvasMessage(message: any, deps: CanvasMessageDeps):
 	switch (message.type) {
 		case 'tikzCanvas:getInit':
 			return await deps.getInit();
+
+		case 'tikzCanvas:setRenderStyle':
+			return await deps.setRenderStyle?.(message.mode === 'bw' ? 'bw' : 'color');
 
 		case 'tikzCanvas:hideDialogButtons':
 			// The native bar is empty while the user edits. Undocked windows have

@@ -32,6 +32,9 @@ export interface RenderSettings {
 	/** Raw preamble lines inserted before `\begin{document}`. */
 	fixedPreamble: string;
 	timeoutSec: number;
+	/** v0.8.1 icon rendering mode: 'color' (inline SVG CSS, 600 dpi) or 'bw'
+	 *  (strip CSS → old solid-black look, 300 dpi). Absent = 'color'. */
+	iconRenderMode?: string;
 }
 
 export interface RenderResult {
@@ -98,8 +101,9 @@ export function buildWrapper(source: string, settings: RenderSettings): { tex: s
 	// draws labels in the UI sans face, while LaTeX's default (Latin Modern
 	// Roman) read as "looks different" next to it (user report 2026-12-13).
 	// Gated on the embedded model comment so hand-written TikZ blocks keep the
-	// document default they were written against.
-	if (source.includes(CANVAS_MODEL_PREFIX)) {
+	// document default they were written against — and on the v0.8.1 icon mode:
+	// 'bw' restores the FULL old look, including the old Latin Modern Roman font.
+	if (source.includes(CANVAS_MODEL_PREFIX) && settings.iconRenderMode !== 'bw') {
 		header.push('\\usepackage{lmodern}', '\\renewcommand{\\familydefault}{\\sfdefault}');
 	}
 	for (const pkg of settings.extraPackages) {

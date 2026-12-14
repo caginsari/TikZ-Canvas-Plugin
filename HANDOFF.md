@@ -148,3 +148,11 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
 10. [ ] §4.6 design pass — DEFERRED: needs user approval loop on mockups before shipping.
 11. Release: bump package.json + src/manifest.json to 0.8.0, write v0.8.0.md notes, tag,
     push branch+tags, watch the release pipeline (build matrix → .jpl assets → GitHub Release).
+12. [x] **Rendering-style option relocated** (user request 2026-12-14): the colour / B&W switch
+    now lives in File ▸ Canvas settings… ▸ **Export settings** (two radios in the canvas dialog,
+    both transports). The `iconRenderMode` plugin setting became `public: false` — it is the
+    hidden store, edited through the new `tikzCanvas:setRenderStyle` message (dialog + undock
+    bridge); Tools → Options no longer shows it. Help text updated.
+13. [x] **Link-creation selection semantics**: click-click stays armed and selects nothing
+    (multi-link flow; restores the phase-7 desync contract in canvasUndoRedo); the DRAG flow
+    still lands in Select mode with the new link selected (edge-styles test now drives drag).

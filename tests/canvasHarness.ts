@@ -237,7 +237,7 @@ for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode
 	'srcEditBtn', 'insertBtn', 'stOk', 'figureTabs', 'exportSvgBtn', 'exportPngBtn', 'exportPdfBtn', 'exportTikzBtn', 'snapBtn',
 	'libraryWrap', 'libImportBar', 'importHint', 'importNameInput', 'libImportBtn',
 	'importFolderBtn', 'importFilesBtn', 'importCancelBtn',
-	'toolbar', 'canvasSettings', 'setIconOnly', 'setGrid', 'setSnap', 'settingsCloseBtn',
+	'toolbar', 'canvasSettings', 'setIconOnly', 'setGrid', 'setSnap', 'setRenderColor', 'setRenderBw', 'settingsCloseBtn',
 	'styleToggleBtn', 'boldBtn', 'italicBtn', 'underlineBtn', 'fmtTextColorBtn', 'edgeStyleDd', 'edgeArrowDd', 'insertImageInput',
 	'textColorSwatch', 'gridBtn', 'footerZoom', 'lnCol', 'rightPanel',
 	'tabConfirm', 'tabConfirmMsg', 'tabConfirmSub', 'tabConfirmCancel', 'tabConfirmOk', 'leftPanel',

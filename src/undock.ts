@@ -303,6 +303,7 @@ export interface UndockOpenOpts {
 	/** Full HTML document with the literal token __TKZ_UNDOCK_DIR__ where the bridge dir goes. */
 	html: string;
 	getInit: () => any | Promise<any>;
+	setRenderStyle?: CanvasMessageDeps['setRenderStyle'];
 	exportFigure?: CanvasMessageDeps['exportFigure'];
 	importSvgs?: CanvasMessageDeps['importSvgs'];
 	renameLibrary?: CanvasMessageDeps['renameLibrary'];
@@ -422,6 +423,7 @@ export async function openUndockedCanvas(opts: UndockOpenOpts): Promise<{ ok: bo
 
 	const deps: CanvasMessageDeps = {
 		getInit: opts.getInit,
+		setRenderStyle: opts.setRenderStyle,
 		exportFigure: opts.exportFigure,
 		importSvgs: opts.importSvgs,
 		renameLibrary: opts.renameLibrary,

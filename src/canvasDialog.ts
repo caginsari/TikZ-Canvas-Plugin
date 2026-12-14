@@ -142,6 +142,7 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .settings-body { margin-top:12px; display:flex; flex-direction:column; gap:9px; }
 .set-row { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--text); cursor:pointer; }
 .set-row input { accent-color:var(--accent); width:14px; height:14px; cursor:pointer; }
+.set-group { margin:12px 0 6px; font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; opacity:.65; }
 .toolbar .sep, .sep { width:1px; height:24px; background:var(--border); margin:0 5px; flex:0 0 auto; }
 .toolbar .spacer, .spacer { flex:1 1 auto; }
 .tbtn { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border-radius:6px; background:var(--btn-bg); border:1px solid var(--btn-border); color:var(--btn-text); font-size:12.5px; white-space:nowrap; cursor:pointer; transition:background .1s ease,border-color .1s ease; }
@@ -330,7 +331,7 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .glyph-arrowhead-w { fill:#fff; stroke:none; pointer-events:none; }
 .connect-preview { stroke:var(--accent) !important; stroke-dasharray:5 4; pointer-events:none; }
 .edge-line { stroke:#e8eaed; stroke-width:1.6; fill:none; pointer-events:none; }
-.edge-hit { stroke:transparent; stroke-width:10; fill:none; cursor:pointer; }
+.edge-hit { stroke:transparent; stroke-width:14; fill:none; cursor:pointer; }
 .edge-dashed .edge-line { stroke-dasharray:6 4; }
 .edge-dashdot .edge-line { stroke-dasharray:9 3 2 3; }
 /* Both endpoints in the current node selection → the edge follows it on
@@ -405,6 +406,17 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .snap-dot { fill:none; stroke:#f472b6; stroke-width:1.6; pointer-events:none; }
 /* Right-click selection menu (v0.8.0): Group / Ungroup / Clone / Export. */
 .ctx-menu { position:absolute; z-index:60; background:var(--btn-bg); border:1px solid var(--btn-border); border-radius:6px; padding:4px; display:flex; flex-direction:column; gap:2px; min-width:110px; box-shadow:0 4px 14px rgba(0,0,0,.45); }
+/* Split-caret on the Link tool button (v0.8.1): one connector control — the
+   main face arms the tool, the caret picks the stroke pattern for new links.
+   Attached to the button (no gap) so it reads as ONE control, like a split
+   button in every other editor. */
+.tbtn-caret { margin-left:-1px; padding:0 5px; border-top-left-radius:0; border-bottom-left-radius:0; min-width:20px; }
+.tbtn-caret.open { background:var(--btn-hover, rgba(255,255,255,.08)); }
+/* The pattern popup under the caret — fixed-positioned (viewport coords),
+   same visual language as the right-click menu. */
+#linkStylePop { position:fixed; z-index:70; background:var(--btn-bg); border:1px solid var(--btn-border); border-radius:6px; padding:4px; display:flex; flex-direction:column; gap:2px; min-width:130px; box-shadow:0 6px 18px rgba(0,0,0,.5); }
+#linkStylePop[hidden] { display:none; }
+#linkStylePop .ctx-item.on { color:var(--accent); }
 .ctx-item { background:none; border:none; color:var(--text); font:inherit; text-align:left; padding:5px 9px; border-radius:4px; cursor:pointer; }
 .ctx-item:hover { background:var(--btn-hover, rgba(255,255,255,.08)); }
 .snap-dot.snap-dot-active { fill:#f472b6; }
@@ -694,7 +706,9 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
             <li><b>Select</b> — click an element to select it, drag to move. Eight handles resize (corners scale both axes), the round handle above rotates.</li>
             <li><b>Smart guides</b> — while moving a single element, its edges and centres magnet onto the matching lines of other elements (within ~7 px) and a pink guide shows the alignment. Works independently of the grid Snap toggle.</li>
             <li><b>Multi-select</b> — Ctrl/Cmd+click adds or removes elements; move, align, distribute or delete the whole group together.</li>
-            <li><b>Drawing tools</b> — Line / Arrow / Curve: drag on empty canvas; endpoints snap to element boundaries. Link / eBGP: drag from a source element onto a target (or click both). Text and Equation: click, then type.</li>
+            <li><b>Drawing tools</b> — Line / Arrow / Curve: drag on empty canvas; endpoints snap to element boundaries AND to the free ends of existing strokes (pink rings mark every attachable end while you draw — release within ~12 px and the end attaches exactly). Link: drag from a source element onto a target (or click both); the small ▾ next to the Link button picks the stroke pattern (solid / dashed / dash-dot) for new links.</li>
+            <li><b>Groups</b> — Ctrl/Cmd+click (or marquee) several elements, then right-click ▸ Group: they move/delete together and a plain click on any member selects the whole group. The same menu offers Clone, Export… (ships only the group) and Ungroup.</li>
+            <li><b>Links</b> — after creating a link you stay in Select mode with it selected: double-click it to type a label; stroke pattern, arrowheads (→ / ↔), colour and width live in the formatting row and the Inspector's Edge section.</li>
             <li><b>Pen (freehand)</b> — drag to draw a stroke by hand; it is smoothed and exported as a TikZ <code>plot[smooth]</code>, so the note renders the same curve you drew. The box handles scale it like any other element.</li>
             <li><b>Curve editing</b> — select a drawn Line / Arrow / Curve to edit its <i>vertices</i>: square handles move the endpoints, and a curve additionally shows two round control handles (with dashed arms) that shape the bend freely — S-curves, loops, tight arcs. Dragging an endpoint carries its control arm along; endpoints re-magnet onto other elements. Holding <b>Shift</b> while drawing a curve flips the bend to the other side of the chord.</li>
             <li><b>Z-order</b> — the Inspector's <b>Front</b> / <b>Back</b> buttons move the selected element to the top / bottom of the draw order (what overlaps what in the canvas and in the TikZ).</li>
@@ -757,13 +771,15 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
             <li><b>TikZ</b> — copies the generated source to the clipboard; paste it into any LaTeX document or TikZ renderer.</li>
             <li><b>SVG</b> — compiles the current figure and saves a vector file into a folder you pick.</li>
             <li><b>PNG</b> — same, as a 300 dpi raster image.</li>
+            <li><b>PDF</b> — ships the compile's own vector PDF: crisp text, true print geometry (no raster round-trip).</li>
           </ul>
-          <p>Filenames follow <code>tikz-&lt;figure-label&gt;.svg|png</code>. Exports use the same compiler as the note render, so what you export is exactly what the note shows.</p>
+          <p>Filenames follow <code>tikz-&lt;figure-label&gt;.svg|png|pdf</code>. Exports use the same compiler as the note render, so what you export is exactly what the note shows.</p>
         </div>
         <div class="help-article" id="help-render">
           <h3>Rendering &amp; settings</h3>
           <ul>
             <li><b>Render TikZ</b> compiles every tikz block of the open note with a bundled Tectonic + MuPDF toolchain and replaces each block with its picture.</li>
+            <li><b>Rendering style</b> (File ▸ Canvas settings… ▸ Export settings) — <i>color</i>: imported icons keep their artwork colours and labels use the sans font. <i>bw</i>: the old v0.7 look — class-coloured icons render as solid black silhouettes and labels use the old Latin Modern Roman font. Switching re-renders existing blocks once.</li>
             <li><b>Caching</b> — blocks whose content (and compiler settings) did not change are skipped, so re-rendering a big note is cheap. The first compile downloads the TeX package cache and can take about a minute; a pre-warm runs shortly after Joplin starts.</li>
             <li><b>Settings</b> (Tools → Options → TikZ Renderer): <i>Extra LaTeX packages</i> (one per line, e.g. pgfplots), <i>Fixed preamble</i> (raw lines before \begin{document}), <i>Compile timeout</i> in seconds.</li>
             <li><b>Known gap</b> — shading features (\shade, colour gradients) are not supported by the bundled toolchain; the render toast tells you when a block used them.</li>
@@ -796,7 +812,7 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
           <h3>Keyboard shortcuts</h3>
           <p><b>Tools (single key)</b></p>
           <ul>
-            <li><kbd>V</kbd> Select · <kbd>M</kbd> Equation · <kbd>N</kbd> Link · <kbd>B</kbd> eBGP link</li>
+            <li><kbd>V</kbd> Select · <kbd>M</kbd> Equation · <kbd>N</kbd> Link · <kbd>L</kbd> Line · <kbd>A</kbd> Arrow · <kbd>C</kbd> Curve · <kbd>P</kbd> Pen · <kbd>T</kbd> Text · <kbd>X</kbd> Delete tool</li>
             <li><kbd>L</kbd> Line · <kbd>A</kbd> Arrow · <kbd>C</kbd> Curve · <kbd>T</kbd> Text · <kbd>X</kbd> Delete tool</li>
           </ul>
           <p><b>Editing</b></p>
@@ -822,6 +838,9 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
         <label class="set-row"><input type="checkbox" id="setIconOnly" /> Icon-only toolbar — hide tool labels (tooltips stay)</label>
         <label class="set-row"><input type="checkbox" id="setGrid" checked /> Show the canvas grid</label>
         <label class="set-row"><input type="checkbox" id="setSnap" checked /> Snap placements to the 0.25 cm grid</label>
+        <div class="set-group">Export settings — rendering style</div>
+        <label class="set-row"><input type="radio" name="renderStyle" id="setRenderColor" /> Colour icons + sans-serif labels (current look)</label>
+        <label class="set-row"><input type="radio" name="renderStyle" id="setRenderBw" /> Black &amp; white icons + old Roman font (v0.7 look)</label>
       </div>
       <div class="confirm-sub">Preferences are remembered on this machine.</div>
       <div class="confirm-actions"><button type="button" id="settingsCloseBtn" class="tbtn">Close</button></div>
@@ -1033,7 +1052,10 @@ async function openTikzCanvasInner(
 	const handle = await ensureCanvasDialog();
 	// isNew: the note has no figure tabs at all — the dialog is "a new diagram
 	// at the cursor" (the view then shows its single auto-created tab as such).
-	const initJson = JSON.stringify({ figures, initialTab, isNew: figures.length === 0, libraries: libraries || [] });
+	// v0.8.1: the rendering style (colour vs old B&W) is chosen in File ▸
+	// Canvas settings… ▸ Export settings; the plugin setting is its hidden store.
+	const renderStyle = (await joplin.settings.values(['iconRenderMode'])).iconRenderMode === 'bw' ? 'bw' : 'color';
+	const initJson = JSON.stringify({ figures, initialTab, isNew: figures.length === 0, libraries: libraries || [], renderStyle });
 	const tHtml = Date.now();
 	await joplin.views.dialogs.setHtml(handle, buildHtml(initJson, previews));
 	debugLog(`openTikzCanvas: setHtml done in ${Date.now() - tHtml}ms (${BUILD_TAG})`);
@@ -1048,7 +1070,10 @@ async function openTikzCanvasInner(
 	try {
 		await (joplin.views.panels as any).onMessage(handle, async (message: any) =>
 			routeCanvasMessage(message, {
-				getInit: () => ({ figures, initialTab, isNew: figures.length === 0, build: BUILD_TAG, libraries: libraries || [] }),
+				getInit: () => ({ figures, initialTab, isNew: figures.length === 0, build: BUILD_TAG, libraries: libraries || [], renderStyle }),
+				setRenderStyle: async (mode: string) => {
+					await joplin.settings.setValue('iconRenderMode', mode === 'bw' ? 'bw' : 'color');
+				},
 				exportFigure,
 				importSvgs,
 				renameLibrary,
@@ -1262,13 +1287,17 @@ async function undockFromDialog(
 	// A diagram that ends up empty after decoding is a "new" diagram again.
 	isNew = undockFigures.length === 0;
 	const initTab = Math.max(0, Math.min(Number(tab) || 0, Math.max(0, undockFigures.length - 1)));
+	const renderStyle = (await joplin.settings.values(['iconRenderMode'])).iconRenderMode === 'bw' ? 'bw' : 'color';
 	const html = await buildUndockHtml(
-		JSON.stringify({ figures: undockFigures, initialTab: initTab, isNew, libraries: libraries || [] }),
+		JSON.stringify({ figures: undockFigures, initialTab: initTab, isNew, libraries: libraries || [], renderStyle }),
 		previews,
 	);
 	return await openUndockedCanvas({
 		html,
-		getInit: () => ({ figures: undockFigures, initialTab: initTab, isNew, build: BUILD_TAG, libraries: libraries || [] }),
+		getInit: () => ({ figures: undockFigures, initialTab: initTab, isNew, build: BUILD_TAG, libraries: libraries || [], renderStyle }),
+		setRenderStyle: async (mode: string) => {
+			await joplin.settings.setValue('iconRenderMode', mode === 'bw' ? 'bw' : 'color');
+		},
 		exportFigure,
 		importSvgs,
 		renameLibrary,

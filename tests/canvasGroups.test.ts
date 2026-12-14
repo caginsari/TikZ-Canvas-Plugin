@@ -53,8 +53,11 @@ describe('grouping (v0.8.0)', () => {
 		fire(nodeEl(ids[0]), 'pointerdown', { clientX: 450, clientY: 350, ctrlKey: true });
 		expect(registry['stSel']!.textContent).toBe('Sel: 2');
 
-		// Right-click → menu with Group.
+		// Right-click → menu with Group. The menu element must carry its .ctx-menu
+		// class — without it the whole menu renders unstyled and "nothing happens"
+		// in real Joplin (v0.8.1 fix).
 		fire(registry['canvas'], 'contextmenu', { clientX: 400, clientY: 300 });
+		expect((registry['ctxMenu'] as El)._classes.has('ctx-menu')).toBe(true);
 		expect(ctxItems().some((c) => c.textContent === 'Group')).toBe(true);
 		clickCtx('Group');
 		const m1 = exportedModel();

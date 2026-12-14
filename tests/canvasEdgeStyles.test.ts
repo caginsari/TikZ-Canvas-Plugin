@@ -2,10 +2,19 @@
 // → TikZ export) and the Link-tool style dropdown that replaces the old
 // separate eBGP / solid-link buttons.
 import { describe, it, expect } from 'vitest';
-import { bootView, registry, fire } from './canvasHarness';
+import { bootView, registry, fire, exportedModel, toolbarBtns, svgEl } from './canvasHarness';
 import { generateTikz, edgeLineStyle, edgeArrow } from '../src/tikzGen';
 
 type El = any;
+
+function toolBtn(name: string): El { return toolbarBtns.find((b) => b.dataset.tool === name); }
+
+function nodeEl(id: string): El {
+	const svg = registry['canvas'] as El;
+	const viewport = svg.children.find((c: El) => c._attrs && c._attrs.id === 'viewport');
+	const nodes = viewport.children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
+	return nodes.children.find((c: El) => c.dataset && c.dataset.id === id);
+}
 
 function flush(): Promise<void> {
 	return new Promise((r) => setTimeout(r, 0));
@@ -105,19 +114,86 @@ describe('edge line styles + arrowheads (v0.8.0)', () => {
 		expect(arrowHeads(edgeGroup()).length).toBe(1);
 	});
 
-	it('Link tool carries a stroke-pattern dropdown for new links (eBGP button gone)', async () => {
+	it('Link tool carries a split-caret pattern picker (no separate dropdown, eBGP button gone)', async () => {
 		(globalThis as any).window.__TIKZ_INIT__ = INIT;
 		(globalThis as any).window.webviewApi = { postMessage: async () => ({ ok: true }) };
 		await bootView();
 		await flush();
 
 		expect(registry['tool-edgeDashed']).toBeFalsy(); // redundant button removed (§4.5)
-		const sel = registry['linkStyleSel'] as El;
-		expect(sel).toBeTruthy();
-		expect(sel.children.map((o: El) => o.textContent)).toEqual(['Solid', 'Dashed', 'Dash-dot']);
-		sel.value = 'dashdot';
-		fire(sel, 'change', {});
+		expect(registry['linkStyleSel']).toBeFalsy();    // the stray separate <select> is gone (v0.8.1)
+		const caret = registry['linkStyleBtn'] as El;
+		expect(caret).toBeTruthy();
+		// The caret rides right after the Link button — one attached control.
+		fire(caret, 'click', {});
 		await flush();
+		const pop = registry['linkStylePop'] as El;
+		expect(pop).toBeTruthy();
+		expect(pop.hidden).toBe(false);
+		expect(pop.children.map((c: El) => c.textContent)).toEqual(['Solid', 'Dashed', 'Dash-dot']);
+		// Picking Dash-dot closes the popup and arms it for new links.
+		const dd = pop.children.find((c: El) => c.textContent === 'Dash-dot');
+		fire(dd, 'click', {});
+		await flush();
+		expect(pop.hidden).toBe(true);
 		expect(registry['stHint'].textContent).toContain('dash-dot');
+
+		// A link created now carries the picked pattern end-to-end. (The view
+		// IIFE is shared per file — earlier tests mutated the model, so count
+		// relative to what exists before this scenario.)
+		const before = exportedModel().edges.length;
+		const ids = exportedModel().nodes.map((n: any) => n.id);
+		fire(toolBtn('edge'), 'click', {});
+		fire(nodeEl(ids[0]), 'pointerdown', { clientX: 450, clientY: 350 });
+		fire(nodeEl(ids[1]), 'pointerdown', { clientX: 750, clientY: 350 });
+		await flush();
+		const edges = exportedModel().edges;
+		expect(edges).toHaveLength(before + 1);
+		expect(edges[edges.length - 1].lineStyle).toBe('dashdot');
+	});
+
+	it('creating a link lands in Select mode with the new link selected (Inspector wakes up)', async () => {
+		(globalThis as any).window.__TIKZ_INIT__ = INIT;
+		(globalThis as any).window.webviewApi = { postMessage: async () => ({ ok: true }) };
+		await bootView();
+		await flush();
+
+		const before = exportedModel().edges.length;
+		const ids = exportedModel().nodes.map((n: any) => n.id);
+		fire(toolBtn('edge'), 'click', {});
+		// Drag-to-connect (the drag flow lands in Select with the new link
+		// selected; click-click stays armed for multi-link drawing).
+		fire(nodeEl(ids[0]), 'pointerdown', { clientX: 450, clientY: 350 });
+		// Screen point of node b (6 cm) through the live viewport transform.
+		const vp = (registry['canvas'] as El).children.find((c: El) => c._attrs && c._attrs.id === 'viewport');
+		const tm = /translate\((-?[\d.]+),(-?[\d.]+)\) scale\(([\d.]+)\)/.exec(vp._attrs.transform || '');
+		const bx = 6 * 45 * Number(tm![3]) + Number(tm![1]);
+		const by = Number(tm![2]);
+		fire(svgEl, 'pointermove', { clientX: bx - 60, clientY: by });
+		fire(svgEl, 'pointerup', { clientX: bx, clientY: by });
+		await flush();
+
+		// Tool auto-returned to Select and the fresh link is the selection:
+		// the format-row link controls are live and the Inspector shows Edge.
+		expect((registry['tool-select'] as El).classList.contains('active')).toBe(true);
+		expect((registry['edgeStyleDd'] as El).disabled).toBe(false);
+		expect(registry['inspectorBody']._innerHTML).toContain('Link ·');
+
+		// The Edge inspector edits the NEW link (it is the selection): arrowheads,
+		// label, and delete — all relative to the shared per-file model.
+		const ar = registry['inspEdgeArrow'] as El;
+		ar.value = 'both';
+		fire(ar, 'change', {});
+		await flush();
+		expect(exportedModel().edges[before].arrow).toBe('both');
+		const lb = registry['inspEdgeLabel'] as El;
+		lb.value = 'peer';
+		fire(lb, 'change', {});
+		await flush();
+		expect(exportedModel().edges[before].label).toBe('peer');
+
+		fire(registry['inspEdgeDelete'] as El, 'click', {});
+		await flush();
+		expect(exportedModel().edges).toHaveLength(before);
 	});
 });

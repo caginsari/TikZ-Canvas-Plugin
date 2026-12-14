@@ -28,12 +28,23 @@ function expectPt(a: [number, number], b: [number, number]): void {
 	expect(a[1]).toBeCloseTo(b[1], 6);
 }
 
-/** The live draw-preview group (inside the edges layer), or null. */
+function nodeLayerEl(id: string): El {
+	const svg = registry['canvas'] as El;
+	const viewport = svg.children.find((c: El) => c._attrs && c._attrs.id === 'viewport');
+	const nodes = viewport.children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
+	return nodes.children.find((c: El) => c.dataset && c.dataset.id === id);
+}
+
+/** The live draw-preview group (inside the edges layer), or null. The LAST one:
+ *  in the fake DOM removeDrawPreview() cannot find elements created via
+ *  setAttribute('id'), so a gesture can leave stale groups behind — the newest
+ *  preview is always the last child. (Real browsers dedupe correctly.) */
 function drawPreview(): El | null {
 	const svg = registry['canvas'] as El;
 	const viewport = svg.children.find((c: El) => c._attrs && c._attrs.id === 'viewport');
 	const edges = viewport.children.find((c: El) => c._attrs && c._attrs.id === 'edges');
-	return edges.children.find((c: El) => c._attrs && c._attrs.id === 'drawPreview') || null;
+	const all = edges.children.filter((c: El) => c._attrs && c._attrs.id === 'drawPreview');
+	return all.length ? all[all.length - 1] : null;
 }
 
 describe('stroke-endpoint snapping (v0.8.0)', () => {
@@ -122,6 +133,69 @@ describe('stroke-endpoint snapping (v0.8.0)', () => {
 				}
 			}
 		}
+	});
+
+	// v0.8.1: releasing WITHIN the 6 px body-hit radius of a stroke end (but past
+	// the click-jitter gate) used to clip onto the stroke's boundary rectangle —
+	// the line ended a few px off, on the thin rect edge, reading as "snapped to
+	// the middle/side of the line". Endpoint candidates now win: exact attach.
+	it('an end released on a stroke endpoint attaches EXACTLY (no boundary clip)', async () => {
+		await bootView();
+		const L1 = exportedModel().nodes[0]; // scenario 1's horizontal line
+		const endB = absEnd(L1, 'last');
+		fire(toolBtn('line'), 'click', {});
+		// Aim ~5 px off the true end: inside nodeAtWorld's 6 px radius, outside
+		// nothing — the old code magnetised to the boundary rect here instead.
+		const cb = clientOf(endB, 4, -3);
+		// Start well away from every existing end (>12 px) so only the END snaps.
+		fire(svgEl, 'pointerdown', { clientX: cb.clientX + 60, clientY: cb.clientY + 90 });
+		fire(svgEl, 'pointermove', { clientX: cb.clientX + 8, clientY: cb.clientY + 2 });
+		fire(svgEl, 'pointermove', { clientX: cb.clientX, clientY: cb.clientY });
+		const prev = drawPreview();
+		// ≥1 active marker (L2's ends coincide with L1's, so the same spot can
+		// contribute two candidates).
+		expect(prev!.children.filter((c: El) => c._classes && c._classes.has('snap-dot-active')).length).toBeGreaterThan(0);
+		fire(svgEl, 'pointerup', { clientX: cb.clientX, clientY: cb.clientY });
+
+		const all = exportedModel().nodes;
+		const L5 = all[all.length - 1];
+		expect(L5.type).toBe('line');
+		expectPt(absEnd(L5, 'last'), endB); // EXACT — the clip would miss by ~0.5 cm
+	});
+
+	// v0.8.1: straight strokes sample ALONG the segment, so nodeAtWorld hits their
+	// body — the Link tool can now drop onto the middle of an existing line (with
+	// only the two ends sampled, a mid-line drop missed and cancelled).
+	it('the Link tool drops onto the MIDDLE of an existing line (body hit)', async () => {
+		await bootView();
+		// A fresh line of its own: scenario 1's L1 has a coincident snapped twin
+		// (L2), and nodeAtWorld walks topmost-first, so the drop would target L2.
+		fire(toolBtn('line'), 'click', {});
+		fire(svgEl, 'pointerdown', { clientX: 250, clientY: 250 });
+		fire(svgEl, 'pointermove', { clientX: 550, clientY: 250 });
+		fire(svgEl, 'pointerup', { clientX: 550, clientY: 250 });
+		const all = exportedModel().nodes;
+		const M = all[all.length - 1];
+		expect(M.type).toBe('line');
+
+		// A source router well away from every stroke.
+		fire(registry['canvasWrap'], 'drop', { clientX: 250, clientY: 520, dataTransfer: { getData: () => 'router' } });
+		const nodes = exportedModel().nodes;
+		const router = nodes[nodes.length - 1];
+		expect(router.type).toBe('router');
+
+		const cm: [number, number] = [(absEnd(M, 'first')[0] + absEnd(M, 'last')[0]) / 2, (absEnd(M, 'first')[1] + absEnd(M, 'last')[1]) / 2];
+		const c = clientOf(cm); // dead centre of M — >100 px from both ends
+		const routerEl = nodeLayerEl(router.id);
+		fire(toolBtn('edge'), 'click', {});
+		fire(routerEl, 'pointerdown', { clientX: 250, clientY: 520 });
+		fire(svgEl, 'pointermove', { clientX: c.clientX, clientY: c.clientY });
+		fire(svgEl, 'pointerup', { clientX: c.clientX, clientY: c.clientY });
+
+		const edges = exportedModel().edges;
+		expect(edges).toHaveLength(1);
+		expect(edges[0].from).toBe(router.id);
+		expect(edges[0].to).toBe(M.id); // the body hit — ends-only sampling missed this
 	});
 
 });
