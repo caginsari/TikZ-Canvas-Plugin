@@ -29,3 +29,18 @@ Cycle-2 probes that came back clean: undock `cleanup()` closes poll timer + fs w
 destroys window + removes its dir; export slug sanitisation (`[^a-z0-9]→-`, 'figure'
 fallback); `fitToContent` empty-model guard; every function named in the Escape chain is
 defined; TOOL_KEYS/TOOLS parity (cycle 1).
+
+## Cycle 3 — 2026-12-14 (field survival + clone fidelity)
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B7 | M | group clone edge remap | `cloneSelectionAsGroup` rebuilt inter-member edges from `label`+`dashed` only, so clones silently lost dash pattern, arrowheads, colour and width — same stripping family as the old makeFigure bug. | FIXED (v0.8.3) — deep-copy every field, remap endpoints; regression test draws + styles its own link first |
+
+Cycle-3 probes that came back clean: `mapNode` field survival across reopen (pts,
+group, imageId, imageHash, style keys), zoom clamps (ZOOM_MIN/MAX on wheel + fit),
+export slug sanitisation, undock cleanup (pollTimer/watcher/destroy/rmSync all closed).
+
+**Test-harness lessons recorded while fixing B7** (not product bugs): the view boots
+once per test file, so tests share one mutable model — later tests must not assume a
+pristine state; `render()` rebuilds node/edge groups, so element references must be
+re-queried after any press; click-click link creation stays armed and selects nothing.

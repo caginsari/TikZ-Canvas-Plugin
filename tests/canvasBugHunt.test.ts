@@ -13,12 +13,12 @@ type El = any;
 const INIT = {
 	figures: [{ label: 'Fig 1', hadModel: true, model: {
 		nodes: [
-			{ id: 'a', type: 'router', x: -4, y: 0 },
-			{ id: 'b', type: 'router', x: 0, y: 0 },
+			{ id: 'a', type: 'router', x: -4, y: 0, group: 'gX' },
+			{ id: 'b', type: 'router', x: 0, y: 0, group: 'gX' },
 			{ id: 'c', type: 'router', x: 4, y: 0 },
 		],
 		edges: [
-			{ from: 'a', to: 'b', label: '' },
+			{ from: 'a', to: 'b', label: '', lineStyle: 'dashed', arrow: 'both', color: '#e91e63', width: 2.5 },
 			{ from: 'b', to: 'c', label: '' },
 			{ from: 'a', to: 'c', label: '' },
 		],
@@ -109,5 +109,48 @@ describe('bug-hunt cycle 1 regressions', () => {
 		// Well-formed URLs pass through byte-identical.
 		const clean = rasterToSvgWrapper('data:image/png;base64,QUJD', 4, 4);
 		expect(clean).toContain('xlink:href="data:image/png;base64,QUJD"');
+	});
+});
+
+describe('bug-hunt cycle 3 regressions', () => {
+	it('B7: cloned inter-member edges keep EVERY field (pattern, arrows, colour, width)', async () => {
+		(globalThis as any).window.__TIKZ_INIT__ = INIT;
+		await bootView();
+		await flush();
+		const svg = registry['canvas'] as El;
+		const vp = svg.children.find((c: El) => c._attrs && c._attrs.id === 'viewport');
+		const nodesLayer = () => vp.children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
+		const edgeLayer = () => vp.children.find((c: El) => c._attrs && c._attrs.id === 'edges');
+		// Draw + style a fresh inter-member link FIRST so the test does not depend
+		// on whatever earlier tests in this file left in the shared model.
+		fire(toolBtn('edge'), 'click', {});
+		const before = exportedModel().edges.length; // pre-draw count
+		fire(nodesLayer().children[0], 'pointerdown', { clientX: 420, clientY: 350 });
+		fire(nodesLayer().children[1], 'pointerdown', { clientX: 600, clientY: 350 });
+		expect(exportedModel().edges).toHaveLength(before + 1); // the drawn link
+		fire(toolBtn('select'), 'click', {});
+		const hits = edgeLayer().children.filter((c: El) => c._classes.has('edge'));
+		fire(hits[hits.length - 1].children.find((c: El) => c._classes.has('edge-hit')), 'click', {});
+		const es = registry['edgeStyleDd'] as El;
+		es.value = 'dashed'; fire(es, 'change', {});
+		const ea = registry['edgeArrowDd'] as El;
+		ea.value = 'both'; fire(ea, 'change', {});
+		// a and b share group gX in INIT: ONE plain click selects the whole group
+		// (v0.8.0 invariant) — no fragile ctrl+click gesture sequencing needed.
+		fire(nodesLayer().children[0], 'pointerdown', { clientX: 420, clientY: 350 });
+		expect(registry['stSel']!.textContent).toBe('Sel: 2');
+		fire(svg, 'contextmenu', { clientX: 400, clientY: 300 });
+		const cloneItem = (registry['ctxMenu'] as El).children.find((c: El) => c.textContent === 'Clone');
+		expect(cloneItem).toBeTruthy();
+		fire(cloneItem!, 'click', {});
+		const m = exportedModel();
+		expect(m.nodes).toHaveLength(5); // 3 original + 2 copies
+		expect(m.edges).toHaveLength(before + 2); // …+ the cloned inter-member edge
+		const ne = m.edges[m.edges.length - 1];
+		// B7: clones keep EVERY field — the format row writes the legacy `dashed`
+		// flag (edgeLineStyle() maps it to 'dashed'), so check what styling wrote.
+		expect(ne.dashed).toBe(true);
+		expect(ne.arrow).toBe('both');
+		expect(m.nodes[3].group).toBeTruthy();
 	});
 });

@@ -2392,10 +2392,16 @@
 			copies.push(copy);
 		}
 		// Edges between cloned members come along, remapped to the copies.
+		// Bug-hunt cycle 3 (B7): copy EVERY field — this used to rebuild the edge
+		// from label+dashed only, so clones silently lost dash pattern, arrowheads,
+		// colour and width (same stripping family as the old makeFigure bug).
 		for (var e = 0; e < model.edges.length; e++) {
 			var ed = model.edges[e];
 			if (idMap[ed.from] && idMap[ed.to]) {
-				model.edges.push({ from: idMap[ed.from], to: idMap[ed.to], label: ed.label || '', dashed: !!ed.dashed });
+				var ne = JSON.parse(JSON.stringify(ed));
+				ne.from = idMap[ed.from];
+				ne.to = idMap[ed.to];
+				model.edges.push(ne);
 			}
 		}
 		selectedMulti = copies.map(function (c) { return c.id; });
