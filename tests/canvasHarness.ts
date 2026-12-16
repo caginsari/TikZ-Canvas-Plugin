@@ -63,6 +63,9 @@ function makeEl(tag: string): El {
 		if (k === 'class') el._classes = new Set(String(v).split(/\s+/).filter(Boolean)); // keep classList in sync
 	};
 	el.getAttribute = (k: string) => (k in el._attrs ? el._attrs[k] : null);
+	// Real DOM parity (Graphic Styles v0.8.4): the view clears presentation
+	// attributes with removeAttribute when a style field goes back to default.
+	el.removeAttribute = (k: string) => { delete el._attrs[k]; };
 	el.appendChild = (c: El) => { c.parent = el; el.children.push(c); return c; };
 	el.insertBefore = (c: El, ref: El | null) => {
 		c.parent = el;
@@ -128,9 +131,18 @@ function tagFor(html: string, id: string): { tag: string; end: number } {
 
 function onInnerHTML(el: El): void {
 	if (el.id !== 'inspectorBody') return; // sourceView HTML is never read back
-	el.children.slice().forEach((old) => { if (old._inspChild) el.removeChild(old); });
+	// v0.8.4: materialized controls whose id vanished from the new render must
+	// also leave the registry — real getElementById would return null, and tests
+	// assert absence (e.g. shapes have no dash-pattern select).
+	el.children.slice().forEach((old) => {
+		if (!old._inspChild) return;
+		if (registry[old.id] === old) delete registry[old.id];
+		el.removeChild(old);
+	});
 	const html = el._innerHTML;
-	for (const m of html.matchAll(/id="(insp\w+)"/g)) {
+	// v0.8.4: the inspector grew Graphic-Styles controls with `gs*` ids — they
+	// are materialized like the classic `insp*` ones.
+	for (const m of html.matchAll(/id="((?:insp|gs)\w+)"/g)) {
 		const id = m[1];
 		const child = makeEl(id === 'inspSnippet' ? 'textarea' : 'input');
 		child.id = id;

@@ -334,6 +334,13 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .edge-hit { stroke:transparent; stroke-width:14; fill:none; cursor:pointer; }
 .edge-dashed .edge-line { stroke-dasharray:6 4; }
 .edge-dashdot .edge-line { stroke-dasharray:9 3 2 3; }
+/* Dotted (v0.8.4): near-zero dashes + round caps read as dots — the export's
+   TikZ dotted pattern does the same regardless of the cap-style setting. */
+.edge-dotted .edge-line { stroke-dasharray:0.1 5; stroke-linecap:round; }
+/* Graphic Styles (v0.8.4) stroked arrow tips — open (V, TikZ To) and
+   bar (perpendicular, TikZ Bar). Filled variants reuse .glyph-arrowhead. */
+.gs-head-open { fill:none; stroke:#e8eaed; stroke-width:1.7; pointer-events:none; }
+.gs-head-bar { fill:none; stroke:#e8eaed; stroke-width:2.2; pointer-events:none; }
 /* Both endpoints in the current node selection → the edge follows it on
    move/delete, so show it as part of the selection (user colours paint
    inline and still win). Listed BEFORE .edge.selected so an explicitly
@@ -595,7 +602,7 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
     <span class="color-btn" title="Fill color of the selected shape — any colour"><input type="color" id="fillColorInput" class="swatch-input" value="#2f6fed"></span>
     <span class="color-btn" title="Stroke color of the selected shape — any colour"><input type="color" id="strokeColorInput" class="swatch-input" value="#f0b429"></span>
     <span class="dd" title="Stroke width of the selected shape"><select id="strokeWidthDd" style="max-width:70px"><option value="">Default</option><option value="1">1 pt</option><option value="2">2 pt</option><option value="3">3 pt</option><option value="4">4 pt</option></select></span>
-    <span class="dd" title="Stroke pattern of the selected link — solid, dashed or dash-dot (exports as TikZ dashed / dash dot)"><select id="edgeStyleDd" style="max-width:104px" disabled><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dashdot">Dash-dot</option></select></span>
+    <span class="dd" title="Stroke pattern of the selected link — solid, dashed, dotted or dash-dot (exports as TikZ dashed / dotted / dash dot)"><select id="edgeStyleDd" style="max-width:104px" disabled><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option><option value="dashdot">Dash-dot</option></select></span>
     <span class="dd" title="Arrowheads of the selected link — none, one at the target end, or both ends (exports as TikZ -> / <->)"><select id="edgeArrowDd" style="max-width:96px" disabled><option value="none">No arrows</option><option value="end">Arrow →</option><option value="both">↔ Both ends</option></select></span>
     <span class="sep"></span>
     <button id="alignLeftBtn" class="tbtn icon-only" title="Align the selected element to the left edge of the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3v10M5 4h9M5 8h6M5 12h8"/></svg></button>

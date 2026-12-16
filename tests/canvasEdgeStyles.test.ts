@@ -130,7 +130,7 @@ describe('edge line styles + arrowheads (v0.8.0)', () => {
 		const pop = registry['linkStylePop'] as El;
 		expect(pop).toBeTruthy();
 		expect(pop.hidden).toBe(false);
-		expect(pop.children.map((c: El) => c.textContent)).toEqual(['Solid', 'Dashed', 'Dash-dot']);
+		expect(pop.children.map((c: El) => c.textContent)).toEqual(['Solid', 'Dashed', 'Dotted', 'Dash-dot']);
 		// Picking Dash-dot closes the popup and arms it for new links.
 		const dd = pop.children.find((c: El) => c.textContent === 'Dash-dot');
 		fire(dd, 'click', {});
@@ -179,13 +179,21 @@ describe('edge line styles + arrowheads (v0.8.0)', () => {
 		expect((registry['edgeStyleDd'] as El).disabled).toBe(false);
 		expect(registry['inspectorBody']._innerHTML).toContain('Link ·');
 
-		// The Edge inspector edits the NEW link (it is the selection): arrowheads,
-		// label, and delete — all relative to the shared per-file model.
-		const ar = registry['inspEdgeArrow'] as El;
-		ar.value = 'both';
+		// The Edge inspector edits the NEW link (it is the selection): Graphic
+		// Styles tip controls, label, and delete — all relative to the shared
+		// per-file model. v0.8.4: the panel writes EXPLICIT start/end tips
+		// (arrows.meta syntax) and supersedes the legacy `arrow` mirror.
+		const ss = registry['gsStartStyle'] as El;
+		ss.value = 'none';
+		fire(ss, 'change', {});
+		await flush();
+		const ar = registry['gsEndStyle'] as El;
+		ar.value = 'arrow';
 		fire(ar, 'change', {});
 		await flush();
-		expect(exportedModel().edges[before].arrow).toBe('both');
+		expect(exportedModel().edges[before].startArrow).toBe('none');
+		expect(exportedModel().edges[before].endArrow).toBe('arrow');
+		expect(exportedModel().edges[before].arrow).toBeUndefined();
 		const lb = registry['inspEdgeLabel'] as El;
 		lb.value = 'peer';
 		fire(lb, 'change', {});

@@ -88,3 +88,24 @@ sequential svgToPng input names can't collide), `parseTectonicLog`/`toUserLine`
 fallbacks (state decode → note figures → isNew).
 
 **Bug-hunt campaign complete: 5 cycles, 15 bugs logged (B1–B15), all fixed.**
+
+## Session — 2026-12-16 (user report: link selection + Graphic Styles request)
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B16 | M | canvasView edge hit lines | A left press on a link fell through to the svg's marquee branch, whose `capturePointer()` retargets the subsequent click to the svg — so the hit line's click listener never fired in real browsers and the background-click handler then CLEARED the selection ("can't select the link between two nodes"). The harness dispatches clicks straight at the element (no press first), which is why tests stayed green — same class as the v0.8.2 context-menu bug. | Fixed — a select-tool left-button press on a hit line now `stopPropagation`s, keeping the click on the line → selection; capture-phase handlers (menu close) still run before it. Regression test pins the guard. |
+
+Two harness gaps surfaced while building Graphic Styles (test infra, not plugin bugs):
+the fake `El` lacked `removeAttribute`, and `onInnerHTML` materialized only `insp*` ids
+(now `gs*` too) and kept STALE registry entries for controls absent from the latest
+render (real `getElementById` would return null).
+
+**Graphic Styles (v0.8.4)** shipped with B16: the yEd-style inspector panel (Line
+Properties / Corner and Cap Styles / Arrow Styles) for links AND drawn elements —
+dash pattern incl. new Dotted, colour, thickness (mm), transparency (%), corner/cap,
+and independent start/end arrow tips (none / filled / open / stealth / bar with per-tip
+length in mm + Synchronize-ends). Tips export via arrows.meta (`-{To}`, `{Stealth}-{Bar[length=2mm]}`)
+with a conditional library header; everything round-trips through the Source panel
+(edge regex widened for bracketed tip options, node style recovery extended, STYLE_KEYS
+grown so snippet edits apply/clear the new fields). makeFigure's reopen whitelist keeps
+the new edge/node fields. 307 tests green (54 files); tsc clean.

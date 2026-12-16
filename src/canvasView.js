@@ -108,10 +108,20 @@
 				// reopened: the canvas forgot what Apply had written.
 				edges: ((m && m.edges) || []).map(function (e) {
 					var out = { from: e.from, to: e.to, label: e.label || '', dashed: !!e.dashed };
-					if (e.lineStyle === 'solid' || e.lineStyle === 'dashed' || e.lineStyle === 'dashdot') out.lineStyle = e.lineStyle;
+					if (e.lineStyle === 'solid' || e.lineStyle === 'dashed' || e.lineStyle === 'dotted' || e.lineStyle === 'dashdot') out.lineStyle = e.lineStyle;
 					if (e.arrow === 'end' || e.arrow === 'both') out.arrow = e.arrow;
 					if (typeof e.color === 'string' && e.color) out.color = e.color;
 					if (typeof e.width === 'number') out.width = e.width;
+					// Graphic Styles (v0.8.4): explicit tips + paint options survive
+					// a reopen like every other field — the whitelist must not eat them.
+					var TIP_STYLES = ['none', 'arrow', 'open', 'stealth', 'bar'];
+					if (TIP_STYLES.indexOf(e.startArrow) !== -1) out.startArrow = e.startArrow;
+					if (TIP_STYLES.indexOf(e.endArrow) !== -1) out.endArrow = e.endArrow;
+					if (typeof e.startArrowW === 'number') out.startArrowW = e.startArrowW;
+					if (typeof e.endArrowW === 'number') out.endArrowW = e.endArrowW;
+					if (typeof e.opacity === 'number') out.opacity = e.opacity;
+					if (e.lineCap === 'butt' || e.lineCap === 'round') out.lineCap = e.lineCap;
+					if (e.lineJoin === 'miter' || e.lineJoin === 'round') out.lineJoin = e.lineJoin;
 					return out;
 				}),
 			},
@@ -591,6 +601,54 @@
 		return p; // callers may recolour it inline (edge arrows follow e.color)
 	}
 
+	// Graphic Styles (v0.8.4): styled arrow tip at (x2,y2), pointing away from
+	// (x1,y1). 'arrow'/'stealth' are filled polygons (stealth = narrower);
+	// 'open' is a V of two strokes; 'bar' a perpendicular stroke. wMm scales the
+	// tip length (px = mm × 4.5, the canvas's PX_PER_CM/10); absent = defL/defW.
+	function styledArrowHead(g, x2, y2, x1, y1, style, wMm, color, defL, defW) {
+		var L = defL || 7, W = defW || 3.5;
+		if (wMm !== undefined && wMm > 0) { L = Math.max(4, wMm * 4.5); W = L * 0.5; }
+		var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx * dx + dy * dy) || 1;
+		var ux = dx / len, uy = dy / len;
+		var bx = x2 - ux * L, by = y2 - uy * L; // tip base point
+		if (style === 'open') {
+			// V of two strokes from the tip to the base corners — mirrors TikZ's `To`.
+			var o1 = line(x2, y2, bx - uy * W, by + ux * W, { 'class': 'gs-head-open' });
+			var o2 = line(x2, y2, bx + uy * W, by - ux * W, { 'class': 'gs-head-open' });
+			if (color) { o1.style.stroke = color; o2.style.stroke = color; }
+			g.appendChild(o1); g.appendChild(o2);
+			return [o1, o2];
+		}
+		if (style === 'bar') {
+			// Perpendicular bar at the tip — mirrors TikZ's `Bar`.
+			var h = L * 0.45;
+			var b = line(x2 - uy * h, y2 + ux * h, x2 + uy * h, y2 - ux * h, { 'class': 'gs-head-bar' });
+			if (color) b.style.stroke = color;
+			g.appendChild(b);
+			return [b];
+		}
+		// Filled: 'arrow' at the default width, 'stealth' narrowed to ~62%.
+		var WW = style === 'stealth' ? W * 0.62 : W;
+		var p = arrowHead(g, x2, y2, x1, y1, 'glyph-arrowhead', L, WW);
+		if (color) p.style.fill = color;
+		return [p];
+	}
+
+	// Graphic Styles (v0.8.4): drawn-arrow body + tips. Default = the historical
+	// single filled head at the end point; explicit start/end styles paint their
+	// variants, and both-none paints a plain line — exactly what nodeTipPrefix
+	// emits for the export.
+	function drawArrowStroke(g, n, p1, p2) {
+		if (n.startArrow === undefined && n.endArrow === undefined) {
+			arrowLine(g, p1[0], p1[1], p2[0], p2[1], false);
+			return;
+		}
+		g.appendChild(line(p1[0], p1[1], p2[0], p2[1], { 'class': 'glyph-fg' }));
+		var t = tikzGen.effNodeTips(n);
+		if (t.end !== 'none') styledArrowHead(g, p2[0], p2[1], p1[0], p1[1], t.end, n.endArrowW, n.strokeColor, 6, 3);
+		if (t.start !== 'none') styledArrowHead(g, p1[0], p1[1], p2[0], p2[1], t.start, n.startArrowW, n.strokeColor, 6, 3);
+	}
+
 	function arrowLine(g, x1, y1, x2, y2, bothEnds) {
 		g.appendChild(line(x1, y1, x2, y2, { 'class': 'glyph-fg' }));
 		arrowHead(g, x2, y2, x1, y1, 'glyph-arrowhead', 6, 3);
@@ -725,10 +783,10 @@
 			if (n.pts) { // drawn arrow (phase 8b): free endpoints from pts
 				var ep = strokePtsLocalPx(n);
 				g.appendChild(line(ep[0][0], ep[0][1], ep[1][0], ep[1][1], { 'class': 'glyph-hitline' }));
-				arrowLine(g, ep[0][0], ep[0][1], ep[1][0], ep[1][1], false);
+				drawArrowStroke(g, n, ep[0], ep[1]);
 			} else {
 				g.appendChild(line(-d.rx, 0, d.rx, 0, { 'class': 'glyph-hitline' }));
-				arrowLine(g, -d.rx, 0, d.rx, 0, false);
+				drawArrowStroke(g, n, [-d.rx, 0], [d.rx, 0]);
 			}
 		} else if (type === 'line') {
 			var ep2 = strokePtsLocalPx(n);
@@ -751,7 +809,16 @@
 			var bend = 'M' + (-d.rx) + ',' + d.ry + ' V' + (-d.ry + 4.5) + ' Q' + (-d.rx) + ',' + (-d.ry) + ' ' + (-d.rx + 4.5) + ',' + (-d.ry) + ' H' + d.rx;
 			g.appendChild(el('path', { d: bend, 'class': 'glyph-hitline' }));
 			g.appendChild(el('path', { d: bend, 'class': 'glyph-fg', fill: 'none' }));
-			arrowHead(g, d.rx, -d.ry, d.rx - 6, -d.ry, 'glyph-arrowhead', 6, 3);
+			// Graphic Styles (v0.8.4): explicit tips replace the fixed end head.
+			// Path geometry (canvas y down): starts at (-rx, ry) heading up and
+			// ends at (rx, -ry) heading right — the tip "from" points sit 6px behind.
+			if (n.startArrow === undefined && n.endArrow === undefined) {
+				arrowHead(g, d.rx, -d.ry, d.rx - 6, -d.ry, 'glyph-arrowhead', 6, 3);
+			} else {
+				var bt = tikzGen.effNodeTips(n);
+				if (bt.end !== 'none') styledArrowHead(g, d.rx, -d.ry, d.rx - 6, -d.ry, bt.end, n.endArrowW, n.strokeColor, 6, 3);
+				if (bt.start !== 'none') styledArrowHead(g, -d.rx, d.ry, -d.rx, d.ry + 6, bt.start, n.startArrowW, n.strokeColor, 6, 3);
+			}
 		} else if (type === 'image') {
 			// Imported SVG asset (phase 9) — drawn borderless from the library
 			// registry by id (no white backing frame: the icon renders exactly
@@ -834,6 +901,25 @@
 				if (n.strokeColor) bEl.style.stroke = n.strokeColor;
 				if (n.lineWidth !== undefined) bEl.style.strokeWidth = String(n.lineWidth);
 			}
+		}
+		// Graphic Styles (v0.8.4): cap/join/transparency + dash pattern paint on
+		// the glyph group — inherited by every stroke child, mirroring TikZ's
+		// `line cap` / `line join` / draw+fill opacity options and the edge dash
+		// patterns. Dotted forces round caps so the samples read as dots (the
+		// export's `dotted` pattern does the same regardless of cap style).
+		if (n.lineCap) g.setAttribute('stroke-linecap', n.lineCap); else g.removeAttribute('stroke-linecap');
+		if (n.lineJoin) g.setAttribute('stroke-linejoin', n.lineJoin); else g.removeAttribute('stroke-linejoin');
+		if (n.opacity !== undefined && n.opacity > 0) g.setAttribute('opacity', String(Math.round((1 - n.opacity / 100) * 100) / 100));
+		else g.removeAttribute('opacity');
+		var gsDash = n.lineStyle === 'dashed' ? '6 4' : n.lineStyle === 'dotted' ? '0.1 5' : n.lineStyle === 'dashdot' ? '9 3 2 3' : '';
+		for (var gi = 0; gi < g.children.length; gi++) {
+			var gEl = g.children[gi];
+			var gCls = String(gEl.getAttribute ? gEl.getAttribute('class') || '' : '');
+			if (gCls.indexOf('glyph-fg') === -1) continue; // filled heads carry no dash
+			if (gsDash) {
+				gEl.style.strokeDasharray = gsDash;
+				if (n.lineStyle === 'dotted') gEl.style.strokeLinecap = 'round';
+			} else { gEl.style.strokeDasharray = ''; gEl.style.strokeLinecap = ''; }
 		}
 	}
 
@@ -1123,8 +1209,21 @@
 			var c1 = clipToBoundary(a, pb[0], pb[1]);
 			var c2 = clipToBoundary(b, pa[0], pa[1]);
 			var ls = tikzGen.edgeLineStyle(e);
-			var g = el('g', { 'class': 'edge' + (ls === 'dashed' ? ' edge-dashed' : ls === 'dashdot' ? ' edge-dashdot' : '') + (selIds.length && selIds.indexOf(e.from) !== -1 && selIds.indexOf(e.to) !== -1 ? ' edge-linked' : '') + (selected && selected.kind === 'edge' && selected.index === idx ? ' selected' : '') });
+			var g = el('g', { 'class': 'edge' + (ls === 'dashed' ? ' edge-dashed' : ls === 'dashdot' ? ' edge-dashdot' : ls === 'dotted' ? ' edge-dotted' : '') + (selIds.length && selIds.indexOf(e.from) !== -1 && selIds.indexOf(e.to) !== -1 ? ' edge-linked' : '') + (selected && selected.kind === 'edge' && selected.index === idx ? ' selected' : '') });
 			var hit = line(c1[0], c1[1], c2[0], c2[1], { 'class': 'edge-hit' });
+			// B16 (user report: "can't select the link between two nodes"): a left
+			// press on a link used to fall through to the svg's marquee branch,
+			// which calls capturePointer() — pointer capture retargets the
+			// subsequent click to the svg, so this hit line's click listener never
+			// fired in real browsers and the background-click handler then CLEARED
+			// the selection. The harness dispatches clicks straight at the element
+			// (no press first), which is why tests stayed green — same class as the
+			// v0.8.2 context-menu bug. Stopping propagation for exactly the presses
+			// that would start a marquee keeps click on the hit line → selection.
+			// Capture-phase handlers (menu close) still run before this.
+			hit.addEventListener('pointerdown', function (ev) {
+				if (tool === 'select' && ev.button === 0 && !spaceDown) ev.stopPropagation();
+			});
 			hit.addEventListener('click', function (ev) { onEdgeClick(ev, idx); });
 			hit.addEventListener('dblclick', function (ev) {
 				var mx = ((c1[0] + c2[0]) / 2) * zoom + panX;
@@ -1139,17 +1238,20 @@
 			if (e.color) fgL.style.stroke = e.color;
 			if (e.width !== undefined) fgL.style.strokeWidth = String(e.width);
 			g.appendChild(fgL);
-			// Arrowheads (v0.8.0): explicit polygons like the glyph arrows — SVG
-			// markers would scale with stroke width × zoom and drift from the tips.
-			var arMode = tikzGen.edgeArrow(e);
-			if (arMode !== 'none') {
-				var headEnd = arrowHead(g, c2[0], c2[1], c1[0], c1[1], 'glyph-arrowhead', 7, 3.5);
-				if (e.color && headEnd) headEnd.style.fill = e.color;
-				if (arMode === 'both') {
-					var headStart = arrowHead(g, c1[0], c1[1], c2[0], c2[1], 'glyph-arrowhead', 7, 3.5);
-					if (e.color && headStart) headStart.style.fill = e.color;
-				}
-			}
+			// Graphic Styles (v0.8.4): cap/join/transparency paint on the group —
+			// inherited by line, heads and label alike, mirroring TikZ's `line
+			// cap`/`line join` + draw/fill opacity options.
+			if (e.lineCap) g.setAttribute('stroke-linecap', e.lineCap); else g.removeAttribute('stroke-linecap');
+			if (e.lineJoin) g.setAttribute('stroke-linejoin', e.lineJoin); else g.removeAttribute('stroke-linejoin');
+			if (e.opacity !== undefined && e.opacity > 0) g.setAttribute('opacity', String(Math.round((1 - e.opacity / 100) * 100) / 100));
+			else g.removeAttribute('opacity');
+			// Arrowheads (v0.8.0; styled variants v0.8.4): explicit shapes like the
+			// glyph arrows — SVG markers would scale with stroke width × zoom and
+			// drift from the tips. Explicit start/end styles supersede the legacy
+			// none/end/both mirror, which derives plain filled tips.
+			var eTips = tikzGen.effEdgeTips(e);
+			if (eTips.end !== 'none') styledArrowHead(g, c2[0], c2[1], c1[0], c1[1], eTips.end, e.endArrowW, e.color, 7, 3.5);
+			if (eTips.start !== 'none') styledArrowHead(g, c1[0], c1[1], c2[0], c2[1], eTips.start, e.startArrowW, e.color, 7, 3.5);
 			if (e.label) {
 				var t = el('text', { x: (c1[0] + c2[0]) / 2, y: (c1[1] + c2[1]) / 2 - 6, 'class': 'edge-label' });
 				t.textContent = e.label;
@@ -2027,9 +2129,76 @@
 		return html;
 	}
 
+	// ---------- Graphic Styles panel (v0.8.4) ----------
+	// yEd-style "Graphic Styles" controls shared by the link inspector and
+	// drawn elements: Line Properties / Corner and Cap Styles / Arrow Styles.
+	// Thickness works in mm (the model keeps pt — PT_PER_MM converts), tip
+	// lengths are mm, transparency is %. Absent fields = the TikZ defaults.
+	var PT_PER_MM = 2.8346;
+
+	function gsOpt(v, cur, txt) { return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + txt + '</option>'; }
+
+	function gsTipOpts(cur) {
+		return gsOpt('none', cur, '- none -') + gsOpt('arrow', cur, 'Arrow (filled)') +
+			gsOpt('open', cur, 'Open arrow') + gsOpt('stealth', cur, 'Stealth') + gsOpt('bar', cur, 'Bar');
+	}
+
+	/** Thickness spinner value in mm — links store `width`, elements `lineWidth`
+	    (both pt); empty = the type's default. */
+	function gsThickVal(t) {
+		var w = t.width !== undefined ? t.width : t.lineWidth;
+		return w !== undefined ? round2(w / PT_PER_MM) : '';
+	}
+
+	/** Line Properties + Corner and Cap rows — shared by links and elements.
+	    `t` reads color (links) or strokeColor (elements); `withStyle` offers the
+	    dash-pattern select (strokes only — shape frames stay solid). */
+	function gsLineRows(t, styleVal, withStyle) {
+		return '<div class="insp-section">Line Properties</div>' +
+			'<div class="insp-form">' +
+				(withStyle ? '<label for="gsStyle" title="Stroke pattern — exports as TikZ dashed / dotted / dash dot">Style</label><select id="gsStyle">' +
+					gsOpt('solid', styleVal, 'Continuous') + gsOpt('dashed', styleVal, 'Dashed') + gsOpt('dotted', styleVal, 'Dotted') + gsOpt('dashdot', styleVal, 'Dash-dot') +
+				'</select>' : '') +
+				'<label for="gsColor" title="Line colour — any colour; the export defines it via \\definecolor">Color</label><input type="color" id="gsColor" class="swatch-input" value="' + (t.color || t.strokeColor || '#e8eaed') + '">' +
+				'<label for="gsThick" title="Line thickness in mm (1 mm ≈ 2.83 pt). Empty = default width.">Thickness (mm)</label><input id="gsThick" type="number" min="0.05" step="0.1" value="' + gsThickVal(t) + '">' +
+				'<label for="gsTransp" title="Transparency 0–100 % — exports as TikZ draw/fill opacity">Transparency (%)</label><input id="gsTransp" type="number" min="0" max="100" step="5" value="' + (t.opacity !== undefined ? t.opacity : 0) + '">' +
+			'</div>' +
+			'<div class="insp-section">Corner and Cap Styles</div>' +
+			'<div class="insp-form">' +
+				'<label for="gsCorner" title="Stroke corner/join rendering — exports as TikZ line join">Corner style</label><select id="gsCorner">' +
+					gsOpt('miter', t.lineJoin || 'miter', 'Mitered') + gsOpt('round', t.lineJoin || 'miter', 'Rounded') +
+				'</select>' +
+				'<label for="gsCap" title="Stroke end caps — exports as TikZ line cap">Cap style</label><select id="gsCap">' +
+					gsOpt('butt', t.lineCap || 'butt', 'Flat') + gsOpt('round', t.lineCap || 'butt', 'Round') +
+				'</select>' +
+			'</div>';
+	}
+
+	/** Arrow Styles rows — independent start/end tip styles, per-tip lengths and
+	    a Synchronize-ends checkbox (UI behaviour: editing one end mirrors style
+	    and length onto the other). */
+	function gsArrowRows(tips, startW, endW) {
+		return '<div class="insp-section">Arrow Styles</div>' +
+			'<div class="insp-form">' +
+				'<label for="gsStartStyle" title="Tip at the start point — exports via arrows.meta">Start style</label><select id="gsStartStyle">' + gsTipOpts(tips.start) + '</select>' +
+				'<label for="gsEndStyle" title="Tip at the end point — exports via arrows.meta">End style</label><select id="gsEndStyle">' + gsTipOpts(tips.end) + '</select>' +
+				'<label for="gsStartW" title="Tip length in mm. Empty = the tip\'s default size.">Width (mm)</label><input id="gsStartW" type="number" min="0.5" step="0.5" value="' + (startW !== undefined ? startW : '') + '">' +
+				'<label for="gsEndW" title="Tip length in mm. Empty = the tip\'s default size.">Width (mm)</label><input id="gsEndW" type="number" min="0.5" step="0.5" value="' + (endW !== undefined ? endW : '') + '">' +
+				'<label for="gsSync" title="Mirror edits from one end onto the other">Synchronize ends</label><input id="gsSync" type="checkbox">' +
+			'</div>';
+	}
+
 	function styleSection(n) {
 		if (n.snippet) return ''; // raw snippet: not a library element, no v2 controls
 		var isStroke = isStrokeType(n.type);
+		// Graphic Styles (v0.8.4): the yEd-style panel for every styleable
+		// element — strokes get pattern + cap/join/transparency (+ tip styles for
+		// drawn arrows), shapes get line colour/thickness/transparency/cap/join.
+		// Icons/images keep their fixed artwork colours (styleHintIfNotStyleable).
+		var gsHtml = styleableNodeType(n.type)
+			? gsLineRows(n, n.lineStyle || 'solid', isStroke) +
+			  ((n.type === 'arrow' || n.type === 'bentarrow') ? gsArrowRows(tikzGen.effNodeTips(n), n.startArrowW, n.endArrowW) : '')
+			: '';
 		return '<div class="insp-section">Style</div>' +
 			'<div class="insp-form">' +
 				'<label for="inspShape">Shape</label><select id="inspShape" title="Change this element&#39;s shape — any library shape works">' + shapeOptions(n.type) + '</select>' +
@@ -2046,7 +2215,7 @@
 				'<label for="inspSize">Font size</label><select id="inspSize">' +
 					selOpt('', 'Default', n.fontSize || '') + selOpt('large', 'Large', n.fontSize || '') + selOpt('Large', 'Larger', n.fontSize || '') + selOpt('huge', 'Huge', n.fontSize || '') + '</select>') +
 				'<label for="inspColor">Text color</label><button type="button" id="inspColorBtn" class="dd-toggle" aria-haspopup="listbox">' + colorLabelFor(n.textColor || '') + '</button>' +
-			'</div>';
+			'</div>' + gsHtml;
 	}
 
 	function renderInspector() {
@@ -2064,21 +2233,13 @@
 		if (selected.kind === 'edge') {
 			var e = model.edges[selected.index];
 			if (!e) { inspectorBody.innerHTML = '<div class="insp-empty">Nothing selected.</div>'; return; }
-			// v0.8.1: the Edge section is a real inspector — pattern + arrowheads
-			// selects (mirroring the format row), an editable label and delete.
-			var eLs = tikzGen.edgeLineStyle(e), eAr = tikzGen.edgeArrow(e);
-			function eOpt(v, cur, txt) { return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + txt + '</option>'; }
+			// v0.8.4: the link inspector IS the Graphic Styles panel — Line
+			// Properties / Corner and Cap / Arrow Styles (independent start+end
+			// tips with lengths and sync), plus the editable label and delete.
 			inspectorBody.innerHTML =
 				'<div class="section-title">Link · ' + escapeHtml(e.from) + ' → ' + escapeHtml(e.to) + '</div>' +
-				'<div class="insp-section">Stroke</div>' +
-				'<div class="insp-form">' +
-					'<label for="inspEdgeStyle">Pattern</label><select id="inspEdgeStyle">' +
-						eOpt('solid', eLs, 'Solid') + eOpt('dashed', eLs, 'Dashed') + eOpt('dashdot', eLs, 'Dash-dot') +
-					'</select>' +
-					'<label for="inspEdgeArrow">Arrowheads</label><select id="inspEdgeArrow">' +
-						eOpt('none', eAr, 'None') + eOpt('end', eAr, 'One (→)') + eOpt('both', eAr, 'Both (↔)') +
-					'</select>' +
-				'</div>' +
+				gsLineRows(e, tikzGen.edgeLineStyle(e), true) +
+				gsArrowRows(tikzGen.effEdgeTips(e), e.startArrowW, e.endArrowW) +
 				'<div class="insp-section">Label</div>' +
 				'<input id="inspEdgeLabel" type="text" value="' + escapeHtml(e.label || '') + '" placeholder="(none — or double-click the link)">' +
 				'<div class="insp-actions">' +
@@ -2115,15 +2276,63 @@
 		wireInspector(n);
 	}
 
-	// v0.8.1: Edge inspector wiring — same apply-record-render shape as the
-	// format-row controls; the selects re-render (and re-mirror) on change.
+	// v0.8.4: Graphic Styles wiring for the selected link — every control writes
+	// its model field through one undo step, then re-renders (the selects
+	// re-mirror from the model on the next render).
 	function wireEdgeInspector() {
 		var e = selected && selected.kind === 'edge' ? model.edges[selected.index] : null;
 		if (!e) return;
-		var st = document.getElementById('inspEdgeStyle');
+		function gsEdge(fn) { recordStep(); fn(); render(); }
+		var st = document.getElementById('gsStyle');
 		if (st) st.addEventListener('change', function () { applyEdgeLineStyle(st.value); });
-		var ar = document.getElementById('inspEdgeArrow');
-		if (ar) ar.addEventListener('change', function () { applyEdgeArrow(ar.value); });
+		var col = document.getElementById('gsColor');
+		if (col) col.addEventListener('change', function () { gsEdge(function () { e.color = col.value; }); });
+		var th = document.getElementById('gsThick');
+		if (th) th.addEventListener('change', function () {
+			gsEdge(function () {
+				var v = parseFloat(th.value);
+				if (v > 0) e.width = Math.round(v * PT_PER_MM * 100) / 100; else delete e.width;
+			});
+		});
+		var tr = document.getElementById('gsTransp');
+		if (tr) tr.addEventListener('change', function () {
+			var v = Math.max(0, Math.min(100, parseFloat(tr.value) || 0));
+			tr.value = String(v);
+			gsEdge(function () { if (v > 0) e.opacity = v; else delete e.opacity; });
+		});
+		var co = document.getElementById('gsCorner');
+		if (co) co.addEventListener('change', function () { gsEdge(function () { if (co.value === 'round') e.lineJoin = 'round'; else delete e.lineJoin; }); });
+		var cp = document.getElementById('gsCap');
+		if (cp) cp.addEventListener('change', function () { gsEdge(function () { if (cp.value === 'round') e.lineCap = 'round'; else delete e.lineCap; }); });
+		// Arrow styles: explicit tip fields supersede the legacy `arrow` mirror.
+		var sync = document.getElementById('gsSync');
+		function applyTip(changed) {
+			var sEl = document.getElementById('gsStartStyle'), eEl = document.getElementById('gsEndStyle');
+			var swEl = document.getElementById('gsStartW'), ewEl = document.getElementById('gsEndW');
+			if (!sEl || !eEl) return;
+			if (sync && sync.checked) {
+				// Mirror the edited end onto the other BEFORE writing both.
+				if (changed === 'start') { eEl.value = sEl.value; ewEl.value = swEl.value; }
+				else { sEl.value = eEl.value; swEl.value = ewEl.value; }
+			}
+			gsEdge(function () {
+				delete e.arrow; // the legacy mirror must not fight the explicit fields
+				var sv = sEl.value, ev = eEl.value;
+				if (sv === 'none' && ev === 'none') { delete e.startArrow; delete e.endArrow; }
+				else { e.startArrow = sv; e.endArrow = ev; }
+				var sw = parseFloat(swEl.value), ew = parseFloat(ewEl.value);
+				if (sw > 0) e.startArrowW = sw; else delete e.startArrowW;
+				if (ew > 0) e.endArrowW = ew; else delete e.endArrowW;
+			});
+		}
+		var ss = document.getElementById('gsStartStyle');
+		if (ss) ss.addEventListener('change', function () { applyTip('start'); });
+		var es = document.getElementById('gsEndStyle');
+		if (es) es.addEventListener('change', function () { applyTip('end'); });
+		var swI = document.getElementById('gsStartW');
+		if (swI) swI.addEventListener('change', function () { applyTip('start'); });
+		var ewI = document.getElementById('gsEndW');
+		if (ewI) ewI.addEventListener('change', function () { applyTip('end'); });
 		var lb = document.getElementById('inspEdgeLabel');
 		if (lb) lb.addEventListener('change', function () {
 			if ((e.label || '') === lb.value) return;
@@ -2139,6 +2348,60 @@
 			selected = null;
 			render();
 		});
+	}
+
+	// Graphic Styles (v0.8.4) wiring for a selected ELEMENT — same shapes as the
+	// link panel; every getElementById is null-guarded because icons/snippets
+	// render no Graphic-Styles controls.
+	function wireGraphicStylesNode(n) {
+		function gsNode(fn) { recordStep(); fn(); render(); }
+		var st = document.getElementById('gsStyle');
+		if (st) st.addEventListener('change', function () { gsNode(function () { if (st.value === 'solid') delete n.lineStyle; else n.lineStyle = st.value; }); });
+		var col = document.getElementById('gsColor');
+		if (col) col.addEventListener('change', function () { gsNode(function () { n.strokeColor = col.value; }); });
+		var th = document.getElementById('gsThick');
+		if (th) th.addEventListener('change', function () {
+			gsNode(function () {
+				var v = parseFloat(th.value);
+				if (v > 0) n.lineWidth = Math.round(v * PT_PER_MM * 100) / 100; else delete n.lineWidth;
+			});
+		});
+		var tr = document.getElementById('gsTransp');
+		if (tr) tr.addEventListener('change', function () {
+			var v = Math.max(0, Math.min(100, parseFloat(tr.value) || 0));
+			tr.value = String(v);
+			gsNode(function () { if (v > 0) n.opacity = v; else delete n.opacity; });
+		});
+		var co = document.getElementById('gsCorner');
+		if (co) co.addEventListener('change', function () { gsNode(function () { if (co.value === 'round') n.lineJoin = 'round'; else delete n.lineJoin; }); });
+		var cp = document.getElementById('gsCap');
+		if (cp) cp.addEventListener('change', function () { gsNode(function () { if (cp.value === 'round') n.lineCap = 'round'; else delete n.lineCap; }); });
+		var sync = document.getElementById('gsSync');
+		function applyTip(changed) {
+			var sEl = document.getElementById('gsStartStyle'), eEl = document.getElementById('gsEndStyle');
+			var swEl = document.getElementById('gsStartW'), ewEl = document.getElementById('gsEndW');
+			if (!sEl || !eEl) return;
+			if (sync && sync.checked) {
+				if (changed === 'start') { eEl.value = sEl.value; ewEl.value = swEl.value; }
+				else { sEl.value = eEl.value; swEl.value = ewEl.value; }
+			}
+			gsNode(function () {
+				var sv = sEl.value, ev = eEl.value;
+				if (sv === 'none' && ev === 'none') { delete n.startArrow; delete n.endArrow; }
+				else { n.startArrow = sv; n.endArrow = ev; }
+				var sw = parseFloat(swEl.value), ew = parseFloat(ewEl.value);
+				if (sw > 0) n.startArrowW = sw; else delete n.startArrowW;
+				if (ew > 0) n.endArrowW = ew; else delete n.endArrowW;
+			});
+		}
+		var ss = document.getElementById('gsStartStyle');
+		if (ss) ss.addEventListener('change', function () { applyTip('start'); });
+		var es = document.getElementById('gsEndStyle');
+		if (es) es.addEventListener('change', function () { applyTip('end'); });
+		var swI = document.getElementById('gsStartW');
+		if (swI) swI.addEventListener('change', function () { applyTip('start'); });
+		var ewI = document.getElementById('gsEndW');
+		if (ewI) ewI.addEventListener('change', function () { applyTip('end'); });
 	}
 
 	function wireInspector(n) {
@@ -2166,6 +2429,9 @@
 		applyNum('inspSX', function (v) { n.scaleX = v; }, SCALE_MIN);
 		applyNum('inspSY', function (v) { n.scaleY = v; }, SCALE_MIN);
 		applyNum('inspRot', function (v) { n.rotation = ((v + 180) % 360 + 360) % 360 - 180; });
+		// Graphic Styles (v0.8.4) — the same control set as the link panel, on
+		// the element's own fields (null-guarded inside; icons render no controls).
+		wireGraphicStylesNode(n);
 
 		// Raw snippet editing, debounced ~300ms. Recognized shapes map back to
 		// type/label (canvas glyph swaps live); anything else is kept as a raw
@@ -2527,7 +2793,7 @@
 				caret.type = 'button';
 				caret.className = 'tbtn tbtn-caret';
 				caret.id = 'linkStyleBtn';
-				caret.title = 'Stroke pattern for new links — solid, dashed or dash-dot (per-link override: select the link)';
+				caret.title = 'Stroke pattern for new links — solid, dashed, dotted or dash-dot (per-link override: select the link)';
 				var cvIc = document.createElement('span');
 				cvIc.className = 'tbtn-ic';
 				cvIc.innerHTML = IC + '<path d="m6 9 6 6 6-6"/></svg>';
@@ -2555,7 +2821,7 @@
 			linkStylePop.id = 'linkStylePop';
 			linkStylePop.hidden = true;
 			document.body.appendChild(linkStylePop);
-			[['solid', 'Solid'], ['dashed', 'Dashed'], ['dashdot', 'Dash-dot']].forEach(function (o) {
+			[['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['dashdot', 'Dash-dot']].forEach(function (o) {
 				var b = document.createElement('button');
 				b.type = 'button';
 				b.className = 'ctx-item';
@@ -3337,6 +3603,7 @@
 	function makeEdge(from, to, ls) {
 		var e = { from: from, to: to, label: '', dashed: ls === 'dashed' };
 		if (ls === 'dashdot') e.lineStyle = 'dashdot';
+		else if (ls === 'dotted') e.lineStyle = 'dotted';
 		return e;
 	}
 	function applyRowStyle(key, v) {
@@ -3385,9 +3652,10 @@
 		if (!e) { stHint.textContent = 'Select a link first — line style applies to links.'; syncFormatRow(); return; }
 		recordStep();
 		// Canonical shape per pattern: solid = no fields, dashed = legacy flag,
-		// dash-dot = lineStyle. Keeps models (and test snapshots) minimal.
+		// dotted/dash-dot = lineStyle. Keeps models (and test snapshots) minimal.
 		if (v === 'solid') { delete e.lineStyle; e.dashed = false; }
 		else if (v === 'dashed') { delete e.lineStyle; e.dashed = true; }
+		else if (v === 'dotted') { e.lineStyle = 'dotted'; e.dashed = false; }
 		else { e.lineStyle = 'dashdot'; e.dashed = false; }
 		render();
 	}
@@ -3396,6 +3664,9 @@
 		if (!e) { stHint.textContent = 'Select a link first — arrowheads apply to links.'; syncFormatRow(); return; }
 		recordStep();
 		if (v === 'end' || v === 'both') e.arrow = v; else delete e.arrow;
+		// v0.8.4: the legacy mirror supersedes explicit tip fields — keeping both
+		// would let the generator's explicit path win over this toolbar change.
+		delete e.startArrow; delete e.endArrow; delete e.startArrowW; delete e.endArrowW;
 		render();
 	}
 	// Honest feedback: only rect/circle/diamond compile fill/stroke/width today
@@ -3570,7 +3841,11 @@
 		}
 		if (edgeArrowDd) {
 			edgeArrowDd.disabled = !eSel;
-			edgeArrowDd.value = eSel ? tikzGen.edgeArrow(eSel) : 'none';
+			// v0.8.4: mirror the EFFECTIVE tips — explicit start/end styles map
+			// back onto the legacy quick control (start-only shows as 'none';
+			// the Inspector's Graphic Styles panel is the full editor).
+			var eT = eSel ? tikzGen.effEdgeTips(eSel) : null;
+			edgeArrowDd.value = !eT ? 'none' : (eT.start !== 'none' && eT.end !== 'none') ? 'both' : eT.end !== 'none' ? 'end' : 'none';
 		}
 		if (bgColorInput) bgColorInput.value = model.background || '#191b1f';
 		if (styleToggleBtn) styleToggleBtn.classList.toggle('active', rightTab === 'inspector');

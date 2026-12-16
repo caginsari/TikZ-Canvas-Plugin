@@ -76,6 +76,23 @@ export interface CanvasNode {
 	strokeColor?: string;
 	/** Outline width in pt (TikZ `line width`); absent = the type's default. */
 	lineWidth?: number;
+	// ---- Graphic Styles (v0.8.4) — the inspector's yEd-style panel ----
+	/** Transparency 0–100 (%); 0/absent = opaque. Exported as draw/fill
+	 *  opacity; the canvas paints it as a group-opacity attribute. */
+	opacity?: number;
+	/** Cap style: 'butt' (Flat) | 'round'. Absent = TikZ default. */
+	lineCap?: 'butt' | 'round';
+	/** Corner/join style: 'miter' (Mitered) | 'round'. Absent = TikZ default. */
+	lineJoin?: 'miter' | 'round';
+	/** Stroke pattern of drawn strokes (line/curve/ink/arrow/bentarrow). */
+	lineStyle?: 'solid' | 'dashed' | 'dotted' | 'dashdot';
+	/** Explicit start/end arrow tips (arrow/bentarrow only). Absent = the
+	 *  historical single `-latex` tip at the end point. */
+	startArrow?: ArrowTipStyle;
+	endArrow?: ArrowTipStyle;
+	/** Tip length in mm (arrows.meta `length=`); absent = the tip's default. */
+	startArrowW?: number;
+	endArrowW?: number;
 	/** Intrinsic width/height of an imported SVG (viewBox ratio) — image nodes
 	    only. Lets canvas and export shrink the carrier box to the VISIBLE glyph
 	    so edge clipping lands on the artwork, not an oversized rectangle. */
@@ -95,10 +112,11 @@ export interface CanvasEdge {
 	label?: string;
 	dashed?: boolean;
 	/**
-	 * Stroke pattern (v0.8.0): solid | dashed | dash-dot. Supersedes `dashed`
-	 * (kept for round-trip with older builds); absent = derived from it.
+	 * Stroke pattern (v0.8.0; dotted added v0.8.4): solid | dashed | dotted |
+	 * dash-dot. Supersedes `dashed` (kept for round-trip with older builds);
+	 * absent = derived from it.
 	 */
-	lineStyle?: 'solid' | 'dashed' | 'dashdot';
+	lineStyle?: 'solid' | 'dashed' | 'dotted' | 'dashdot';
 	/**
 	 * Arrowheads (v0.8.0): none | end | both — `end` is the `to` node, `both`
 	 * adds the `from` one. Absent = none (the historical link look).
@@ -108,6 +126,20 @@ export interface CanvasEdge {
 	color?: string;
 	/** Stroke width in pt — overrides `link/.style={thick}`. */
 	width?: number;
+	// ---- Graphic Styles (v0.8.4) — explicit arrow tips + paint options ----
+	/** Explicit start/end tip styles; present = arrows.meta syntax, superseding
+	 *  the legacy `arrow` mirror above. */
+	startArrow?: ArrowTipStyle;
+	endArrow?: ArrowTipStyle;
+	/** Tip length in mm (arrows.meta `length=`); absent = the tip's default. */
+	startArrowW?: number;
+	endArrowW?: number;
+	/** Transparency 0–100 (%); 0/absent = opaque → draw/fill opacity options. */
+	opacity?: number;
+	/** Cap style: 'butt' (Flat) | 'round'. Absent = TikZ default. */
+	lineCap?: 'butt' | 'round';
+	/** Corner/join style: 'miter' (Mitered) | 'round'. Absent = TikZ default. */
+	lineJoin?: 'miter' | 'round';
 }
 
 /**
@@ -126,14 +158,107 @@ export function rasterToSvgWrapper(dataUrl: string, w: number, h: number): strin
 }
 
 /** Effective stroke pattern of an edge, with the legacy `dashed` fallback. */
-export function edgeLineStyle(e: CanvasEdge): 'solid' | 'dashed' | 'dashdot' {
-	if (e.lineStyle === 'solid' || e.lineStyle === 'dashed' || e.lineStyle === 'dashdot') return e.lineStyle;
+export function edgeLineStyle(e: CanvasEdge): 'solid' | 'dashed' | 'dotted' | 'dashdot' {
+	if (e.lineStyle === 'solid' || e.lineStyle === 'dashed' || e.lineStyle === 'dotted' || e.lineStyle === 'dashdot') return e.lineStyle;
 	return e.dashed ? 'dashed' : 'solid';
 }
 
 /** Effective arrowhead mode of an edge (absent = none, historical look). */
 export function edgeArrow(e: CanvasEdge): 'none' | 'end' | 'both' {
 	return e.arrow === 'end' || e.arrow === 'both' ? e.arrow : 'none';
+}
+
+// ---- Graphic Styles (v0.8.4) ---------------------------------------------
+// yEd-style arrow-tip vocabulary shared by the inspector, the canvas and the
+// export. Every non-none tip is an arrows.meta name, so diagrams that use one
+// get `arrows.meta` in the library header — untouched diagrams keep the
+// historical header and byte-identical output.
+
+export type ArrowTipStyle = 'none' | 'arrow' | 'open' | 'stealth' | 'bar';
+
+/** Tip style → arrows.meta tip name (verified against the bundled tectonic). */
+const TIP_NAMES: Record<Exclude<ArrowTipStyle, 'none'>, string> = {
+	arrow: 'Triangle', open: 'To', stealth: 'Stealth', bar: 'Bar',
+};
+/** Reverse map for the source round-trip. */
+const NAME_TO_TIP: Record<string, ArrowTipStyle> = { Triangle: 'arrow', To: 'open', Stealth: 'stealth', Bar: 'bar' };
+
+export interface EdgeTips { start: ArrowTipStyle; end: ArrowTipStyle }
+
+/** Effective tip styles of an edge: explicit v0.8.4 fields win; otherwise the
+ *  legacy `arrow` mode derives them (end → filled tip at `to`, both → two). */
+export function effEdgeTips(e: CanvasEdge): EdgeTips {
+	if (e.startArrow !== undefined || e.endArrow !== undefined) {
+		return { start: e.startArrow || 'none', end: e.endArrow || 'none' };
+	}
+	const ar = edgeArrow(e);
+	return { start: ar === 'both' ? 'arrow' : 'none', end: ar === 'none' ? 'none' : 'arrow' };
+}
+
+/** Effective tips of a drawn arrow node: explicit fields win; the default is
+ *  the historical single `-latex` tip at the end point. */
+export function effNodeTips(n: CanvasNode): EdgeTips {
+	if (n.startArrow !== undefined || n.endArrow !== undefined) {
+		return { start: n.startArrow || 'none', end: n.endArrow || 'none' };
+	}
+	return { start: 'none', end: 'arrow' };
+}
+
+/** True when the edge carries explicit (v0.8.4) tip fields — those switch the
+ *  export to arrows.meta syntax and supersede the legacy `arrow` mirror. */
+export function edgeHasExplicitTips(e: CanvasEdge): boolean {
+	return e.startArrow !== undefined || e.endArrow !== undefined;
+}
+
+/** One arrows.meta tip option: `Bar` or `Triangle[length=2mm]`. Length only —
+ *  keeps the emitted option comma-free so the source parsers stay simple. */
+function tipOpt(style: ArrowTipStyle, wMm?: number): string {
+	if (style === 'none') return '';
+	const name = TIP_NAMES[style];
+	return wMm !== undefined && wMm > 0 ? `${name}[length=${round2(wMm)}mm]` : name;
+}
+
+/** The \draw tip option for explicit start/end styles, or null when both are
+ *  none. Emitted forms (parsed back by parseTipPair): `{S}-{E}`, `{S}-`, `-{E}`. */
+export function edgeTipOption(start: ArrowTipStyle, startW: number | undefined, end: ArrowTipStyle, endW: number | undefined): string | null {
+	const s = tipOpt(start, startW), e = tipOpt(end, endW);
+	if (!s && !e) return null;
+	if (s && e) return `{${s}}-{${e}}`;
+	if (s) return `{${s}}-`;
+	return `-{${e}}`;
+}
+
+/** Recover explicit tips from an emitted option string (edges + drawn arrows).
+ *  Pair form first, then start-only (`{S}-`, not followed by `{`), then the
+ *  end-only `-{E}`. Unknown tip names never match (NAME_TO_TIP guard). */
+export function parseTipPair(opts: string): { start?: ArrowTipStyle; end?: ArrowTipStyle; startW?: number; endW?: number } | null {
+	const N = String.raw`\{(\w+)(?:\[length=([\d.]+)mm\])?\}`;
+	let m = new RegExp(N + '-' + N).exec(opts);
+	if (m && NAME_TO_TIP[m[1]] && NAME_TO_TIP[m[3]]) {
+		return { start: NAME_TO_TIP[m[1]], end: NAME_TO_TIP[m[3]], startW: m[2] ? parseFloat(m[2]) : undefined, endW: m[4] ? parseFloat(m[4]) : undefined };
+	}
+	m = /\{(\w+)(?:\[length=([\d.]+)mm\])?\}-(?!\{)/.exec(opts);
+	if (m && NAME_TO_TIP[m[1]]) return { start: NAME_TO_TIP[m[1]], startW: m[2] ? parseFloat(m[2]) : undefined };
+	m = /-\{(\w+)(?:\[length=([\d.]+)mm\])?\}/.exec(opts);
+	if (m && NAME_TO_TIP[m[1]]) return { end: NAME_TO_TIP[m[1]], endW: m[2] ? parseFloat(m[2]) : undefined };
+	return null;
+}
+
+/** Does the model need `\usetikzlibrary{arrows.meta}`? Only when a non-none
+ *  tip is emitted in meta syntax — untouched diagrams keep the old header. */
+export function needsArrowsMeta(model: CanvasModel): boolean {
+	for (const e of model.edges) {
+		if (!edgeHasExplicitTips(e)) continue;
+		const t = effEdgeTips(e);
+		if (t.start !== 'none' || t.end !== 'none') return true;
+	}
+	for (const n of model.nodes) {
+		if ((n.type === 'arrow' || n.type === 'bentarrow') && (n.startArrow !== undefined || n.endArrow !== undefined)) {
+			const t = effNodeTips(n);
+			if (t.start !== 'none' || t.end !== 'none') return true;
+		}
+	}
+	return false;
 }
 
 export interface CanvasModel {
@@ -360,6 +485,14 @@ function hasStyleOverrides(node: CanvasNode): boolean {
 	return !!(node.fillColor || node.strokeColor || node.lineWidth !== undefined);
 }
 
+/** \draw tip option for drawn arrow nodes: the historical `-latex`, or the
+ *  explicit v0.8.4 tip pair; '' when the user set both styles to none. */
+function nodeTipPrefix(node: CanvasNode): string {
+	if (node.startArrow === undefined && node.endArrow === undefined) return '-latex';
+	const t = effNodeTips(node);
+	return edgeTipOption(t.start, node.startArrowW, t.end, node.endArrowW) || '';
+}
+
 /** Deterministic variant pic name from a node's override trio. */
 export function picVariantName(type: string, fill?: string, stroke?: string, lw?: number): string {
 	const f = HEX_RE.test(fill || '') ? customColorName(fill!) : 'def';
@@ -545,12 +678,25 @@ function styleOverrideOpts(node: CanvasNode): string[] {
 	if (HEX_RE.test(node.fillColor || '')) parts.push(`fill=${customColorName(node.fillColor!)}`);
 	if (HEX_RE.test(node.strokeColor || '')) parts.push(`draw=${customColorName(node.strokeColor!)}`);
 	if (node.lineWidth !== undefined) parts.push(`line width=${round2(node.lineWidth)}pt`);
+	// Graphic Styles (v0.8.4): cap/join + transparency — verified against the
+	// bundled tectonic on \node frames as well as \draw paths.
+	if (node.lineCap) parts.push(`line cap=${node.lineCap}`);
+	if (node.lineJoin) parts.push(`line join=${node.lineJoin}`);
+	if (node.opacity !== undefined && node.opacity > 0) {
+		const a = Math.round((1 - node.opacity / 100) * 100) / 100;
+		parts.push(`draw opacity=${a}`, `fill opacity=${a}`);
+	}
 	return parts;
 }
 
-/** \draw option suffix for stroke families: colour + width (no fill — strokes). */
+/** \draw option suffix for stroke families: colour + width + pattern (no fill
+ *  — strokes). Graphic Styles v0.8.4 adds the dash patterns; fill-opacity is
+ *  dropped because a stroke has no fill to make transparent. */
 function strokeOverrideOpts(node: CanvasNode): string {
-	const parts = styleOverrideOpts(node).filter((o) => !o.startsWith('fill='));
+	const parts = styleOverrideOpts(node).filter((o) => !o.startsWith('fill=') && !o.startsWith('fill opacity='));
+	if (node.lineStyle === 'dashed') parts.push('dashed');
+	else if (node.lineStyle === 'dotted') parts.push('dotted');
+	else if (node.lineStyle === 'dashdot') parts.push('dash dot');
 	return parts.length ? ', ' + parts.join(', ') : '';
 }
 
@@ -663,6 +809,11 @@ export function nodeSnippet(node: CanvasNode): string {
 			// the canvas paints .glyph-fg/.glyph-arrowhead inline with the same
 			// values, so canvas and note agree.
 			const so = strokeOverrideOpts(node);
+			// Graphic Styles (v0.8.4): drawn arrows carry the explicit tip pair
+			// when set; absent = the historical `-latex` end tip. Both-none emits
+			// no tip option at all (a plain line).
+			const tp = nodeTipPrefix(node);
+			const tipPart = tp ? tp + ', ' : '';
 			if (node.type === 'line') {
 				const p: [number, number][] = (node.pts && node.pts.length >= 2) ? node.pts : [[-1.5, 0], [1.5, 0]];
 				return `\\coordinate (${node.id}) at (0,0);\n\\draw[thick${so}] ${fmtPt(p[0])} -- ${fmtPt(p[p.length - 1])}${strokeLabelPart(node)};`;
@@ -681,11 +832,11 @@ export function nodeSnippet(node: CanvasNode): string {
 			}
 			if (node.type === 'arrow' && node.pts && node.pts.length >= 2) {
 				const p = node.pts;
-				return `\\coordinate (${node.id}) at (0,0);\n\\draw[-latex, thick${so}] ${fmtPt(p[0])} -- ${fmtPt(p[p.length - 1])}${strokeLabelPart(node)};`;
+				return `\\coordinate (${node.id}) at (0,0);\n\\draw[${tipPart}thick${so}] ${fmtPt(p[0])} -- ${fmtPt(p[p.length - 1])}${strokeLabelPart(node)};`;
 			}
 			const stroke = node.type === 'arrow'
-				? `\\draw[-latex, thick${so}] (-7.5mm,0) -- (7.5mm,0)`
-				: `\\draw[-latex, thick${so}, rounded corners=1mm] (-7.5mm,-3mm) |- (7.5mm,3mm)`;
+				? `\\draw[${tipPart}thick${so}] (-7.5mm,0) -- (7.5mm,0)`
+				: `\\draw[${tipPart}thick${so}, rounded corners=1mm] (-7.5mm,-3mm) |- (7.5mm,3mm)`;
 			const labelPart = label
 				? ` node[midway, ${node.type === 'arrow' ? 'above' : 'above left'}, ${labelTextOptions(node, 'scriptsize').join(', ')}] {${label}}`
 				: '';
@@ -931,7 +1082,9 @@ export function upgradeImageNode(content: string, node: CanvasNode): string {
 }
 
 export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string[]): string {
-	const lines: string[] = [LIBRARY_HEADER, buildStyleHeader(collectPicVariants(model))];
+	// arrows.meta joins the library header only when a diagram actually emits
+	// meta tip syntax (Graphic Styles v0.8.4) — untouched output stays identical.
+	const lines: string[] = [needsArrowsMeta(model) ? LIBRARY_HEADER + ',arrows.meta' : LIBRARY_HEADER, buildStyleHeader(collectPicVariants(model))];
 
 	// Custom colors (background / fill / stroke hexes) become named TikZ colors
 	// right after the headers — xcolor ships with TikZ, so \definecolor always
@@ -989,13 +1142,30 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 		// (stroke-dasharray 6 4 ↔ dashed, 9 3 2 3 ↔ dash dot).
 		const ls = edgeLineStyle(edge);
 		if (ls === 'dashed') style += ', dashed';
+		else if (ls === 'dotted') style += ', dotted';
 		else if (ls === 'dashdot') style += ', dash dot';
-		// Arrowheads: `end` = ->, `both` = <->; none keeps the plain link look.
-		const ar = edgeArrow(edge);
-		if (ar === 'end') style += ', ->';
-		else if (ar === 'both') style += ', <->';
+		// Arrowheads: explicit v0.8.4 tip styles emit arrows.meta syntax; the
+		// legacy `arrow` mode keeps the historical -> / <-> output so untouched
+		// diagrams stay byte-identical.
+		if (edgeHasExplicitTips(edge)) {
+			const t = effEdgeTips(edge);
+			const tipOptStr = edgeTipOption(t.start, edge.startArrowW, t.end, edge.endArrowW);
+			if (tipOptStr) style += ', ' + tipOptStr;
+		} else {
+			const ar = edgeArrow(edge);
+			if (ar === 'end') style += ', ->';
+			else if (ar === 'both') style += ', <->';
+		}
 		if (HEX_RE.test(edge.color || '')) style += `, draw=${customColorName(edge.color!)}`;
 		if (edge.width !== undefined) style += `, line width=${round2(edge.width)}pt`;
+		// Graphic Styles (v0.8.4): cap/join + transparency — both key sets are
+		// verified against the bundled tectonic on \draw paths.
+		if (edge.lineCap) style += `, line cap=${edge.lineCap}`;
+		if (edge.lineJoin) style += `, line join=${edge.lineJoin}`;
+		if (edge.opacity !== undefined && edge.opacity > 0) {
+			const a = Math.round((1 - edge.opacity / 100) * 100) / 100;
+			style += `, draw opacity=${a}, fill opacity=${a}`;
+		}
 		const labelPart = edge.label
 			? ` node[midway, above, font=\\scriptsize] {${escapeLatex(edge.label)}}`
 			: '';
@@ -1166,10 +1336,23 @@ export interface ParsedStyle {
 	fillColor?: string;
 	strokeColor?: string;
 	lineWidth?: number;
+	/** Graphic Styles (v0.8.4) round-trip recovery — see CanvasEdge/CanvasNode. */
+	lineStyle?: 'solid' | 'dashed' | 'dotted' | 'dashdot';
+	lineCap?: 'butt' | 'round';
+	lineJoin?: 'miter' | 'round';
+	opacity?: number;
+	startArrow?: ArrowTipStyle;
+	endArrow?: ArrowTipStyle;
+	startArrowW?: number;
+	endArrowW?: number;
 }
 
 // The style keys, in model order — consumed by canvasView.js (bundled together) to walk inspector style options.
-export const STYLE_KEYS: Array<keyof ParsedStyle> = ['innerSep', 'minW', 'minH', 'align', 'fontWeight', 'underline', 'textColor', 'fontFamily', 'fontSize'];
+export const STYLE_KEYS: Array<keyof ParsedStyle> = ['innerSep', 'minW', 'minH', 'align', 'fontWeight', 'underline', 'textColor', 'fontFamily', 'fontSize',
+	// Cycle-4 style overrides + Graphic Styles (v0.8.4): a snippet edit applies
+	// or clears these too, so the textarea stays the source of truth for them.
+	'fillColor', 'strokeColor', 'lineWidth', 'lineStyle', 'lineCap', 'lineJoin', 'opacity',
+	'startArrow', 'endArrow', 'startArrowW', 'endArrowW'];
 
 /** Extracts the Inspector v2 options from one node-option list.
  *  `colorMap` (name → CSS hex, built from the document's \definecolor lines)
@@ -1218,11 +1401,39 @@ function parseStyleOptions(opts: string, colorMap?: Record<string, string>): Par
 	}
 	const lw = /line width=([\d.]+)pt/.exec(opts);
 	if (lw) style.lineWidth = parseFloat(lw[1]);
+	// Graphic Styles (v0.8.4): dash pattern, cap/join, transparency. 'dash dot'
+	// is tested first so the three patterns stay mutually exclusive.
+	if (/,\s*dash dot\b/.test(opts)) style.lineStyle = 'dashdot';
+	else if (/,\s*dotted\b/.test(opts)) style.lineStyle = 'dotted';
+	else if (/,\s*dashed\b/.test(opts)) style.lineStyle = 'dashed';
+	const capM = /,\s*line cap=(butt|round)\b/.exec(opts);
+	if (capM) style.lineCap = capM[1] as 'butt' | 'round';
+	const joinM = /,\s*line join=(miter|round)\b/.exec(opts);
+	if (joinM) style.lineJoin = joinM[1] as 'miter' | 'round';
+	const opM = /,\s*draw opacity=([\d.]+)/.exec(opts);
+	if (opM) style.opacity = Math.round((1 - parseFloat(opM[1])) * 100);
 	return style;
 }
 
 function withStyle(style: ParsedStyle): ParsedStyle | undefined {
 	return Object.keys(style).length ? style : undefined;
+}
+
+/**
+ * arrows.meta tip option as nodeTipPrefix emits it — `{S}-{E}`, `{S}-` or
+ * `-{E}` (length-only brackets keep the option comma-free). Non-capturing so
+ * the stroke regexes below keep their group numbering.
+ */
+const META_TIP = String.raw`\{\w+(?:\[length=[\d.]+mm\])?\}(?:-\{\w+(?:\[length=[\d.]+mm\])?\}|-)` + String.raw`|-\{\w+(?:\[length=[\d.]+mm\])?\}`;
+
+/** Copy recovered tips (parseTipPair) into a ParsedStyle — undefined fields
+ *  stay absent so the model keeps its minimal shape. */
+function assignTips(tips: { start?: ArrowTipStyle; end?: ArrowTipStyle; startW?: number; endW?: number } | null, style: ParsedStyle): void {
+	if (!tips) return;
+	if (tips.start !== undefined) style.startArrow = tips.start;
+	if (tips.end !== undefined) style.endArrow = tips.end;
+	if (tips.startW !== undefined) style.startArrowW = tips.startW;
+	if (tips.endW !== undefined) style.endArrowW = tips.endW;
 }
 
 /**
@@ -1317,21 +1528,27 @@ export function parseElementSnippet(body: string, colorMap?: Record<string, stri
 	// `draw=`/`line width=` options styleOverrideOpts appends — they used to be
 	// matched literally (`\draw[thick]`), so any recoloured/resized stroke fell
 	// through to the snippet-override path and lost its identity on reparse.
-	const legacyArrowM = /\\draw\[-latex, thick((?:,\s*[^\]]*)?)\] \(-7\.5mm,0\) -- \(7\.5mm,0\)/.exec(body);
+	// Graphic Styles (v0.8.4): the tip prefix is `-latex` OR an explicit meta
+	// pair — recovered into startArrow/endArrow below. (An arrow whose styles
+	// are BOTH none emits a bare `\draw[thick…]`, which re-parses as a line —
+	// semantically exactly what it is.)
+	const legacyArrowM = new RegExp(`\\\\draw\\[(?:-latex|${META_TIP}), thick((?:,\\s*[^\\]]*)?)\\] \\(-7\\.5mm,0\\) -- \\(7\\.5mm,0\\)`).exec(body);
 	if (legacyArrowM) {
 		const labM = strokeLab.exec(body);
 		const style: ParsedStyle = labM ? parseStyleOptions(labM[1], colorMap) : {};
 		Object.assign(style, parseStyleOptions(legacyArrowM[1], colorMap));
+		assignTips(parseTipPair(legacyArrowM[0]), style);
 		return { type: 'arrow', label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style) };
 	}
 	// Drawn strokes (phase 8b): free endpoints in cm relative to the element
 	// origin — the inverse of the nodeSnippet forms above. The legacy fixed
 	// arrow uses mm units, so it never matches these bare-number patterns.
-	const dArrow = /\\draw\[-latex, thick((?:,\s*[^\]]*)?)\] \(([-\d.]+),([-\d.]+)\) -- \(([-\d.]+),([-\d.]+)\)/.exec(body);
+	const dArrow = new RegExp(`\\\\draw\\[(?:-latex|${META_TIP}), thick((?:,\\s*[^\\]]*)?)\\] \\(([-\\d.]+),([-\\d.]+)\\) -- \\(([-\\d.]+),([-\\d.]+)\\)`).exec(body);
 	if (dArrow) {
 		const labM = strokeLab.exec(body);
 		const style: ParsedStyle = labM ? parseStyleOptions(labM[1], colorMap) : {};
 		Object.assign(style, parseStyleOptions(dArrow[1], colorMap));
+		assignTips(parseTipPair(dArrow[0]), style);
 		return {
 			type: 'arrow', label: parseBodyLabel(labM ? labM[2] : undefined, style),
 			style: withStyle(style),
@@ -1376,11 +1593,12 @@ export function parseElementSnippet(body: string, colorMap?: Record<string, stri
 			return { type: 'ink', label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style), pts };
 		}
 	}
-	const bentM = /\\draw\[-latex, thick((?:,\s*[^\]]*)?), rounded corners=1mm\]/.exec(body);
+	const bentM = new RegExp(`\\\\draw\\[(?:-latex|${META_TIP}), thick((?:,\\s*[^\\]]*)?), rounded corners=1mm\\]`).exec(body);
 	if (bentM) {
 		const labM = strokeLab.exec(body);
 		const style: ParsedStyle = labM ? parseStyleOptions(labM[1], colorMap) : {};
 		Object.assign(style, parseStyleOptions(bentM[1], colorMap));
+		assignTips(parseTipPair(bentM[0]), style);
 		return { type: 'bentarrow', label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style) };
 	}
 	return null;
@@ -1422,6 +1640,15 @@ function parseScopeNode(opts: string, body: string, colorMap?: Record<string, st
 		if (s.fillColor !== undefined) node.fillColor = s.fillColor;
 		if (s.strokeColor !== undefined) node.strokeColor = s.strokeColor;
 		if (s.lineWidth !== undefined) node.lineWidth = s.lineWidth;
+		// Graphic Styles (v0.8.4): pattern/cap/join/transparency + explicit tips.
+		if (s.lineStyle !== undefined) node.lineStyle = s.lineStyle;
+		if (s.lineCap !== undefined) node.lineCap = s.lineCap;
+		if (s.lineJoin !== undefined) node.lineJoin = s.lineJoin;
+		if (s.opacity !== undefined) node.opacity = s.opacity;
+		if (s.startArrow !== undefined) node.startArrow = s.startArrow;
+		if (s.endArrow !== undefined) node.endArrow = s.endArrow;
+		if (s.startArrowW !== undefined) node.startArrowW = s.startArrowW;
+		if (s.endArrowW !== undefined) node.endArrowW = s.endArrowW;
 	}
 	// Bug-hunt cycle 4 (B9): group membership rides along as a compile-invisible
 	// LaTeX comment after \begin{scope} (generateTikz emits it), so a source
@@ -1475,25 +1702,43 @@ export function parseCanvasSource(source: string): CanvasModel | null {
 	// only bare [link]/[link, dashed] and SILENTLY DROPPED every styled edge on
 	// a source commit (Ctrl+Enter or even blur). The option list is recovered
 	// back into lineStyle/arrow/color/width below.
-	const edgeRe = new RegExp(`\\\\draw\\[link((?:\\s*,\\s*[^\\[\\]]+)?)\\]\\s*\\(([\\w-]+)\\)\\s*--\\s*\\(([\\w-]+)\\)(?:\\s*node\\[[^\\]]*\\]\\s*\\{${BRACED}\\})?\\s*;`, 'g');
+	const edgeRe = new RegExp(`\\\\draw\\[(link[\\s\\S]*?)\\]\\s*\\(([\\w-]+)\\)\\s*--\\s*\\(([\\w-]+)\\)(?:\\s*node\\[[^\\]]*\\]\\s*\\{${BRACED}\\})?\\s*;`, 'g');
 	while ((m = edgeRe.exec(source))) {
-		const opts = m[1] || '';
+		// v0.8.4: the option list can now contain arrows.meta tip pairs with
+		// bracketed length options, so the capture is lazy up to the
+		// `] (from) -- (to)` anchor instead of a bracket-free character class.
+		const opts = (m[1] || '').replace(/^link/, '');
 		// Legacy normalization kept: every parsed edge carries `dashed` + `label`
 		// (consumers/tests expect the keys; absent lineStyle/arrow/color/width
 		// stay absent = defaults).
 		const edge: CanvasEdge = { from: m[2], to: m[3], dashed: false, label: '' };
-		// Dash-dot needs `lineStyle` (the legacy flag can't express it); plain
-		// dashed stays `{dashed:true}` exactly as before — edgeLineStyle() derives
-		// the pattern from the fallback, so round-trips stay byte-identical.
+		// Dash-dot/dotted need `lineStyle` (the legacy flag can't express it);
+		// plain dashed stays `{dashed:true}` exactly as before — edgeLineStyle()
+		// derives the pattern from the fallback, so round-trips stay identical.
 		if (/,\s*dash dot\b/.test(opts)) edge.lineStyle = 'dashdot';
+		else if (/,\s*dotted\b/.test(opts)) edge.lineStyle = 'dotted';
 		else if (/,\s*dashed\b/.test(opts)) edge.dashed = true;
+		// Explicit v0.8.4 tips first — they supersede the legacy arrow mirror.
+		const tips = parseTipPair(opts);
+		if (tips) {
+			if (tips.start !== undefined) edge.startArrow = tips.start;
+			if (tips.end !== undefined) edge.endArrow = tips.end;
+			if (tips.startW !== undefined) edge.startArrowW = tips.startW;
+			if (tips.endW !== undefined) edge.endArrowW = tips.endW;
+		} else if (/,\s*<->/.test(opts)) edge.arrow = 'both';
 		// `<->` first — it contains `->`, and the else-if keeps them exclusive.
-		if (/,\s*<->/.test(opts)) edge.arrow = 'both';
 		else if (/,\s*->/.test(opts)) edge.arrow = 'end';
 		const cm = /,\s*draw=([\w]+)/.exec(opts);
 		if (cm && colorMap[cm[1]]) edge.color = colorMap[cm[1]];
 		const wm = /,\s*line width=([\d.]+)pt/.exec(opts);
 		if (wm) edge.width = parseFloat(wm[1]);
+		// Graphic Styles (v0.8.4): cap/join/transparency recovery.
+		const capM = /,\s*line cap=(butt|round)\b/.exec(opts);
+		if (capM) edge.lineCap = capM[1] as 'butt' | 'round';
+		const joinM = /,\s*line join=(miter|round)\b/.exec(opts);
+		if (joinM) edge.lineJoin = joinM[1] as 'miter' | 'round';
+		const opM = /,\s*draw opacity=([\d.]+)/.exec(opts);
+		if (opM) edge.opacity = Math.round((1 - parseFloat(opM[1])) * 100);
 		if (m[4]) edge.label = unescapeLatex(m[4]);
 		edges.push(edge);
 	}
