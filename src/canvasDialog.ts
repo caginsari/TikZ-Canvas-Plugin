@@ -265,6 +265,8 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 /* Imported SVGs are usually light-on-dark art (user icon sets) — no light chip. */
 .lib-imported-section .lib-preview { background:transparent; }
 .lib-noprev { font-size:10px; color:#8a8f98; font-style:italic; }
+.lib-pending { display:block; width:100%; height:100%; min-height:44px; border-radius:6px; background:linear-gradient(100deg, #23262c 40%, #2a2e35 50%, #23262c 60%); background-size:200% 100%; animation:tkzShimmer 1.2s ease-in-out infinite; }
+@keyframes tkzShimmer { 0% { background-position:130% 0; } 100% { background-position:-30% 0; } }
 .lib-sub { font-size:8.5px; color:var(--faint); letter-spacing:.06em; text-transform:uppercase; text-align:center; margin-top:2px; }
 
 /* Imported-section title = collapse toggle; ✎ = rename */
@@ -553,10 +555,14 @@ function centerPreviewSvg(svg: string): string {
 	});
 }
 
-/** One library card: mini icon + label + live-rendered preview thumbnail. */
-function libraryCard(item: LibraryItem, preview: string | null): string {
+/** One library card: mini icon + label + shimmer box (thumbnail streams in later). */
+function libraryCard(item: LibraryItem): string {
 	const color = LIB_COLORS[item.id] || '#f4f4f4';
-	const prev = preview ? centerPreviewSvg(preview) : '<span class="lib-noprev">preview unavailable</span>';
+	// v0.8.7 perf: previews are NEVER embedded in the dialog HTML — every card
+	// starts as a shimmer placeholder and streams its thumbnail in over
+	// `tikzCanvas:getPreview` after first paint (disk-cache hit = instant).
+	// Embedding ~30 compiled SVGs made setHtml parse megabytes on every open.
+	const prev = '<span class="lib-pending" aria-hidden="true"></span>';
 	const title = item.kind === 'edge'
 		? 'Click to activate the connect tool'
 		: 'Click to add at the canvas center · drag onto the canvas to place';
@@ -566,10 +572,16 @@ function libraryCard(item: LibraryItem, preview: string | null): string {
 		'</div>';
 }
 
-// Build the dialog HTML. initJson is embedded as a JS literal the webview reads.
-export function buildHtml(initJson: string, previews: Record<string, string | null>): string {
-	const networkCards = CANVAS_LIBRARY.filter((i) => i.category === 'network').map((i) => libraryCard(i, previews[i.id])).join('');
-	const basicCards = CANVAS_LIBRARY.filter((i) => i.category === 'basic').map((i) => libraryCard(i, previews[i.id])).join('');
+// Build the dialog HTML. `embedInit` controls whether initJson also rides
+// along as an inline <script> literal: the undocked window (a real document)
+// needs it, the Joplin dialog does NOT — Joplin injects dialog HTML via
+// innerHTML, which inert-scripts inline <script>, so the dialog webview always
+// asks for its init over `tikzCanvas:getInit` instead. Embedding a multi-megabyte
+// library/figure payload there only made setHtml re-parse it on every open
+// (v0.8.7 perf: first canvas start was slow once libraries grew).
+export function buildHtml(initJson: string, embedInit: boolean): string {
+	const networkCards = CANVAS_LIBRARY.filter((i) => i.category === 'network').map((i) => libraryCard(i)).join('');
+	const basicCards = CANVAS_LIBRARY.filter((i) => i.category === 'basic').map((i) => libraryCard(i)).join('');
 
 	return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${CSS}</style></head>
 <body>
@@ -611,7 +623,6 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
   </div>
   <div id="formatBar" class="toolbar">
     <button id="styleToggleBtn" class="tbtn ghost icon-only" title="Show the style panel — switches the right panel to the Inspector tab" aria-label="Show the style panel"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg></span></button>
-    <span class="dd" title="Object style — not wired yet (mockup placeholder)"><select id="objStyleDd" disabled><option>Default Shape</option><option>Network Device</option><option>Basic Shape</option><option>Label</option></select></span>
     <span class="sep"></span>
     <span class="dd" title="Label font family — applies to the selected element"><select id="labelFontDd" style="max-width:130px"><option value="">Default font</option><option value="sffamily">Sans (sffamily)</option><option value="rmfamily">Serif (rmfamily)</option><option value="ttfamily">Mono (ttfamily)</option></select></span>
     <span class="dd" title="Label size — applies to the selected element"><select id="labelSizeDd" style="max-width:64px"><option value="">Default</option><option value="normalsize">Normal</option><option value="large">Large</option><option value="Large">Larger</option><option value="LARGE">Larger+</option><option value="huge">Huge</option><option value="Huge">Huge+</option></select></span>
@@ -889,7 +900,7 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
     </div>
   </div>
   <form name="tikzcanvas"><input type="hidden" name="canvasState" id="canvasState" /><input type="hidden" name="canvasCancel" id="canvasCancel" value="" /></form>
-  <script>window.__TIKZ_INIT__=${initJson};</script>
+  ${embedInit ? '<script>window.__TIKZ_INIT__=' + initJson + ';</script>' : ''}
   </div>
 </body></html>`;
 }
@@ -1096,8 +1107,12 @@ async function openTikzCanvasInner(
 	const renderStyle = (await joplin.settings.values(['iconRenderMode'])).iconRenderMode === 'bw' ? 'bw' : 'color';
 	const initJson = JSON.stringify({ figures, initialTab, isNew: figures.length === 0, libraries: libraries || [], renderStyle });
 	const tHtml = Date.now();
-	await joplin.views.dialogs.setHtml(handle, buildHtml(initJson, previews));
-	debugLog(`openTikzCanvas: setHtml done in ${Date.now() - tHtml}ms (${BUILD_TAG})`);
+	// Dialog transport: NO inline init payload (inert-scripts anyway — the view
+	// fetches it via getInit) and NO embedded previews; both used to bloat every
+	// setHtml by megabytes once the library/figures grew (v0.8.7 perf).
+	const html = buildHtml(initJson, false);
+	await joplin.views.dialogs.setHtml(handle, html);
+	debugLog(`openTikzCanvas: setHtml done in ${Date.now() - tHtml}ms — html=${Math.round(html.length / 1024)}KB initJson=${Math.round(initJson.length / 1024)}KB (${BUILD_TAG})`);
 
 	// Reliable init + trace channel. The inline __TIKZ_INIT__ <script> in the
 	// HTML never executes (Joplin injects the dialog HTML via innerHTML,
@@ -1126,7 +1141,7 @@ async function openTikzCanvasInner(
 					// through a submit-id button in this list.
 					await joplin.views.dialogs.setButtons(handle, mode === 'hide' ? [] : [{ id: 'submit', title: ' ' }]);
 				},
-				onUndock: (stateB64, tab) => undockFromDialog(stateB64, tab, figures, libraries, previews, exportFigure, importSvgs, renameLibrary, renderPreview, addImageItem, removeLibrary),
+				onUndock: (stateB64, tab) => undockFromDialog(stateB64, tab, figures, libraries, exportFigure, importSvgs, renameLibrary, renderPreview, addImageItem, removeLibrary),
 				log: (m) => debugLog(`[view] ${m}`),
 			}),
 		);
@@ -1281,14 +1296,17 @@ export function editsFromState(state: any, doc: any, blocks: any[], cursor: numb
 // ---------------------------------------------------------------------------
 
 /** Assembles the self-contained HTML document for an undocked window. */
-async function buildUndockHtml(initJson: string, previews: Record<string, string | null>): Promise<string> {
+async function buildUndockHtml(initJson: string): Promise<string> {
 	const installDir = await joplin.plugins.installationDir();
 	const read = (f: string) => fs.readFileSync(path.join(installDir, f), 'utf8');
 	const katexCss = read('katex.min.css');
 	const katexJs = read('katex.min.js');
 	const shim = read('undockShim.js');
 	const view = read('canvasView.js');
-	const body = buildHtml(initJson, previews);
+	// embedInit=true: a real document DOES run inline <script>, so the init
+	// payload rides along as the shim-failure fallback (previews still stream
+	// over the bridge — nothing is embedded in the cards).
+	const body = buildHtml(initJson, true);
 	return '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<title>TikZ Canvas</title>\n' +
 		'<style>\n' + katexCss + '\n</style>\n' +
 		'</head>\n<body style="margin:0;height:100vh;overflow:hidden;">\n' + body + '\n' +
@@ -1304,7 +1322,6 @@ async function undockFromDialog(
 	tab: number,
 	figures: Array<{ label: string; model: CanvasModel; hadModel: boolean; targetBlock: number }>,
 	libraries: SvgsLibrary['libraries'] | undefined,
-	previews: Record<string, string | null>,
 	exportFigure?: ExportFigure,
 	importSvgs?: ImportSvgs,
 	renameLibrary?: RenameLibrary,
@@ -1339,7 +1356,6 @@ async function undockFromDialog(
 	const renderStyle = (await joplin.settings.values(['iconRenderMode'])).iconRenderMode === 'bw' ? 'bw' : 'color';
 	const html = await buildUndockHtml(
 		JSON.stringify({ figures: undockFigures, initialTab: initTab, isNew, libraries: libraries || [], renderStyle }),
-		previews,
 	);
 	return await openUndockedCanvas({
 		html,

@@ -33,9 +33,23 @@ describe('library preview streaming (§4.2)', () => {
 	});
 
 	it('buildHtml ships both panels pre-collapsed (no open→close flash)', () => {
-		const html = buildHtml('{}', {});
+		const html = buildHtml('{}', false);
 		expect(html).toContain('<div id="leftPanel" class="panel collapsed">');
 		expect(html).toContain('<div id="rightPanel" class="panel collapsed">');
+	});
+
+	it('v0.8.7: dialog HTML embeds NEITHER previews NOR the init payload; undock embeds init only', () => {
+		const dialog = buildHtml('{"figures":[]}', false);
+		// No compiled SVG rides along in any card — every preview box is a shimmer.
+		const shimmerCards = dialog.match(/<div class="lib-preview"><span class="lib-pending"/g) || [];
+		expect(shimmerCards.length).toBeGreaterThanOrEqual(20); // the whole built-in library
+		expect(dialog).not.toContain('preview unavailable');
+		// The inert-scripts dialog never needs the inline init literal.
+		expect(dialog).not.toContain('window.__TIKZ_INIT__={"figures":[]}');
+		// The undocked document DOES run scripts: init rides along as fallback.
+		const undock = buildHtml('{"figures":[]}', true);
+		expect(undock).toContain('window.__TIKZ_INIT__={"figures":[]}');
+		expect(undock).toContain('lib-pending'); // previews still stream, never embed
 	});
 
 	it('the view requests previews only for placeholder cards and swaps them in', async () => {
@@ -52,9 +66,9 @@ describe('library preview streaming (§4.2)', () => {
 				s.setAttribute('viewBox', '0 0 8 8');
 				prev.appendChild(s);
 			} else {
+				// v0.8.7: the shipped placeholder is the shimmer box, not lib-noprev.
 				const ph = doc.createElement('span');
-				ph.setAttribute('class', 'lib-noprev');
-				ph.textContent = 'preview unavailable';
+				ph.setAttribute('class', 'lib-pending');
 				prev.appendChild(ph);
 			}
 			card.appendChild(prev);

@@ -190,3 +190,23 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     gesture commits. 320 tests green (56 files); tsc clean; routed syntax compile-verified
     with bundled tectonic + rasterised (elbow/zigzag/curve all draw as designed).
     Released as v0.8.6.
+
+17. [x] **v0.8.7 startup-speed pass + Fit sentinel fix** (user report 2026-12-16:
+    "first start of the canvas got really slow and it also gets little laggy"):
+    dialog HTML no longer embeds ~30 compiled preview SVGs or the multi-MB init
+    payload — cards ship as `.lib-pending` shimmer boxes and stream thumbnails over
+    `tikzCanvas:getPreview` after first paint (the view's fetch pass accepts both
+    `lib-pending` and legacy `lib-noprev`); undock keeps the inline init literal
+    (`buildHtml(initJson, embedInit)`) as its shim-failure fallback. debug.log now
+    prints real html/initJson KB (old line logged a function's arity). The dead
+    "Object style" format-row placeholder was removed per user request. **Fixed en
+    route:** the background double-click→Fit gesture's `lastBgDown = 0` sentinel
+    collided with `performance.now()`≈0 early after boot — a SINGLE select-mode
+    background press within 450 ms fired an unexpected Fit (surprise zoom; also the
+    poisoner behind the failing canvasTextBox "in-place editor matches the box"
+    test, found by bisecting describes with prefix/pair variants). Guard is now
+    `lastBgDown > 0 && …`; two deterministic-clock regressions in
+    tests/canvasBgFitSentinel.test.ts pin both directions (single press never fits;
+    genuine double press still fits). Suite: 316 green / 57 files under the sandbox
+    runner (vitest itself can't run here — host wasm constraint, see
+    vitest.sandbox.config.ts); tsc clean. Released as v0.8.7.

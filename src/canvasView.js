@@ -5143,7 +5143,11 @@
 		var tgt = ev.target;
 		if (tgt && tgt !== svg && !(tgt.id === 'canvas')) { lastBgDown = 0; return; }
 		var now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-		if (now - lastBgDown < DBL_CLICK_MS) { lastBgDown = 0; fitToContent(); return; }
+		// `lastBgDown > 0` guards the 0-sentinel: without it, a SINGLE select-mode
+		// background press inside the first DBL_CLICK_MS after boot (performance.now()
+		// starts near zero) counts as the second half of a double-click and fires an
+		// unexpected Fit — a real surprise-zoom on fast opens, and a test-poisoner.
+		if (lastBgDown > 0 && now - lastBgDown < DBL_CLICK_MS) { lastBgDown = 0; fitToContent(); return; }
 		lastBgDown = now;
 	}, true);
 	// Middle-click autoscroll in Chromium is not stopped by pointerdown alone.
@@ -6092,7 +6096,10 @@
 	// placeholder asks the plugin for its preview (compile-on-miss, disk-cached
 	// by the caller); each response swaps exactly that one card in. The canvas
 	// is fully usable while the thumbnails trickle — on a cold cache they used
-	// to ALL block setHtml (~20 s of blank dialog on Linux).
+	// to ALL block setHtml (~20 s of blank dialog on Linux). v0.8.7: cards now
+	// ship as `.lib-pending` shimmer boxes (previews are NEVER embedded in the
+	// HTML), so that is the placeholder this pass looks for; `.lib-noprev`
+	// stays accepted for older baked-in markup.
 	function fetchMissingPreviews() {
 		if (previewsRequested) return;
 		if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') return;
@@ -6104,7 +6111,7 @@
 			var id = card.getAttribute ? card.getAttribute('data-lib') : null;
 			if (!id) continue;
 			var prevBox = classWithin(card, 'lib-preview');
-			if (!prevBox || classWithin(prevBox, 'lib-noprev')) {
+			if (!prevBox || classWithin(prevBox, 'lib-noprev') || classWithin(prevBox, 'lib-pending')) {
 				missing++;
 				(function (cardEl, libId) {
 					window.webviewApi.postMessage({ type: 'tikzCanvas:getPreview', id: libId }).then(function (res) {
