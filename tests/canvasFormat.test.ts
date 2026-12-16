@@ -32,20 +32,25 @@ describe('B/I/U label formatting', () => {
 		expect(exportedModel().nodes[0].underline).toBe(true);
 		expect(labelOf().getAttribute('text-decoration')).toBe('underline');
 
-		// italic swaps the weight (mutually exclusive); underline is independent and stays on
+		// v0.8.5: B and I are independent — italic ADDS to bold ('bolditalic');
+		// underline is independent and stays on
 		fire(registry['italicBtn'] as El, 'click', {});
 		const n1 = exportedModel().nodes[0];
-		expect(n1.fontWeight).toBe('italic');
+		expect(n1.fontWeight).toBe('bolditalic');
 		expect(n1.underline).toBe(true);
 		expect(labelOf().getAttribute('font-style')).toBe('italic');
+		expect(labelOf().getAttribute('font-weight')).toBe('bold');
 
-		// toggling the active format off clears model field + attribute
+		// toggling the active formats off clears model field + attributes
 		fire(registry['italicBtn'] as El, 'click', {});
+		expect(exportedModel().nodes[0].fontWeight).toBe('bold'); // bold survives
+		fire(registry['boldBtn'] as El, 'click', {});
 		fire(registry['underlineBtn'] as El, 'click', {});
 		const n2 = exportedModel().nodes[0];
 		expect(n2.fontWeight).toBeUndefined();
 		expect(n2.underline).toBeUndefined();
 		expect(labelOf().getAttribute('font-style')).toBeNull();
+		expect(labelOf().getAttribute('font-weight')).toBeNull();
 		expect(labelOf().getAttribute('text-decoration')).toBeNull();
 	});
 

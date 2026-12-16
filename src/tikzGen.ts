@@ -62,10 +62,14 @@ export interface CanvasNode {
 	minW?: number;
 	/** Minimum body height in mm. */
 	minH?: number;
+	/** Corner radius of the body in mm (rect + text boxes): TikZ
+	 *  `rounded corners=`. Absent/0 = sharp corners (the historical look). */
+	cornerRadius?: number;
 	/** Label alignment; default is center. */
 	align?: 'center' | 'left' | 'right';
-	/** Label font weight; default is normal. */
-	fontWeight?: 'normal' | 'bold' | 'italic';
+	/** Label font weight; default is normal. v0.8.5: bold and italic are
+	 *  independent — 'bolditalic' emits both switches (`\bfseries\itshape`). */
+	fontWeight?: 'normal' | 'bold' | 'italic' | 'bolditalic';
 	/** Underline the label — independent of weight, exported as `\underline{…}`. */
 	underline?: boolean;
 	/** Label color — a built-in PGF color name (no xcolor needed). */
@@ -631,8 +635,11 @@ const ICON_PICS: Partial<Record<CanvasNodeType, { pic: string; w: number; h: num
  */
 function fontOption(node: CanvasNode, base: 'small' | 'scriptsize' = 'small'): string {
 	const parts: string[] = [];
-	if (node.fontWeight === 'bold') parts.push('\\bfseries');
-	else if (node.fontWeight === 'italic') parts.push('\\itshape');
+	// v0.8.5: bold and italic are independent switches — 'bolditalic' emits
+	// both (`\bfseries\itshape`), the way yEd's B/I toggles combine.
+	const fw = node.fontWeight || '';
+	if (fw === 'bold' || fw === 'bolditalic') parts.push('\\bfseries');
+	if (fw === 'italic' || fw === 'bolditalic') parts.push('\\itshape');
 	if (node.fontFamily) parts.push('\\' + node.fontFamily);
 	parts.push(node.fontSize ? '\\' + node.fontSize : '\\' + base);
 	return 'font=' + parts.join('');
@@ -686,6 +693,19 @@ function styleOverrideOpts(node: CanvasNode): string[] {
 		const a = Math.round((1 - node.opacity / 100) * 100) / 100;
 		parts.push(`draw opacity=${a}`, `fill opacity=${a}`);
 	}
+	// v0.8.5: the dash pattern now lives here so EVERY styleable family emits it
+	// — shape frames (rect/circle/diamond/text) get `dashed` & friends styling
+	// their border path, exactly like the strokes already did via
+	// strokeOverrideOpts (which used to append the patterns itself; the option
+	// order for strokes is unchanged). `rounded corners=` only acts on the
+	// rect/text-box bodies — the field is gated here so a stray value never
+	// leaks into other families' options.
+	if (node.lineStyle === 'dashed') parts.push('dashed');
+	else if (node.lineStyle === 'dotted') parts.push('dotted');
+	else if (node.lineStyle === 'dashdot') parts.push('dash dot');
+	if ((node.type === 'rect' || node.type === 'text') && node.cornerRadius !== undefined && node.cornerRadius > 0) {
+		parts.push(`rounded corners=${round2(node.cornerRadius)}mm`);
+	}
 	return parts;
 }
 
@@ -693,10 +713,10 @@ function styleOverrideOpts(node: CanvasNode): string[] {
  *  — strokes). Graphic Styles v0.8.4 adds the dash patterns; fill-opacity is
  *  dropped because a stroke has no fill to make transparent. */
 function strokeOverrideOpts(node: CanvasNode): string {
+	// v0.8.5: the dash patterns moved INTO styleOverrideOpts (so shape frames
+	// emit them too) — the fill filter stays, and the emitted option order for
+	// strokes is byte-identical to before.
 	const parts = styleOverrideOpts(node).filter((o) => !o.startsWith('fill=') && !o.startsWith('fill opacity='));
-	if (node.lineStyle === 'dashed') parts.push('dashed');
-	else if (node.lineStyle === 'dotted') parts.push('dotted');
-	else if (node.lineStyle === 'dashdot') parts.push('dash dot');
 	return parts.length ? ', ' + parts.join(', ') : '';
 }
 
@@ -709,11 +729,35 @@ function bodyStyleOptions(node: CanvasNode, wrapMinW = false): string[] {
 	return parts;
 }
 
+/** v0.8.5: hard-break labels (`\n` → `\\`) only break lines inside an aligned
+ *  node — TikZ concatenates them in plain inline text ("Core\\router" rendered
+ *  as ONE word, verified against tectonic). A multi-line label therefore
+ *  carries `align=center` unless alignment is already implied: an explicit
+ *  left/right, or a text width (parbox mode breaks lines on its own). */
+function labelBreakAlign(node: CanvasNode, hasWidth = false): string | null {
+	if (!/\n/.test(node.label || '')) return null;
+	if (node.align && node.align !== 'center') return null;
+	if (hasWidth) return null;
+	return 'align=center';
+}
+
+/** `text=` option for the label colour: named TikZ colours pass through
+ *  verbatim; a CSS hex (v0.8.5) becomes its generated \definecolor name so
+ *  ANY colour works for labels, not just the built-in palette. */
+function textColorOption(node: CanvasNode): string | null {
+	if (!node.textColor) return null;
+	return `text=${HEX_RE.test(node.textColor) ? customColorName(node.textColor) : node.textColor}`;
+}
+
 /** Label options in canonical order: font (always), align, text color. */
 function labelTextOptions(node: CanvasNode, base: 'small' | 'scriptsize' = 'small'): string[] {
 	const parts = [fontOption(node, base)];
 	if (node.align && node.align !== 'center') parts.push(`align=${node.align}`);
-	if (node.textColor) parts.push(`text=${node.textColor}`);
+	// v0.8.5: icon labels + stroke midway labels get the same break fix —
+	// `\\` concatenates in plain inline text unless an align option is present.
+	else if (/\n/.test(node.label || '')) parts.push('align=center');
+	const tc = textColorOption(node);
+	if (tc) parts.push(tc);
 	return parts;
 }
 
@@ -791,10 +835,14 @@ export function nodeSnippet(node: CanvasNode): string {
 		case 'diamond': {
 			const style = node.type === 'rect' ? 'brect' : node.type === 'circle' ? 'bcirc' : 'bdiamond';
 			const opts = bodyStyleOptions(node);
+			// v0.8.5: multi-line labels need an align option or `\\` concatenates.
+			const baBody = labelBreakAlign(node);
+			if (baBody) opts.push(baBody);
 			// transform shape lives on the scope in this family: the shape AND
 			// its inline label stretch together (the label is the shape's body).
 			if (node.fontWeight || node.fontFamily || node.fontSize) opts.push(fontOption(node));
-			if (node.textColor) opts.push(`text=${node.textColor}`);
+			const tcBody = textColorOption(node);
+			if (tcBody) opts.push(tcBody);
 			// Style overrides — node options come after the brect/bcirc/bdiamond
 			// style, so fill/draw/line width win over its defaults.
 			opts.push(...styleOverrideOpts(node));
@@ -845,7 +893,12 @@ export function nodeSnippet(node: CanvasNode): string {
 		case 'text': {
 			const opts = [fontOption(node)];
 			opts.push(...bodyStyleOptions(node, true));
-			if (node.textColor) opts.push(`text=${node.textColor}`);
+			// v0.8.5: multi-line labels break only inside aligned nodes — a text
+			// width (parbox) already breaks lines on its own, so it suppresses this.
+			const baText = labelBreakAlign(node, node.minW !== undefined);
+			if (baText) opts.push(baText);
+			const tcText = textColorOption(node);
+			if (tcText) opts.push(tcText);
 			// Text-box frame styling: fill = box background, draw = frame colour,
 			// line width = frame thickness — mirrors the canvas dashed-frame paint.
 			opts.push(...styleOverrideOpts(node));
@@ -1095,6 +1148,9 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 	model.nodes.forEach((n) => {
 		if (HEX_RE.test(n.fillColor || '')) customHexes.push(n.fillColor!);
 		if (HEX_RE.test(n.strokeColor || '')) customHexes.push(n.strokeColor!);
+		// v0.8.5: a hex label colour needs its \definecolor too — `text=` only
+		// accepts colour NAMES, and the generated name is deterministic.
+		if (HEX_RE.test(n.textColor || '')) customHexes.push(n.textColor!);
 	});
 	model.edges.forEach((e) => {
 		if (HEX_RE.test(e.color || '')) customHexes.push(e.color!);
@@ -1325,11 +1381,13 @@ export interface ParsedStyle {
 	minW?: number;
 	minH?: number;
 	align?: 'center' | 'left' | 'right';
-	fontWeight?: 'normal' | 'bold' | 'italic';
+	fontWeight?: 'normal' | 'bold' | 'italic' | 'bolditalic';
 	underline?: boolean;
 	textColor?: string;
 	fontFamily?: string;
 	fontSize?: string;
+	/** v0.8.5: recovered from `rounded corners=…mm` (rect/text bodies). */
+	cornerRadius?: number;
 	/** Bug-hunt cycle 4 (B10/B13): style overrides the source round-trip used
 	 *  to drop. Recovered from `fill=`/`draw=` (via the document's own
 	 *  \definecolor palette) or from a variant pic name; absent = default. */
@@ -1348,7 +1406,7 @@ export interface ParsedStyle {
 }
 
 // The style keys, in model order — consumed by canvasView.js (bundled together) to walk inspector style options.
-export const STYLE_KEYS: Array<keyof ParsedStyle> = ['innerSep', 'minW', 'minH', 'align', 'fontWeight', 'underline', 'textColor', 'fontFamily', 'fontSize',
+export const STYLE_KEYS: Array<keyof ParsedStyle> = ['innerSep', 'minW', 'minH', 'cornerRadius', 'align', 'fontWeight', 'underline', 'textColor', 'fontFamily', 'fontSize',
 	// Cycle-4 style overrides + Graphic Styles (v0.8.4): a snippet edit applies
 	// or clears these too, so the textarea stays the source of truth for them.
 	'fillColor', 'strokeColor', 'lineWidth', 'lineStyle', 'lineCap', 'lineJoin', 'opacity',
@@ -1377,19 +1435,31 @@ function parseStyleOptions(opts: string, colorMap?: Record<string, string>): Par
 	const fv = /font=((?:\\[a-zA-Z]+)+)/.exec(opts);
 	if (fv) {
 		const v = fv[1];
-		if (/\\bfseries/.test(v)) style.fontWeight = 'bold';
-		else if (/\\itshape/.test(v)) style.fontWeight = 'italic';
+		// v0.8.5: B and I are independent — a sequence carrying both switches
+		// recovers as 'bolditalic' instead of losing one of them.
+		const hasB = /\\bfseries/.test(v), hasI = /\\itshape/.test(v);
+		if (hasB && hasI) style.fontWeight = 'bolditalic';
+		else if (hasB) style.fontWeight = 'bold';
+		else if (hasI) style.fontWeight = 'italic';
 		if (/\\rmfamily/.test(v)) style.fontFamily = 'rmfamily';
 		else if (/\\sffamily/.test(v)) style.fontFamily = 'sffamily';
 		else if (/\\ttfamily/.test(v)) style.fontFamily = 'ttfamily';
 		// small/scriptsize are the label BASE sizes, not user choices — a user
-		// size is one of the larger commands.
-		if (/\\Large/.test(v)) style.fontSize = 'Large';
+		// size is one of the larger commands. The v0.8.5 tiers (normalsize/
+		// LARGE/Huge) recover too; \LARGE and \Large are case-distinct so the
+		// tests cannot collide.
+		if (/\\normalsize/.test(v)) style.fontSize = 'normalsize';
+		else if (/\\LARGE/.test(v)) style.fontSize = 'LARGE';
+		else if (/\\Huge/.test(v)) style.fontSize = 'Huge';
+		else if (/\\Large/.test(v)) style.fontSize = 'Large';
 		else if (/\\huge/.test(v)) style.fontSize = 'huge';
 		else if (/\\large/.test(v)) style.fontSize = 'large';
 	}
-	const tc = /(^|,)\s*text=([a-zA-Z]+)/.exec(opts);
-	if (tc) style.textColor = tc[2];
+	// v0.8.5: `[\w]+` so generated hex colour names (tk…) survive the capture;
+	// a name the document \definecolor'd maps back to its hex via colorMap —
+	// built-in names (red, blue, …) are not in the map and pass through.
+	const tc = /(^|,)\s*text=([\w]+)/.exec(opts);
+	if (tc) style.textColor = (colorMap && colorMap[tc[2]]) || tc[2];
 	// Bug-hunt cycle 4 (B10): fill/stroke/line-width overrides. Only colours the
 	// document itself \definecolor'd are translated back — a hand-written
 	// `fill=red` is left alone rather than mis-mapped.
@@ -1401,6 +1471,9 @@ function parseStyleOptions(opts: string, colorMap?: Record<string, string>): Par
 	}
 	const lw = /line width=([\d.]+)pt/.exec(opts);
 	if (lw) style.lineWidth = parseFloat(lw[1]);
+	// v0.8.5: corner radius round-trip (rect/text bodies).
+	const rcM = /,\s*rounded corners=([\d.]+)mm\b/.exec(opts);
+	if (rcM) style.cornerRadius = parseFloat(rcM[1]);
 	// Graphic Styles (v0.8.4): dash pattern, cap/join, transparency. 'dash dot'
 	// is tested first so the three patterns stay mutually exclusive.
 	if (/,\s*dash dot\b/.test(opts)) style.lineStyle = 'dashdot';
@@ -1631,6 +1704,8 @@ function parseScopeNode(opts: string, body: string, colorMap?: Record<string, st
 		if (s.innerSep !== undefined) node.innerSep = s.innerSep;
 		if (s.minW !== undefined) node.minW = s.minW;
 		if (s.minH !== undefined) node.minH = s.minH;
+		// v0.8.5: corner radius rides the round-trip like the other body options.
+		if (s.cornerRadius !== undefined) node.cornerRadius = s.cornerRadius;
 		if (s.align !== undefined) node.align = s.align;
 		if (s.fontWeight !== undefined) node.fontWeight = s.fontWeight;
 		if (s.textColor !== undefined) node.textColor = s.textColor;

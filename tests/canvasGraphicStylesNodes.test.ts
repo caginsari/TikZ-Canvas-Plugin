@@ -19,7 +19,7 @@ function nodeEl(id: string): El {
 }
 
 describe('Graphic Styles — element panels (v0.8.4)', () => {
-	it('stroke elements get the panel; drawn arrows get tip controls; shapes skip patterns', async () => {
+	it('stroke elements get the panel; drawn arrows get tip controls; shapes get patterns too (v0.8.5)', async () => {
 		const INIT2 = {
 			figures: [{
 				label: 'F', hadModel: true,
@@ -55,13 +55,19 @@ describe('Graphic Styles — element panels (v0.8.4)', () => {
 		const arNode = exportedModel().nodes.find((n: any) => n.id === 'ar');
 		expect(arNode.endArrow).toBe('bar');
 
-		// Shape: line rows yes, dash-pattern select no (frames stay solid).
+		// Shape: line rows yes — and v0.8.5 gives shape frames the dash-pattern
+		// select too (TikZ styles a node border with `dashed` & friends).
 		fire(nodeEl('rc'), 'pointerdown', {});
 		await flush();
 		body = registry['inspectorBody']._innerHTML as string;
 		expect(body).toContain('Line Properties');
-		expect(registry['gsStyle']).toBeFalsy();
+		expect(registry['gsStyle']).toBeTruthy();
 		expect(registry['gsCorner']).toBeTruthy();
+		const stRc = registry['gsStyle'] as El;
+		stRc.value = 'dotted';
+		fire(stRc, 'change', {});
+		await flush();
+		expect(exportedModel().nodes.find((n: any) => n.id === 'rc').lineStyle).toBe('dotted');
 
 		// A stroke pattern edit writes the model and re-renders with dashes.
 		fire(nodeEl('ln'), 'pointerdown', {});

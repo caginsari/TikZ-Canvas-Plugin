@@ -192,6 +192,9 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .color-opt:hover { background:var(--accent-dim); color:#eaf1ff; }
 .color-opt.current { outline:1px solid var(--accent); }
 .co-chip { width:14px; height:14px; border-radius:4px; border:1px solid rgba(255,255,255,.3); flex:0 0 auto; }
+/* v0.8.5: the custom-hex row carries a native colour swatch instead of a chip */
+.color-custom { cursor:default; }
+.color-custom input[type=color] { width:22px; height:16px; padding:0; border:1px solid rgba(255,255,255,.3); border-radius:4px; background:none; cursor:pointer; flex:0 0 auto; }
 
 /* Tool-button icon slot — unified monochrome SVG glyphs (v0.3.9). Emoji render
    with different metrics/colours per OS (Segoe UI Emoji vs Noto vs Apple Color),
@@ -593,7 +596,7 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
     <span class="dd" title="Object style — not wired yet (mockup placeholder)"><select id="objStyleDd" disabled><option>Default Shape</option><option>Network Device</option><option>Basic Shape</option><option>Label</option></select></span>
     <span class="sep"></span>
     <span class="dd" title="Label font family — applies to the selected element"><select id="labelFontDd" style="max-width:130px"><option value="">Default font</option><option value="sffamily">Sans (sffamily)</option><option value="rmfamily">Serif (rmfamily)</option><option value="ttfamily">Mono (ttfamily)</option></select></span>
-    <span class="dd" title="Label size — applies to the selected element"><select id="labelSizeDd" style="max-width:64px"><option value="">Default</option><option value="large">Large</option><option value="Large">Larger</option><option value="huge">Huge</option></select></span>
+    <span class="dd" title="Label size — applies to the selected element"><select id="labelSizeDd" style="max-width:64px"><option value="">Default</option><option value="normalsize">Normal</option><option value="large">Large</option><option value="Large">Larger</option><option value="LARGE">Larger+</option><option value="huge">Huge</option><option value="Huge">Huge+</option></select></span>
     <button id="boldBtn" class="tbtn icon-only" title="Bold — applies to the selected element (same as Inspector → Font weight)"><b style="font-size:13px">B</b></button>
     <button id="italicBtn" class="tbtn icon-only" title="Italic — applies to the selected element (same as Inspector → Font weight)"><i>I</i></button>
     <button id="underlineBtn" class="tbtn icon-only" title="Underline — applies to the selected element (same as Inspector → Underline)"><u>U</u></button>

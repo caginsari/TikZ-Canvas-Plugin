@@ -408,6 +408,11 @@
 
 	// ---------- text-box metrics (shared: glyph, extents, label wrap) ----------
 	var LABEL_FONT_PX = 11; // matches the .node-label CSS font-size
+	// v0.8.5: one fontSize→px map for BOTH the text-box metrics and the label
+	// paint (they used to carry two copies of the old four-tier table). The new
+	// tiers keep the historical values monotonic: small < normalsize < large <
+	// Large < LARGE < huge < Huge.
+	var FONT_SIZE_PX = { small: 10, normalsize: 11, large: 13, Large: 15, LARGE: 17, huge: 18, Huge: 21 };
 	// Default text-box size on placement: 4:3 (40×30 mm = 180×135 px, matching
 	// the popup editor width). Pasted/typed text wraps inside it and grows the
 	// height as needed — the ratio is a starting floor, never a hard lock.
@@ -431,7 +436,7 @@
 	// can never disagree about where the box is.
 	function textBoxMetrics(n) {
 		var def = NODE_DEFS.text || { rx: 30, ry: 12 };
-		var fp = { small: 10, large: 13, Large: 15, huge: 18 }[n.fontSize] || LABEL_FONT_PX;
+		var fp = FONT_SIZE_PX[n.fontSize] || LABEL_FONT_PX;
 		var boxW = n.minW !== undefined ? n.minW * (PX_PER_CM / 10) : 0; // mm → px
 		var lineH = Math.round(fp * 1.4);
 		var lines = [];
@@ -774,7 +779,11 @@
 			g.appendChild(el('polygon', { points: '-9.9,12.6 9.9,12.6 6.3,9 -6.3,9', 'class': 'glyph-silhouette' })); // base
 			g.appendChild(el('rect', { x: -14.4, y: -12.15, width: 28.8, height: 10.8, 'class': 'glyph-fg-w' })); // screen
 		} else if (type === 'rect') {
-			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body fill-basic' }));
+			var rectAttrs = { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body fill-basic' };
+			// v0.8.5: corner radius (mm → px at PX_PER_CM/10) rounds the body —
+			// mirrors TikZ `rounded corners=` on the brect frame.
+			if (n.cornerRadius !== undefined && n.cornerRadius > 0) rectAttrs.rx = Math.max(0, round2(n.cornerRadius * (PX_PER_CM / 10)));
+			g.appendChild(el('rect', rectAttrs));
 		} else if (type === 'circle') {
 			g.appendChild(el('circle', { cx: 0, cy: 0, r: d.rx, 'class': 'glyph-body fill-basic' }));
 		} else if (type === 'diamond') {
@@ -865,7 +874,9 @@
 			g.appendChild(el('rect', { x: -tm.w / 2, y: -tm.h / 2, width: tm.w, height: tm.h, 'class': 'glyph-hitbox' }));
 			// The frame doubles as the fill/stroke target — show it whenever a
 			// style override exists so the colour has somewhere visible to land.
-			if (tm.boxed || n.fillColor || n.strokeColor || n.lineWidth !== undefined) g.appendChild(el('rect', { x: -tm.w / 2, y: -tm.h / 2, width: tm.w, height: tm.h, rx: 3, 'class': 'glyph-textbox' }));
+			// v0.8.5: the frame's corner radius follows the model field (default 3).
+			var tbRx = n.cornerRadius !== undefined && n.cornerRadius > 0 ? Math.max(0, round2(n.cornerRadius * (PX_PER_CM / 10))) : 3;
+			if (tm.boxed || n.fillColor || n.strokeColor || n.lineWidth !== undefined) g.appendChild(el('rect', { x: -tm.w / 2, y: -tm.h / 2, width: tm.w, height: tm.h, rx: tbRx, 'class': 'glyph-textbox' }));
 			else if (!n.label) g.appendChild(el('rect', { x: -tm.w / 2, y: -tm.h / 2, width: tm.w, height: tm.h, rx: 3, 'class': 'glyph-text-empty' }));
 		} else {
 			g.appendChild(el('rect', { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body glyph-whitebody' }));
@@ -912,10 +923,16 @@
 		if (n.opacity !== undefined && n.opacity > 0) g.setAttribute('opacity', String(Math.round((1 - n.opacity / 100) * 100) / 100));
 		else g.removeAttribute('opacity');
 		var gsDash = n.lineStyle === 'dashed' ? '6 4' : n.lineStyle === 'dotted' ? '0.1 5' : n.lineStyle === 'dashdot' ? '9 3 2 3' : '';
+		// v0.8.5: shape frames (rect/circle/diamond) and the text-box frame join
+		// the dash loop — TikZ styles a node border with the same patterns. Icons
+		// stay solid: their variant pics carry colours/width but no pattern field.
+		var gsDashBody = n.type === 'rect' || n.type === 'circle' || n.type === 'diamond' || n.type === 'text';
 		for (var gi = 0; gi < g.children.length; gi++) {
 			var gEl = g.children[gi];
 			var gCls = String(gEl.getAttribute ? gEl.getAttribute('class') || '' : '');
-			if (gCls.indexOf('glyph-fg') === -1) continue; // filled heads carry no dash
+			var isFg = gCls.indexOf('glyph-fg') !== -1;
+			var isFrame = gsDashBody && (gCls.indexOf('glyph-body') !== -1 || gCls.indexOf('glyph-textbox') !== -1);
+			if (!isFg && !isFrame) continue; // filled heads carry no dash
 			if (gsDash) {
 				gEl.style.strokeDasharray = gsDash;
 				if (n.lineStyle === 'dotted') gEl.style.strokeLinecap = 'round';
@@ -1461,17 +1478,23 @@
 			// Label typography (font family / size) mirrors the TikZ font switch.
 			var famCls = n.fontFamily === 'sffamily' ? ' label-sans' : n.fontFamily === 'rmfamily' ? ' label-serif' : n.fontFamily === 'ttfamily' ? ' label-mono' : '';
 			if (famCls) t.setAttribute('class', t.getAttribute('class') + famCls);
-			var sizePx = { small: 10, large: 13, Large: 15, huge: 18 }[n.fontSize];
+			var sizePx = FONT_SIZE_PX[n.fontSize];
 			if (sizePx) t.setAttribute('style', 'font-size:' + sizePx + 'px');
 			// B/I/U typography — presentation attributes on the <text> element.
 			// Without these the model fields only reached the TikZ export and the
 			// canvas never showed bold/italic/underline ("B does nothing").
-			if (n.fontWeight === 'bold') t.setAttribute('font-weight', 'bold');
-			else if (n.fontWeight === 'italic') t.setAttribute('font-style', 'italic');
+			// v0.8.5: B and I are independent — 'bolditalic' paints both.
+			var fwv = n.fontWeight || '';
+			if (fwv === 'bold' || fwv === 'bolditalic') t.setAttribute('font-weight', 'bold');
+			if (fwv === 'italic' || fwv === 'bolditalic') t.setAttribute('font-style', 'italic');
 			if (n.underline) t.setAttribute('text-decoration', 'underline');
 			// Text color paints via INLINE style so it beats the .node-label CSS
 			// fill — the canvas used to ignore n.textColor entirely ("stuck white").
-			if (n.textColor && SWATCH_CSS[n.textColor]) t.style.fill = SWATCH_CSS[n.textColor];
+			// v0.8.5: named palette OR any hex (the custom swatch pick).
+			if (n.textColor) {
+				var tcFill = SWATCH_CSS[n.textColor] || (/^#[0-9a-fA-F]{6}$/.test(n.textColor) ? n.textColor : '');
+				if (tcFill) t.style.fill = tcFill;
+			}
 			// `$$…$$` labels are LaTeX math: the canvas shows the TeX source
 			// (the compiled note renders the real equation).
 			var lbl = n.label || '';
@@ -2194,9 +2217,12 @@
 		// Graphic Styles (v0.8.4): the yEd-style panel for every styleable
 		// element — strokes get pattern + cap/join/transparency (+ tip styles for
 		// drawn arrows), shapes get line colour/thickness/transparency/cap/join.
-		// Icons/images keep their fixed artwork colours (styleHintIfNotStyleable).
+		// v0.8.5: shape frames join the dash-pattern select too (TikZ styles a
+		// node border with `dashed` & friends); icons stay solid — their variant
+		// pics carry colours/width but no pattern field.
+		var shapeBody = n.type === 'rect' || n.type === 'circle' || n.type === 'diamond';
 		var gsHtml = styleableNodeType(n.type)
-			? gsLineRows(n, n.lineStyle || 'solid', isStroke) +
+			? gsLineRows(n, n.lineStyle || 'solid', isStroke || shapeBody || n.type === 'text') +
 			  ((n.type === 'arrow' || n.type === 'bentarrow') ? gsArrowRows(tikzGen.effNodeTips(n), n.startArrowW, n.endArrowW) : '')
 			: '';
 		return '<div class="insp-section">Style</div>' +
@@ -2205,17 +2231,45 @@
 				(isStroke ? '' : '<label for="inspSep" title="Padding around the content inside the element body. Leave empty for the default.">Inner sep (mm)</label><input id="inspSep" type="number" min="0" step="0.5" value="' + (n.innerSep !== undefined ? round2(n.innerSep) : '') + '">') +
 				(isStroke ? '' : '<label for="inspMinW" title="' + (n.type === 'text' ? 'Wrapping width of the text box — the label wraps inside it (TikZ text width). Leave empty for free-flowing text.' : 'Minimum width of the element body. Leave empty for the default.') + '">' + (n.type === 'text' ? 'Text width (mm)' : 'Min width (mm)') + '</label><input id="inspMinW" type="number" min="0" step="1" value="' + (n.minW !== undefined ? round2(n.minW) : '') + '">') +
 				(isStroke ? '' : '<label for="inspMinH" title="Minimum height of the element body. Leave empty for the default.">Min height (mm)</label><input id="inspMinH" type="number" min="0" step="1" value="' + (n.minH !== undefined ? round2(n.minH) : '') + '">') +
+				// v0.8.5: corner radius — rounds the rect body / text-box frame
+				// (TikZ `rounded corners=`); meaningless on circles/diamonds.
+				((n.type === 'rect' || n.type === 'text') ? '<label for="inspCornerR" title="Corner radius of the body — exports as TikZ rounded corners. Leave empty for sharp corners.">Corner radius (mm)</label><input id="inspCornerR" type="number" min="0" step="0.5" value="' + (n.cornerRadius !== undefined ? round2(n.cornerRadius) : '') + '">' : '') +
 				'<label for="inspAlign">Text align</label><select id="inspAlign">' +
 					selOpt('', 'Center', n.align || '') + selOpt('left', 'Left', n.align || '') + selOpt('right', 'Right', n.align || '') + '</select>' +
-				'<label for="inspWeight">Font weight</label><select id="inspWeight">' +
-					selOpt('', 'Normal', n.fontWeight || '') + selOpt('bold', 'Bold', n.fontWeight || '') + selOpt('italic', 'Italic', n.fontWeight || '') + '</select>' +
-				'<label for="inspUnderline" title="Underline the element&#39;s label — independent of font weight">Underline</label><input id="inspUnderline" type="checkbox"' + (n.underline ? ' checked' : '') + '>' +
+				// v0.8.5: B and I are independent checkboxes (was one mutually
+				// exclusive select) — bold+italic combines into 'bolditalic'.
+				'<label for="inspBold">Bold</label><input id="inspBold" type="checkbox"' + (isBoldWeight(n) ? ' checked' : '') + '>' +
+				'<label for="inspItalic">Italic</label><input id="inspItalic" type="checkbox"' + (isItalicWeight(n) ? ' checked' : '') + '>' +
+				'<label for="inspUnderline" title="Underline the element&#39;s label — independent of bold/italic">Underline</label><input id="inspUnderline" type="checkbox"' + (n.underline ? ' checked' : '') + '>' +
 				(isStroke ? '' : '<label for="inspFamily">Font family</label><select id="inspFamily">' +
 					selOpt('', 'Default', n.fontFamily || '') + selOpt('sffamily', 'Sans', n.fontFamily || '') + selOpt('rmfamily', 'Serif', n.fontFamily || '') + selOpt('ttfamily', 'Mono', n.fontFamily || '') + '</select>' +
 				'<label for="inspSize">Font size</label><select id="inspSize">' +
-					selOpt('', 'Default', n.fontSize || '') + selOpt('large', 'Large', n.fontSize || '') + selOpt('Large', 'Larger', n.fontSize || '') + selOpt('huge', 'Huge', n.fontSize || '') + '</select>') +
+					// v0.8.5: more tiers between the historical Default/Large/Larger/Huge.
+					selOpt('', 'Default', n.fontSize || '') + selOpt('normalsize', 'Normal', n.fontSize || '') + selOpt('large', 'Large', n.fontSize || '') + selOpt('Large', 'Larger', n.fontSize || '') + selOpt('LARGE', 'Larger+', n.fontSize || '') + selOpt('huge', 'Huge', n.fontSize || '') + selOpt('Huge', 'Huge+', n.fontSize || '') + '</select>') +
 				'<label for="inspColor">Text color</label><button type="button" id="inspColorBtn" class="dd-toggle" aria-haspopup="listbox">' + colorLabelFor(n.textColor || '') + '</button>' +
-			'</div>' + gsHtml;
+			'</div>' +
+			// v0.8.5: the Fill section — body fill colour for every styleable
+			// non-stroke family (strokes are lines; they have no fill).
+			(!isStroke && styleableNodeType(n.type) ? gsFillRows(n) : '') + gsHtml;
+	}
+
+	// v0.8.5: bold/italic helpers — the model keeps ONE fontWeight field whose
+	// domain grew 'bolditalic'; these read it, and weightFrom() rebuilds it.
+	function isBoldWeight(n) { var w = n.fontWeight || ''; return w === 'bold' || w === 'bolditalic'; }
+	function isItalicWeight(n) { var w = n.fontWeight || ''; return w === 'italic' || w === 'bolditalic'; }
+	function weightFrom(bold, italic) { return bold && italic ? 'bolditalic' : bold ? 'bold' : italic ? 'italic' : ''; }
+
+	/** Fill section (v0.8.5): body fill colour + a Default button that clears
+	    the override. Hexes export via a generated \definecolor; network icons
+	    recolour through their variant pics — same field, same panel. */
+	function gsFillRows(n) {
+		var cur = /^#[0-9a-fA-F]{6}$/.test(n.fillColor || '') ? n.fillColor : '#2f6fed';
+		return '<div class="insp-section">Fill</div>' +
+			'<div class="insp-form">' +
+				'<label for="gsFillColor" title="Body fill colour — any colour; the export defines it via \\definecolor (icons recolour through their variant pics)">Fill color</label>' +
+				'<input type="color" id="gsFillColor" class="swatch-input" value="' + cur + '">' +
+				'<span></span><button type="button" id="inspFillDefault" title="Remove the fill override — back to the element default">Default</button>' +
+			'</div>';
 	}
 
 	function renderInspector() {
@@ -2262,6 +2316,12 @@
 				'<label for="inspSY">Scale Y</label><input id="inspSY" type="number" step="0.1" min="0.2" value="' + round2(n.scaleY || 1) + '">' +
 				'<label for="inspRot">Rotate (°)</label><input id="inspRot" type="number" step="5" value="' + round2(n.rotation || 0) + '">' +
 			'</div>' +
+			// v0.8.5: the Label field — edit an element's text from the inspector
+			// like links always could (multi-line via hard breaks; `$$…$$` math
+			// labels stay verbatim). Snippet nodes skip it: their textarea IS the
+			// editor, and a second label source would fight it.
+			(n.snippet ? '' : '<div class="insp-section">Label</div>' +
+				'<textarea id="inspNodeLabel" rows="2" spellcheck="false" placeholder="(empty label)">' + escapeHtml(n.label || '') + '</textarea>') +
 			styleSection(n) +
 			'<div class="insp-section">Snippet</div>' +
 			'<textarea id="inspSnippet" spellcheck="false"></textarea>' +
@@ -2376,6 +2436,11 @@
 		if (co) co.addEventListener('change', function () { gsNode(function () { if (co.value === 'round') n.lineJoin = 'round'; else delete n.lineJoin; }); });
 		var cp = document.getElementById('gsCap');
 		if (cp) cp.addEventListener('change', function () { gsNode(function () { if (cp.value === 'round') n.lineCap = 'round'; else delete n.lineCap; }); });
+		// v0.8.5: the Fill section — swatch writes fillColor, Default clears it.
+		var fcol = document.getElementById('gsFillColor');
+		if (fcol) fcol.addEventListener('change', function () { gsNode(function () { n.fillColor = fcol.value; }); });
+		var fdef = document.getElementById('inspFillDefault');
+		if (fdef) fdef.addEventListener('click', function () { gsNode(function () { delete n.fillColor; }); });
 		var sync = document.getElementById('gsSync');
 		function applyTip(changed) {
 			var sEl = document.getElementById('gsStartStyle'), eEl = document.getElementById('gsEndStyle');
@@ -2433,6 +2498,21 @@
 		// the element's own fields (null-guarded inside; icons render no controls).
 		wireGraphicStylesNode(n);
 
+		// v0.8.5: the Label field — commits on blur/Enter (one undo step), then
+		// the whole inspector re-renders so the Snippet textarea shows the new
+		// label inside the generated markup. Keydown stops propagating like the
+		// snippet editor's, so canvas shortcuts can't fire mid-typing.
+		var lblTa = document.getElementById('inspNodeLabel');
+		if (lblTa) {
+			lblTa.addEventListener('keydown', function (ev) { ev.stopPropagation(); });
+			lblTa.addEventListener('change', function () {
+				if ((n.label || '') === lblTa.value) return;
+				recordStep();
+				n.label = lblTa.value;
+				render();
+			});
+		}
+
 		// Raw snippet editing, debounced ~300ms. Recognized shapes map back to
 		// type/label (canvas glyph swaps live); anything else is kept as a raw
 		// override and exported verbatim.
@@ -2488,7 +2568,18 @@
 		}
 		applySelect('inspShape', function (v) { if (NODE_DEFS[v]) changeType(n, v); });
 		applySelect('inspAlign', function (v) { if (v && v !== 'center') n.align = v; else delete n.align; });
-		applySelect('inspWeight', function (v) { if (v) n.fontWeight = v; else delete n.fontWeight; });
+		// v0.8.5: B and I are independent checkboxes — either one reads BOTH
+		// states and rebuilds the single fontWeight field ('bolditalic' when both).
+		var inspB = document.getElementById('inspBold');
+		var inspI = document.getElementById('inspItalic');
+		function applyWeightCbs() {
+			recordStep();
+			var w = weightFrom(inspB.checked, inspI.checked);
+			if (w) n.fontWeight = w; else delete n.fontWeight;
+			render();
+		}
+		if (inspB) inspB.addEventListener('change', applyWeightCbs);
+		if (inspI) inspI.addEventListener('change', applyWeightCbs);
 		var inspU = document.getElementById('inspUnderline');
 		if (inspU) inspU.addEventListener('change', function () {
 			recordStep();
@@ -2499,6 +2590,8 @@
 		applySelect('inspSize', function (v) { if (v) n.fontSize = v; else delete n.fontSize; });
 		// Custom colour dropdown (same component as the format row) — the popup is
 		// cached by id, so re-rendering the inspector only rebinds the new toggle.
+		// v0.8.5: allowCustom adds the native swatch row — any hex works for
+		// labels now (the export \definecolors it).
 		attachColorDropdown(document.getElementById('inspColorBtn'), 'inspColorPop', function () {
 			var cur = selectedStyleNode();
 			return (cur && cur.textColor) || '';
@@ -2508,7 +2601,7 @@
 			recordStep();
 			if (v) target.textColor = v; else delete target.textColor;
 			render();
-		});
+		}, true);
 
 		function applyNumOpt(id, key) {
 			var input = document.getElementById(id);
@@ -2528,6 +2621,7 @@
 		applyNumOpt('inspSep', 'innerSep');
 		applyNumOpt('inspMinW', 'minW');
 		applyNumOpt('inspMinH', 'minH');
+		applyNumOpt('inspCornerR', 'cornerRadius'); // v0.8.5: rounded rect/text bodies
 
 		document.getElementById('inspDelete').addEventListener('click', deleteSelected);
 		document.getElementById('inspDuplicate').addEventListener('click', duplicateSelected);
@@ -3307,8 +3401,9 @@
 
 	// ---------- formatting row (UI re-design) ----------
 	// Real mappings only (confirmed design): B/I ↔ the selected node's
-	// fontWeight (model domain ''|'bold'|'italic' — mutually exclusive, same
-	// as the Inspector select), Text color ↔ textColor (named TikZ colors,
+	// fontWeight (model domain ''|'bold'|'italic'|'bolditalic' — v0.8.5: the
+	// two parts toggle independently, same as the Inspector checkboxes),
+	// Text color ↔ textColor (named TikZ colors,
 	// same domain as the Inspector), ▤ ↔ the Inspector tab, ▦ Grid ↔
 	// gridLayer visibility, ⊞ Snap ↔ the existing snap toggle (static HTML).
 	// The remaining mockup controls (object style, label font/size, underline,
@@ -3436,9 +3531,11 @@
 		return pop;
 	}
 
-	function colorLabelFor(v) { return v ? capName(v) : 'Default'; }
+	// v0.8.5: a hex value (custom swatch pick) shows as the hex itself — there
+	// is no name to capitalise.
+	function colorLabelFor(v) { return v ? (/^#/.test(v) ? v : capName(v)) : 'Default'; }
 
-	function attachColorDropdown(toggle, popId, getCurrent, onPick) {
+	function attachColorDropdown(toggle, popId, getCurrent, onPick, allowCustom) {
 		if (!toggle) return null;
 		var pop = getColorPop(popId);
 		// Keyboard navigation (v0.3.13): arrows move a marked row, Enter/Space
@@ -3462,6 +3559,9 @@
 				if (kbIdx < 0) return;
 				ev.preventDefault(); ev.stopPropagation();
 				var row = pop.children[kbIdx];
+				// The custom-swatch row commits through its own input — Enter on
+				// it must not pick a (nonexistent) named colour.
+				if (row && String(row.className || '').indexOf('color-custom') !== -1) return;
 				closeColorPop();
 				onPick(row.dataset.color || '');
 			}
@@ -3497,6 +3597,28 @@
 				});
 				pop.appendChild(row);
 			});
+			// v0.8.5: optional native swatch row — picks ANY hex (the model
+			// stores it verbatim; the export \definecolors generated names).
+			// Clicks stop propagating so the popup survives until the OS picker
+			// confirms; the commit rides the input's `change`.
+			if (allowCustom) {
+				var crow = document.createElement('div');
+				crow.className = 'color-opt color-custom';
+				var cinp = document.createElement('input');
+				cinp.type = 'color';
+				cinp.value = /^#[0-9a-fA-F]{6}$/.test(cur) ? cur : '#e8eaed';
+				cinp.addEventListener('click', function (ev2) { if (ev2 && ev2.stopPropagation) ev2.stopPropagation(); });
+				cinp.addEventListener('mousedown', function (ev2) { if (ev2 && ev2.stopPropagation) ev2.stopPropagation(); });
+				cinp.addEventListener('change', function () {
+					closeColorPop();
+					onPick(cinp.value);
+				});
+				var clb = document.createElement('span');
+				clb.textContent = 'Custom…';
+				crow.appendChild(cinp);
+				crow.appendChild(clb);
+				pop.appendChild(crow);
+			}
 			// Fixed positioning escapes the panels' overflow clipping; guarded so
 			// the headless harness (no layout) still works.
 			if (toggle.getBoundingClientRect) {
@@ -3531,24 +3653,22 @@
 		return nodeById(selected.id);
 	}
 
-	function applyFontWeightFromRow(w) {
+	// v0.8.5: B and I toggle INDEPENDENTLY (was: one mutually-exclusive weight).
+	// Each click flips its own part of the single fontWeight field — 'bolditalic'
+	// when both are on — so the row buttons match the Inspector checkboxes.
+	function toggleWeightPart(part) {
 		var n = selectedStyleNode();
 		if (!n) { stHint.textContent = 'Select an element first — B/I apply to the selection.'; return; }
 		recordStep();
+		var w = weightFrom(part === 'bold' ? !isBoldWeight(n) : isBoldWeight(n),
+						   part === 'italic' ? !isItalicWeight(n) : isItalicWeight(n));
 		if (w) n.fontWeight = w; else delete n.fontWeight;
 		render();
 	}
 
-	if (boldBtn) boldBtn.addEventListener('click', function () {
-		var n = selectedStyleNode();
-		applyFontWeightFromRow(n && n.fontWeight === 'bold' ? null : 'bold');
-	});
-	if (italicBtn) italicBtn.addEventListener('click', function () {
-		var n = selectedStyleNode();
-		applyFontWeightFromRow(n && n.fontWeight === 'italic' ? null : 'italic');
-	});
-	// Underline is an independent flag (bold/italic stay mutually exclusive via
-	// fontWeight) — U toggles it on/off for the selection.
+	if (boldBtn) boldBtn.addEventListener('click', function () { toggleWeightPart('bold'); });
+	if (italicBtn) italicBtn.addEventListener('click', function () { toggleWeightPart('italic'); });
+	// Underline is an independent flag — U toggles it on/off for the selection.
 	function applyUnderlineFromRow() {
 		var n = selectedStyleNode();
 		if (!n) { stHint.textContent = 'Select an element first — U applies to the selection.'; return; }
@@ -3565,10 +3685,12 @@
 		if (v) n.textColor = v; else delete n.textColor;
 		render();
 	}
+	// v0.8.5: allowCustom — the row dropdown gets the same native hex swatch
+	// as the Inspector's Text color control.
 	var fmtColorCtl = attachColorDropdown(fmtTextColorBtn, 'fmtColorPop', function () {
 		var n = selectedStyleNode();
 		return (n && n.textColor) || '';
-	}, applyRowTextColor);
+	}, applyRowTextColor, true);
 	var alignBtns = { alignLeftBtn: 'left', alignCenterHBtn: 'centerH', alignRightBtn: 'right', alignTopBtn: 'top', alignMiddleVBtn: 'centerV' };
 	for (var abId in alignBtns) {
 		(function (id, mode) {
@@ -3823,11 +3945,12 @@
 	// Reflect the selection in the formatting row (called from syncPanels).
 	function syncFormatRow() {
 		var n = selectedStyleNode();
-		if (boldBtn) boldBtn.classList.toggle('active', !!(n && n.fontWeight === 'bold'));
-		if (italicBtn) italicBtn.classList.toggle('active', !!(n && n.fontWeight === 'italic'));
+		if (boldBtn) boldBtn.classList.toggle('active', !!(n && isBoldWeight(n)));
+		if (italicBtn) italicBtn.classList.toggle('active', !!(n && isItalicWeight(n)));
 		if (underlineBtn) underlineBtn.classList.toggle('active', !!(n && n.underline));
 		if (fmtColorCtl) fmtColorCtl.refresh();
-		if (textColorSwatch) textColorSwatch.style.background = (n && n.textColor && SWATCH_CSS[n.textColor]) || '#e8eaed';
+		// v0.8.5: the swatch mirrors named colours AND custom hexes.
+		if (textColorSwatch) textColorSwatch.style.background = (n && n.textColor && (SWATCH_CSS[n.textColor] || (/^#[0-9a-fA-F]{6}$/.test(n.textColor) ? n.textColor : ''))) || '#e8eaed';
 		if (labelFontDd) labelFontDd.value = (n && n.fontFamily) || '';
 		if (labelSizeDd) labelSizeDd.value = (n && n.fontSize) || '';
 		if (fillColorInput) fillColorInput.value = (n && n.fillColor) || '#2f6fed';

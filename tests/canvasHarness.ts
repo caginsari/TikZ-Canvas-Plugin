@@ -144,7 +144,10 @@ function onInnerHTML(el: El): void {
 	// are materialized like the classic `insp*` ones.
 	for (const m of html.matchAll(/id="((?:insp|gs)\w+)"/g)) {
 		const id = m[1];
-		const child = makeEl(id === 'inspSnippet' ? 'textarea' : 'input');
+		// v0.8.5: the Label textarea carries its content between tags like
+		// inspSnippet's programmatic value — materialize it as .value so the
+		// fake DOM matches what a real browser shows.
+		const child = makeEl(id === 'inspSnippet' || id === 'inspNodeLabel' ? 'textarea' : 'input');
 		child.id = id;
 		child._inspChild = true;
 		if (id !== 'inspSnippet') {
@@ -153,9 +156,16 @@ function onInnerHTML(el: El): void {
 				const block = html.slice(end, html.indexOf('</select>', end));
 				const selM = /<option value="([^"]*)" selected>/.exec(block);
 				child.value = selM ? selM[1] : '';
+			} else if (id === 'inspNodeLabel') {
+				const cM = /<textarea id="inspNodeLabel"[^>]*>([\s\S]*?)<\/textarea>/.exec(html);
+				child.value = cM ? cM[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&') : '';
 			} else {
 				const vM = /value="([^"]*)"/.exec(tag);
 				child.value = vM ? vM[1] : '';
+				// v0.8.5: checkboxes mirror their `checked` attribute — the real
+				// DOM initialises .checked from it, and the view reads .checked
+				// when combining B+I into 'bolditalic'.
+				if (/type="checkbox"/.test(tag)) child.checked = /\bchecked\b/.test(tag);
 			}
 		}
 		el.appendChild(child);

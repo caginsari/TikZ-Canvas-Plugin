@@ -56,7 +56,7 @@ describe('inspector v2 style controls (phase 8a)', () => {
 		fire(registry['canvasWrap'], 'drop', { clientX: 600, clientY: 350, dataTransfer: { getData: () => 'rect' } });
 		expect(state().nodes[0]).toMatchObject({ id: 'n0', type: 'rect', x: 0, y: 0, label: 'RECT1' });
 		// The Style section is present for library elements…
-		for (const id of ['inspShape', 'inspSep', 'inspMinW', 'inspMinH', 'inspAlign', 'inspWeight', 'inspColorBtn']) {
+		for (const id of ['inspShape', 'inspSep', 'inspMinW', 'inspMinH', 'inspAlign', 'inspBold', 'inspItalic', 'inspColorBtn']) {
 			expect(inspBody.innerHTML).toContain('id="' + id + '"');
 		}
 		record('n0');
@@ -76,7 +76,10 @@ describe('inspector v2 style controls (phase 8a)', () => {
 		setSelect('inspAlign', 'left');
 		expect(state().nodes[0].align).toBe('left');
 		record('n0');
-		setSelect('inspWeight', 'bold');
+		// v0.8.5: B/I are checkboxes — checking Bold writes fontWeight 'bold'.
+		const boldCb = registry['inspBold'] as El;
+		boldCb.checked = true;
+		fire(boldCb, 'change', {});
 		expect(state().nodes[0].fontWeight).toBe('bold');
 		record('n0');
 		pickColor('inspColorBtn', 'red');
