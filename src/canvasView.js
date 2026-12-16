@@ -5006,10 +5006,17 @@
 		if (tool === 'delete') {
 			recordStep();
 			model.edges.splice(idx, 1);
+			// Bug-hunt cycle 1 (B1): an edge selection stored by INDEX would point
+			// at whatever link shifted into its slot after the splice — clear it or
+			// shift it so the Inspector never edits the wrong link.
+			if (selected && selected.kind === 'edge') {
+				if (selected.index === idx) selected = null;
+				else if (selected.index > idx) selected = { kind: 'edge', index: selected.index - 1 };
+			}
 			render();
 			return;
 		}
-		if (tool === 'select') { selected = { kind: 'edge', index: idx }; render(); }
+		if (tool === 'select') { selectedMulti = []; selected = { kind: 'edge', index: idx }; render(); }
 	}
 
 	document.addEventListener('keydown', function (ev) {
@@ -5017,7 +5024,10 @@
 			// An in-progress marquee band is cancelled first — it owns the pointer,
 			// and Esc must never leave a half-drawn band stuck on the canvas.
 			if (marquee) { marquee = null; render(); return; }
-			// Overlays take Escape before the canvas gestures.
+			// Overlays take Escape before the canvas gestures. The right-click
+			// menu first (bug-hunt cycle 1, B4): it used to survive Esc and hang
+			// over the canvas while the selection behind it was cleared.
+			if (ctxMenu) { closeCtxMenu(); return; }
 			if (closeOpenMenu()) return;
 			if (closeHelp()) return;
 			if (closeTabConfirm()) return;

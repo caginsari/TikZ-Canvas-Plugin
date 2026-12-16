@@ -1,0 +1,19 @@
+# Bug log — TikZ Canvas plugin
+
+Running log of the bug-hunt cycles (HANDOFF §9 item 15). Each cycle appends a section;
+entries stay here after being fixed so regressions can be cross-checked.
+Severity: **M** = wrong behaviour visible to the user, **L** = consistency/robustness.
+
+## Cycle 1 — 2026-12-14 (static review of gesture/state paths)
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B1 | M→L | delete tool + edge selection | `onEdgeClick` with the delete tool splices the clicked edge but leaves any existing edge selection at its old **index** — after the splice that index points at a different link, so the Inspector could edit/show the wrong one. Investigation: `setTool()` clears `selected`, so switching to the delete tool already drops the selection and the stale-index state is unreachable through the UI today. | FIXED (v0.8.3) defensively — clear/shift on splice; contract test asserts no live edge selection survives a delete-tool click |
+| B2 | L | tikzGen.rasterToSvgWrapper | The data URL is interpolated into an `xlink:href` attribute unguarded; a raw `"` in it would break the SVG attribute. Base64 URLs never contain quotes, so this is an anomaly-path hardening only. | FIXED (v0.8.3) — percent-encode stray quotes |
+| B3 | L | edge click vs multi-selection | Clicking a link while a node multi-selection is active replaces `selected` but leaves `selectedMulti` stale; harmless in current flows but breaks the "one selection model" invariant other code assumes. | FIXED (v0.8.3) — clear multi on edge select (no observable UI surface, no test) |
+| B4 | L | Escape key ordering | Esc closes menus/overlays but **not** the right-click context menu: with it open, Esc fell through to deselect/clear and left the menu hanging over the canvas. | FIXED (v0.8.3) — ctx menu first in the Escape chain |
+
+Cycle-1 probes that came back clean: TOOL_KEYS ↔ TOOLS id parity (exact match),
+exportFigure dep present on both transports (dialog + undock), prefs applied in the
+same tick as toolbar build (no icon-only flash), delete-key/inspector-button selection
+handling, undo snapshot restore of edge selections.

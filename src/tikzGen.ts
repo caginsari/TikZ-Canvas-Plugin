@@ -118,7 +118,11 @@ export interface CanvasEdge {
  */
 export function rasterToSvgWrapper(dataUrl: string, w: number, h: number): string {
 	const W = Math.max(1, Math.round(w)), H = Math.max(1, Math.round(h));
-	return '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '"><image x="0" y="0" width="' + W + '" height="' + H + '" preserveAspectRatio="none" xlink:href="' + dataUrl + '"/></svg>';
+	// Bug-hunt cycle 1 (B2): a raw quote inside the data URL would terminate the
+	// attribute and corrupt the SVG. Base64 URLs never contain quotes; this only
+	// guards anomalous inputs so the document still parses.
+	const href = dataUrl.indexOf('"') === -1 ? dataUrl : dataUrl.replace(/"/g, '%22');
+	return '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '"><image x="0" y="0" width="' + W + '" height="' + H + '" preserveAspectRatio="none" xlink:href="' + href + '"/></svg>';
 }
 
 /** Effective stroke pattern of an edge, with the legacy `dashed` fallback. */
