@@ -124,6 +124,21 @@ export function buildWrapper(source: string, settings: RenderSettings): { tex: s
  * Removes stale temp dirs from previous sessions/processes (older than
  * `maxAgeMs`, default 1 hour).
  */
+/**
+ * Bug-hunt cycle 2 (B5): an export used to silently overwrite a previous file
+ * with the same slug. Walk -2, -3, … until the name is free so every export
+ * survives on disk.
+ */
+export function nextAvailablePath(target: string): string {
+	if (!fs.existsSync(target)) return target;
+	const ext = path.extname(target);
+	const base = target.slice(0, target.length - ext.length);
+	let n = 2;
+	let candidate = `${base}-${n}${ext}`;
+	while (fs.existsSync(candidate)) { n += 1; candidate = `${base}-${n}${ext}`; }
+	return candidate;
+}
+
 export function sweepStaleTempDirs(maxAgeMs = 60 * 60 * 1000): void {
 	let base: string;
 	try {

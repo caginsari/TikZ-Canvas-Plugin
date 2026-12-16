@@ -17,3 +17,15 @@ Cycle-1 probes that came back clean: TOOL_KEYS ↔ TOOLS id parity (exact match)
 exportFigure dep present on both transports (dialog + undock), prefs applied in the
 same tick as toolbar build (no icon-only flash), delete-key/inspector-button selection
 handling, undo snapshot restore of edge selections.
+
+## Cycle 2 — 2026-12-14 (export/paste/undock paths)
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B5 | L | exportFigure (index.ts) | Re-exporting a figure with the same label silently **overwrote** the previous `tikz-<slug>.<ext>` file — no counter, no prompt. | FIXED (v0.8.3) — `nextAvailablePath()` in CompilerService walks `-2, -3…`; unit test covers free/colliding names |
+| B6 | L | clipboard paste (canvasView) | Pasting text or any non-image content did **nothing at all** — the paste listener returned silently, so users got zero feedback. | FIXED (v0.8.3) — status-bar hint when no image item is present; skipped while typing in fields; regression test via `docFire('paste')` |
+
+Cycle-2 probes that came back clean: undock `cleanup()` closes poll timer + fs watcher +
+destroys window + removes its dir; export slug sanitisation (`[^a-z0-9]→-`, 'figure'
+fallback); `fitToContent` empty-model guard; every function named in the Escape chain is
+defined; TOOL_KEYS/TOOLS parity (cycle 1).

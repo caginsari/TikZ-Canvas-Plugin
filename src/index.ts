@@ -16,7 +16,7 @@
 
 import joplin from 'api';
 import { ToolbarButtonLocation, ContentScriptType, SettingItemType, SettingItem, ToastType, MenuItemLocation } from 'api/types';
-import { CompilerService, RenderSettings, RenderResult, CompileError, sweepStaleTempDirs, platformKey, tempRoot } from './CompilerService';
+import { CompilerService, RenderSettings, RenderResult, CompileError, sweepStaleTempDirs, platformKey, tempRoot, nextAvailablePath } from './CompilerService';
 import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRender, hashBlockContent, TikzEdit } from './tikzBlocks';
 import { openTikzCanvas, produceEditsForUndock, FigureExportResult } from './canvasDialog';
 import { initUndock } from './undock';
@@ -670,7 +670,8 @@ async function exportFigure(
 		}
 
 		const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'figure';
-		const target = path.join(destDir, `tikz-${slug}.${format}`);
+		// Bug-hunt cycle 2 (B5): never clobber an earlier export with the same slug.
+		const target = nextAvailablePath(path.join(destDir, `tikz-${slug}.${format}`));
 		fs.copyFileSync(outPath, target);
 		await showToast(`Exported tikz-${slug}.${format} → ${destDir}`);
 		return { ok: true, filePath: target };

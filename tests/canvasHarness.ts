@@ -182,6 +182,12 @@ export function fire(el: El, type: string, ev: Record<string, any> = {}): void {
 const bodyEl = makeEl('body');
 export const testBody = bodyEl;
 // The view registers its key handlers on `document`, not on the body.
+/** Fire a document-level event (paste etc.) through the harness's listener map. */
+export function docFire(type: string, ev: Record<string, any> = {}): void {
+	const e: any = Object.assign({ target: bodyEl, preventDefault: () => { }, stopPropagation: () => { } }, ev);
+	(docListeners[type] || []).slice().forEach((f) => f(e));
+}
+
 export function docKeyDown(ev: Record<string, any> = {}): void {
 	const e: any = Object.assign({
 		target: bodyEl, button: 0, clientX: 0, clientY: 0, pointerId: 1,

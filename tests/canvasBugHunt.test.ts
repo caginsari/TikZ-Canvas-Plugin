@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { bootView, exportedModel, fire, registry, svgEl, toolbarBtns, docKeyDown } from './canvasHarness';
+import { bootView, exportedModel, fire, registry, svgEl, toolbarBtns, docKeyDown, docFire } from './canvasHarness';
 import { rasterToSvgWrapper } from '../src/tikzGen';
+import { nextAvailablePath } from '../src/CompilerService';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 type El = any;
 
@@ -35,6 +39,27 @@ function toolBtn(name: string): El { return toolbarBtns.find((b) => b.dataset.to
 
 /** The transparent hit line carries the click listener, not the group. */
 function edgeHit(g: El): El { return g.children.find((c: El) => c._classes.has('edge-hit')); }
+
+describe('bug-hunt cycle 2 regressions', () => {
+	it('B5: nextAvailablePath walks -2, -3 until the name is free', () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tikz-bughunt-'));
+		const base = path.join(dir, 'tikz-figure.svg');
+		expect(nextAvailablePath(base)).toBe(base); // nothing there yet
+		fs.writeFileSync(base, 'x');
+		expect(nextAvailablePath(base)).toBe(path.join(dir, 'tikz-figure-2.svg'));
+		fs.writeFileSync(path.join(dir, 'tikz-figure-2.svg'), 'x');
+		expect(nextAvailablePath(base)).toBe(path.join(dir, 'tikz-figure-3.svg'));
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	it('B6: pasting non-image content hints instead of doing nothing', async () => {
+		(globalThis as any).window.__TIKZ_INIT__ = INIT;
+		await bootView();
+		await flush();
+		docFire('paste', { clipboardData: { items: [{ kind: 'string', type: 'text/plain' }] } });
+		expect((registry['stHint'] as El).textContent.indexOf('no png/jpg/svg')).toBeGreaterThan(-1);
+	});
+});
 
 describe('bug-hunt cycle 1 regressions', () => {
 	it('B1: delete-tool click shifts a live edge selection instead of stranding it', async () => {

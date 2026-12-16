@@ -1961,6 +1961,12 @@
 				return;
 			}
 		}
+		// Bug-hunt cycle 2 (B6): pasting text or other non-image content used to do
+		// nothing at all, with no feedback. Hint once — skipped while typing in a
+		// field so ordinary Ctrl+V inside editors stays quiet.
+		var tgt = ev.target;
+		if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA')) return;
+		stHint.textContent = 'Clipboard has no png/jpg/svg image — copy an image file, or use Insert ▸ Add image…';
 	});
 
 	// "Insert into note" = the dialog's Apply button: Joplin's webview host
