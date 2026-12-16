@@ -66,4 +66,25 @@ guarded, no throw path, unknown types ack undefined), figure-tab management
 with `n<i>`), escapeLatex↔unescapeLatex round-trip (incl. the backslash
 sentinel ordering), cropSvgViewBox guards, stageImageAssets id→hash fallback +
 unresolved-icon downgrade, exportFigure picks the folder BEFORE compiling.
+## Cycle 5 — 2026-12-16 (Apply-path block surgery; HARD-STOP cycle)
 
+Fifth and final cycle per the agreed hard stop. Target: the document-edit path
+(`canvasDialog.ts` editsFromState/replaceBlockInterior, `tikzBlocks.ts`,
+`SvgConverter.ts`, `logParser.ts`, canvasMessages router re-check).
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B14 | M | replaceBlockInterior degenerate branch | An EMPTY ```tikz block (```tikz\n```) makes the interior scan collapse (closing fence starts exactly at interiorStart); the old fallback inserted raw TeX OUTSIDE the fences — with `\begin{tikzpicture}` stripped, leaving an unbalanced `\end{tikzpicture}` as literal markdown. Reachable: empty handwritten block under the cursor + draw + Apply. | FIXED — replace the whole block region with a freshly fenced one; regressions pin whole-block replacement, interior-only for non-empty blocks, and the no-op null |
+| B15 | L | editsFromState "+" tabs | Consecutive new ("+") tabs all inserted at the SAME offset (`blocks[last].end` / cursor) — relative order left to CM6's internal handling of simultaneous changes. | FIXED — chain insertion offsets (each insert after the previous); edits sorted + non-overlapping by construction; regression applies both orders |
+
+Cycle-5 probes that came back clean: `findTikzBlocks` (CRLF-safe offsets, fence
+length/char matching, unmatched-fence skip), `findExistingRender` (anchored at
+the post-whitespace position — cannot reach across an intervening fence into
+another block's region), `computeAllRenderEdits` (original-document coordinates,
+reverse-order finalDoc), `hashBlockContent` FNV-1a, `detectShading`, mutool
+wrapper guards (timeout kill + done-flag double-resolve, output-exists checks,
+sequential svgToPng input names can't collide), `parseTectonicLog`/`toUserLine`
+(header-line offset, 1-based edge), buildNoteFigures tab mapping, undock init
+fallbacks (state decode → note figures → isNew).
+
+**Bug-hunt campaign complete: 5 cycles, 15 bugs logged (B1–B15), all fixed.**

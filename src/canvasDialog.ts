@@ -920,7 +920,7 @@ function decodeState(b64: string): { v2?: CanvasReturnV2; legacy?: CanvasReturnS
  * Edit that replaces a block's TikZ interior with `code`, or null when the
  * interior is already exactly `code` (nothing to change).
  */
-function replaceBlockInterior(
+export function replaceBlockInterior(
 	doc: string,
 	b: import('./tikzBlocks').TikzBlock,
 	code: string,
@@ -935,7 +935,12 @@ function replaceBlockInterior(
 		if (doc.slice(interiorStart, closeStart - 1) === code) return null; // unchanged — no edit
 		return { from: interiorStart, to: closeStart - 1, insert: code };
 	}
-	return { from: b.end, to: b.end, insert: `\n${code.replace(/\\begin\{tikzpicture\}/, '')}\n` };
+	// Bug-hunt cycle 5 (B14): degenerate EMPTY block (```tikz\n``` with no
+	// content lines) — the closing fence starts exactly where the interior
+	// would, so the scan above collapses. The old fallback inserted raw TeX
+	// OUTSIDE the fences (with \begin{tikzpicture} stripped!), corrupting the
+	// note. Replace the whole block region with a freshly fenced one instead.
+	return { from: b.start, to: b.end, insert: '```tikz\n' + code + '\n```\n' };
 }
 
 async function getEditorStateForCanvas(): Promise<{ doc: string; cursor: number; blocks: import('./tikzBlocks').TikzBlock[] }> {
@@ -1188,7 +1193,7 @@ function buildNoteFigures(blocks: Array<{ start: number; end: number; content: s
 }
 
 /** Turns a decoded canvas state into note edits (shared by both apply paths). */
-function editsFromState(state: any, doc: any, blocks: any[], cursor: number, figures: Array<{ label: string; model: CanvasModel; hadModel: boolean; targetBlock: number }>): CanvasEdits {
+export function editsFromState(state: any, doc: any, blocks: any[], cursor: number, figures: Array<{ label: string; model: CanvasModel; hadModel: boolean; targetBlock: number }>): CanvasEdits {
 	debugLog(`canvasApply: decoded state v${state.v2 ? 2 : 'legacy'}, figures=${state.v2 ? state.v2.figures.length : 1}, dirty=[${(state.v2?.figures || []).map((f: any) => (f.dirty ? 1 : 0)).join('')}]`);
 	let edits: CanvasEdits = [];
 
@@ -1196,6 +1201,7 @@ function editsFromState(state: any, doc: any, blocks: any[], cursor: number, fig
 		// Phase 8c multi-figure: existing tabs replace their block ONLY when
 		// changed (dirty); "+" tabs insert a fresh fenced block after the last
 		// tikz block in the note (or at the cursor if there is none).
+		let plusAt = -1; // chained insertion offset for consecutive "+" tabs (B15)
 		for (let i = 0; i < state.v2.figures.length; i++) {
 			const fig = state.v2.figures[i];
 			if (i < figures.length) {
@@ -1203,8 +1209,15 @@ function editsFromState(state: any, doc: any, blocks: any[], cursor: number, fig
 				const e = replaceBlockInterior(doc, blocks[figures[i].targetBlock], generateTikz(fig.model));
 				if (e) edits.push(e);
 			} else if (fig.model.nodes.length || fig.model.edges.length) {
-				const at = blocks.length ? blocks[blocks.length - 1].end : cursor;
-				edits.push({ from: at, to: at, insert: `\n\n\`\`\`tikz\n${generateTikz(fig.model)}\n\`\`\`\n` });
+				// Bug-hunt cycle 5 (B15): consecutive "+" tabs used to all insert at
+				// the SAME offset, leaving their relative order to CM6's internal
+				// handling of simultaneous changes. Chain the offsets so each new
+				// block lands after the previous one — edits stay sorted and
+				// non-overlapping by construction.
+				if (plusAt < 0) plusAt = blocks.length ? blocks[blocks.length - 1].end : cursor;
+				const insert = `\n\n\`\`\`tikz\n${generateTikz(fig.model)}\n\`\`\`\n`;
+				edits.push({ from: plusAt, to: plusAt, insert });
+				plusAt += insert.length;
 			}
 		}
 	} else {
