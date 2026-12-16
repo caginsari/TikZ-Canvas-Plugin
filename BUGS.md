@@ -44,3 +44,26 @@ export slug sanitisation, undock cleanup (pollTimer/watcher/destroy/rmSync all c
 once per test file, so tests share one mutable model — later tests must not assume a
 pristine state; `render()` rebuilds node/edge groups, so element references must be
 re-queried after any press; click-click link creation stays armed and selects nothing.
+## Cycle 4 — 2026-12-16 (Source-panel round-trip fidelity + export/undo paths)
+
+The Source panel re-parses the WHOLE model on commit (`parseCanvasSource`, also
+fired by blur) — anything the TikZ markup cannot express was silently lost.
+This cycle found the round-trip was lossy in five distinct ways.
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B8 | M | parseCanvasSource edge regex | Only `[link]`/`[link, dashed]` matched; every styled edge (arrow `->`/`<->`, dash-dot, colour, width) was **dropped outright** on a source commit — Ctrl+Enter *or merely blurring the textarea*. | FIXED — tolerant option capture + recovery of lineStyle/arrow/color/width via the document's own `\definecolor` palette (hex lower-cased for determinism); legacy normalisation (`dashed:false`+`label:''` always present) kept so old round-trip pins pass unchanged; regressions incl. end-to-end view commit |
+| B9 | M | group round-trip | `group` lived only in the model JSON comment, which source editing strips → **any** source commit dissolved every group in the figure. | FIXED — generateTikz emits `% tikz-group:<gid>` after `\begin{scope}` (compile-invisible LaTeX comment); parseScopeNode recovers it; end-to-end view test commits unchanged source and asserts groups survive |
+| B10 | M→L | node/stroke style survival | `fillColor`/`strokeColor`/`lineWidth` were emitted (`fill=tk…`, `draw=tk…`, `line width=…pt`) but never parsed back; drawn strokes with overrides didn't match the strict `\draw[thick]` patterns at all → degraded to opaque snippet overrides. Image metadata (imageHash/imgAspect/imgInk) was lost too — only imageId re-attached. | FIXED — parseStyleOptions recovers fill/draw via colorMap + line width; every stroke regex now tolerates the override suffix; commitSourceEdit re-attaches all four image fields by node id; regressions for rect + drawn line |
+| B11 | L (defensive) | ungroupSelection | `recordStep()` ran BEFORE the "nothing grouped" check → a no-op ungroup pushed an empty undo snapshot that silently consumed the next Ctrl+Z. Unreachable through the UI today (the menu only offers Ungroup when something is grouped) — hardened defensively like B1. | FIXED — collect targets first, record only on real change |
+| B12 | L | exportSelectionGroup | The exported sub-model carried nodes+edges only → group exports always rendered on **white** even when the canvas had a custom background tint. | FIXED — sub-model carries `model.background`; view test tints via bgColorInput, exports, asserts the colour ships |
+| B13 | M | variant-pic parsing | Styled network icons reference `picVariantName` pics (`routerv_tkff0000_def_l2_5`) that are absent from PIC_TO_TYPE → every source commit turned styled icons into opaque snippet overrides (type + inspector identity lost). | FIXED — variant names decode back to type + fill/stroke/lineWidth; regression pins the name shape and the recovered node |
+
+Cycle-4 probes that came back clean: canvasMessages.ts router (every handler
+guarded, no throw path, unknown types ack undefined), figure-tab management
+(`removeFigure`/`setFigure` activeFig arithmetic incl. close-active-last-tab),
+`nextId`/`nextAutoLabel` collision behaviour (clone ids `g…-i` can't collide
+with `n<i>`), escapeLatex↔unescapeLatex round-trip (incl. the backslash
+sentinel ordering), cropSvgViewBox guards, stageImageAssets id→hash fallback +
+unresolved-icon downgrade, exportFigure picks the folder BEFORE compiling.
+

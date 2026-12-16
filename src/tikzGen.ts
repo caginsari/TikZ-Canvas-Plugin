@@ -976,6 +976,9 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 			? imagePlaceholderSnippet(node)
 			: nodeSnippet(node);
 		lines.push(`  \\begin{scope}[${scopeOptions(node)}]`);
+		// Bug-hunt cycle 4 (B9): group membership as a comment — invisible to the
+		// compiler, recovered by parseScopeNode so source edits keep groups.
+		if (node.group) lines.push(`  % tikz-group:${node.group}`);
 		for (const l of snippet.split('\n')) lines.push(`    ${l}`);
 		lines.push('  \\end{scope}');
 	}
@@ -1157,13 +1160,22 @@ export interface ParsedStyle {
 	textColor?: string;
 	fontFamily?: string;
 	fontSize?: string;
+	/** Bug-hunt cycle 4 (B10/B13): style overrides the source round-trip used
+	 *  to drop. Recovered from `fill=`/`draw=` (via the document's own
+	 *  \definecolor palette) or from a variant pic name; absent = default. */
+	fillColor?: string;
+	strokeColor?: string;
+	lineWidth?: number;
 }
 
 // The style keys, in model order — consumed by canvasView.js (bundled together) to walk inspector style options.
 export const STYLE_KEYS: Array<keyof ParsedStyle> = ['innerSep', 'minW', 'minH', 'align', 'fontWeight', 'underline', 'textColor', 'fontFamily', 'fontSize'];
 
-/** Extracts the Inspector v2 options from one node-option list. */
-function parseStyleOptions(opts: string): ParsedStyle {
+/** Extracts the Inspector v2 options from one node-option list.
+ *  `colorMap` (name → CSS hex, built from the document's \definecolor lines)
+ *  lets cycle-4 recovery translate generated colour names back to hex; without
+ *  it, fill/draw overrides are left unrecovered rather than guessed. */
+function parseStyleOptions(opts: string, colorMap?: Record<string, string>): ParsedStyle {
 	const style: ParsedStyle = {};
 	const sep = /inner sep=([\d.]+)mm/.exec(opts);
 	if (sep) style.innerSep = parseFloat(sep[1]);
@@ -1195,6 +1207,17 @@ function parseStyleOptions(opts: string): ParsedStyle {
 	}
 	const tc = /(^|,)\s*text=([a-zA-Z]+)/.exec(opts);
 	if (tc) style.textColor = tc[2];
+	// Bug-hunt cycle 4 (B10): fill/stroke/line-width overrides. Only colours the
+	// document itself \definecolor'd are translated back — a hand-written
+	// `fill=red` is left alone rather than mis-mapped.
+	if (colorMap) {
+		const fc = /(^|,)\s*fill=([\w]+)/.exec(opts);
+		if (fc && colorMap[fc[2]]) style.fillColor = colorMap[fc[2]];
+		const dc = /(^|,)\s*draw=([\w]+)/.exec(opts);
+		if (dc && colorMap[dc[2]]) style.strokeColor = colorMap[dc[2]];
+	}
+	const lw = /line width=([\d.]+)pt/.exec(opts);
+	if (lw) style.lineWidth = parseFloat(lw[1]);
 	return style;
 }
 
@@ -1224,21 +1247,37 @@ function parseBodyLabel(raw: string | undefined, style: ParsedStyle): string {
  * nodeSnippet. Returns null when the body is not one of the known shapes
  * (caller may then treat it as a raw snippet override).
  */
-export function parseElementSnippet(body: string): { type: CanvasNodeType; label: string; style?: ParsedStyle; pts?: [number, number][] } | null {
+export function parseElementSnippet(body: string, colorMap?: Record<string, string>): { type: CanvasNodeType; label: string; style?: ParsedStyle; pts?: [number, number][] } | null {
 	const picM = /\\pic at \(0,0\) \{(\w+)\};/.exec(body);
-	if (picM && PIC_TO_TYPE[picM[1]]) {
-		const type = PIC_TO_TYPE[picM[1]];
-		const carrierM = /\\node\[([^\]]*)\] \([\w-]+\) at \(0,0\) \{\};/.exec(body);
-		const labM = new RegExp(`\\\\node\\[([^\\]]*)\\] at \\(\\s*0\\s*,\\s*[-\\d.]+mm\\s*\\) \\{${BRACED}\\};`).exec(body);
-		const style: ParsedStyle = {};
-		if (carrierM) Object.assign(style, parseStyleOptions(carrierM[1]));
-		if (labM) Object.assign(style, parseStyleOptions(labM[1]));
-		// The carrier always carries minimum width/height; values equal to
-		// this icon's defaults are the generated default → unset.
-		const def = ICON_PICS[type]!;
-		if (style.minW === def.w) delete style.minW;
-		if (style.minH === def.h) delete style.minH;
-		return { type, label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style) };
+	if (picM) {
+		let type: CanvasNodeType | undefined = PIC_TO_TYPE[picM[1]];
+		// Bug-hunt cycle 4 (B13): style-override variant pics — the NAME itself
+		// (`routerv_tkff0000_def_l2_5`) encodes type + fill/stroke/width. These
+		// used to fall through to the snippet-override path, so every source
+		// commit silently turned styled network icons into opaque snippets.
+		const variantStyle: ParsedStyle = {};
+		if (!type) {
+			const varM = /^([a-z]+)v_(tk[0-9a-f]{6}|def)_(tk[0-9a-f]{6}|def)_(l[\d_]+|w0)$/.exec(picM[1]);
+			if (varM && ICON_PICS[varM[1] as CanvasNodeType]) {
+				type = varM[1] as CanvasNodeType;
+				if (varM[2] !== 'def') variantStyle.fillColor = '#' + varM[2].slice(2);
+				if (varM[3] !== 'def') variantStyle.strokeColor = '#' + varM[3].slice(2);
+				if (varM[4] !== 'w0') variantStyle.lineWidth = parseFloat(varM[4].slice(1).replace(/_/g, '.'));
+			}
+		}
+		if (type) {
+			const carrierM = /\\node\[([^\]]*)\] \([\w-]+\) at \(0,0\) \{\};/.exec(body);
+			const labM = new RegExp(`\\\\node\\[([^\\]]*)\\] at \\(\\s*0\\s*,\\s*[-\\d.]+mm\\s*\\) \\{${BRACED}\\};`).exec(body);
+			const style: ParsedStyle = Object.assign({}, variantStyle);
+			if (carrierM) Object.assign(style, parseStyleOptions(carrierM[1], colorMap));
+			if (labM) Object.assign(style, parseStyleOptions(labM[1], colorMap));
+			// The carrier always carries minimum width/height; values equal to
+			// this icon's defaults are the generated default → unset.
+			const def = ICON_PICS[type]!;
+			if (style.minW === def.w) delete style.minW;
+			if (style.minH === def.h) delete style.minH;
+			return { type, label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style) };
+		}
 	}
 	// Imported-SVG element (phase 9): either an embedded \includegraphics
 	// carrier (9b — the icon rasterized to PNG by the render pipeline) or the
@@ -1256,7 +1295,7 @@ export function parseElementSnippet(body: string): { type: CanvasNodeType; label
 		if (style.minW === 24) delete style.minW; // generated defaults
 		if (style.minH === 15) delete style.minH;
 		const labM = new RegExp(`\\\\node\\[(font=[^\\]]*)\\] at \\(\\s*0\\s*,\\s*[-\\d.]+mm\\s*\\) \\{${BRACED}\\};`).exec(body);
-		if (labM) Object.assign(style, parseStyleOptions(labM[1]));
+		if (labM) Object.assign(style, parseStyleOptions(labM[1], colorMap));
 		// No gray stripping: the image-label default is now plain (no color), so
 		// an explicit text=gray in a hand-written source is a real choice and
 		// must survive the round-trip.
@@ -1270,78 +1309,90 @@ export function parseElementSnippet(body: string): { type: CanvasNodeType; label
 		// with their style key). The font value may compose family/size/weight.
 		if (!type && /^font=\\/.test(firstOpt)) type = 'text';
 		if (!type) return null;
-		const style = parseStyleOptions(nodeM[1]);
+		const style = parseStyleOptions(nodeM[1], colorMap);
 		return { type, label: parseBodyLabel(nodeM[3], style), style: withStyle(style) };
 	}
 	const strokeLab = new RegExp(`node\\[([^\\]]*)\\] \\{${BRACED}\\};`);
-	if (/\\draw\[-latex, thick\] \(-7\.5mm,0\) -- \(7\.5mm,0\)/.test(body)) {
+	// Bug-hunt cycle 4 (B10): every stroke pattern below tolerates the extra
+	// `draw=`/`line width=` options styleOverrideOpts appends — they used to be
+	// matched literally (`\draw[thick]`), so any recoloured/resized stroke fell
+	// through to the snippet-override path and lost its identity on reparse.
+	const legacyArrowM = /\\draw\[-latex, thick((?:,\s*[^\]]*)?)\] \(-7\.5mm,0\) -- \(7\.5mm,0\)/.exec(body);
+	if (legacyArrowM) {
 		const labM = strokeLab.exec(body);
-		const style = labM ? parseStyleOptions(labM[1]) : {};
+		const style: ParsedStyle = labM ? parseStyleOptions(labM[1], colorMap) : {};
+		Object.assign(style, parseStyleOptions(legacyArrowM[1], colorMap));
 		return { type: 'arrow', label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style) };
 	}
 	// Drawn strokes (phase 8b): free endpoints in cm relative to the element
 	// origin — the inverse of the nodeSnippet forms above. The legacy fixed
 	// arrow uses mm units, so it never matches these bare-number patterns.
-	const dArrow = /\\draw\[-latex, thick\] \(([-\d.]+),([-\d.]+)\) -- \(([-\d.]+),([-\d.]+)\)/.exec(body);
+	const dArrow = /\\draw\[-latex, thick((?:,\s*[^\]]*)?)\] \(([-\d.]+),([-\d.]+)\) -- \(([-\d.]+),([-\d.]+)\)/.exec(body);
 	if (dArrow) {
 		const labM = strokeLab.exec(body);
-		const style = labM ? parseStyleOptions(labM[1]) : {};
+		const style: ParsedStyle = labM ? parseStyleOptions(labM[1], colorMap) : {};
+		Object.assign(style, parseStyleOptions(dArrow[1], colorMap));
 		return {
 			type: 'arrow', label: parseBodyLabel(labM ? labM[2] : undefined, style),
 			style: withStyle(style),
-			pts: [[parseFloat(dArrow[1]), parseFloat(dArrow[2])], [parseFloat(dArrow[3]), parseFloat(dArrow[4])]],
+			pts: [[parseFloat(dArrow[2]), parseFloat(dArrow[3])], [parseFloat(dArrow[4]), parseFloat(dArrow[5])]],
 		};
 	}
-	const lineM = /\\draw\[thick\] \(([-\d.]+),([-\d.]+)\) -- \(([-\d.]+),([-\d.]+)\)/.exec(body);
+	const lineM = /\\draw\[thick((?:,\s*[^\]]*)?)\] \(([-\d.]+),([-\d.]+)\) -- \(([-\d.]+),([-\d.]+)\)/.exec(body);
 	if (lineM) {
 		const labM = strokeLab.exec(body);
-		const style = labM ? parseStyleOptions(labM[1]) : {};
+		const style: ParsedStyle = labM ? parseStyleOptions(labM[1], colorMap) : {};
+		Object.assign(style, parseStyleOptions(lineM[1], colorMap));
 		return {
 			type: 'line', label: parseBodyLabel(labM ? labM[2] : undefined, style),
 			style: withStyle(style),
-			pts: [[parseFloat(lineM[1]), parseFloat(lineM[2])], [parseFloat(lineM[3]), parseFloat(lineM[4])]],
+			pts: [[parseFloat(lineM[2]), parseFloat(lineM[3])], [parseFloat(lineM[4]), parseFloat(lineM[5])]],
 		};
 	}
-	const curveM = /\\draw\[thick\] \(([-\d.]+),([-\d.]+)\) .. controls \(([-\d.]+),([-\d.]+)\) and \(([-\d.]+),([-\d.]+)\) .. \(([-\d.]+),([-\d.]+)\)/.exec(body);
+	const curveM = /\\draw\[thick((?:,\s*[^\]]*)?)\] \(([-\d.]+),([-\d.]+)\) .. controls \(([-\d.]+),([-\d.]+)\) and \(([-\d.]+),([-\d.]+)\) .. \(([-\d.]+),([-\d.]+)\)/.exec(body);
 	if (curveM) {
 		const labM = strokeLab.exec(body);
-		const style = labM ? parseStyleOptions(labM[1]) : {};
+		const style: ParsedStyle = labM ? parseStyleOptions(labM[1], colorMap) : {};
+		Object.assign(style, parseStyleOptions(curveM[1], colorMap));
 		return {
 			type: 'curve', label: parseBodyLabel(labM ? labM[2] : undefined, style),
 			style: withStyle(style),
-			pts: [[parseFloat(curveM[1]), parseFloat(curveM[2])], [parseFloat(curveM[3]), parseFloat(curveM[4])],
-				[parseFloat(curveM[5]), parseFloat(curveM[6])], [parseFloat(curveM[7]), parseFloat(curveM[8])]],
+			pts: [[parseFloat(curveM[2]), parseFloat(curveM[3])], [parseFloat(curveM[4]), parseFloat(curveM[5])],
+				[parseFloat(curveM[6]), parseFloat(curveM[7])], [parseFloat(curveM[8]), parseFloat(curveM[9])]],
 		};
 	}
 	// Freehand ink (v0.4.0): the smooth-plot form nodeSnippet emits — every
 	// coordinate pair recovered as the polyline pts.
-	const inkM = /\\draw\[thick\] plot\[smooth, tension=0\.5\] coordinates \{((?:\([-,\d.]+\)\s*)+)\}/.exec(body);
+	const inkM = /\\draw\[thick((?:,\s*[^\]]*)?)\] plot\[smooth, tension=0\.5\] coordinates \{((?:\([-,\d.]+\)\s*)+)\}/.exec(body);
 	if (inkM) {
 		const labM = strokeLab.exec(body);
-		const style = labM ? parseStyleOptions(labM[1]) : {};
+		const style: ParsedStyle = labM ? parseStyleOptions(labM[1], colorMap) : {};
+		Object.assign(style, parseStyleOptions(inkM[1], colorMap));
 		const pts: [number, number][] = [];
 		const pairRe = /\(([-\d.]+),([-\d.]+)\)/g;
 		let pm: RegExpExecArray | null;
-		while ((pm = pairRe.exec(inkM[1]))) pts.push([parseFloat(pm[1]), parseFloat(pm[2])]);
+		while ((pm = pairRe.exec(inkM[2]))) pts.push([parseFloat(pm[1]), parseFloat(pm[2])]);
 		if (pts.length >= 2) {
 			return { type: 'ink', label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style), pts };
 		}
 	}
-	if (/\\draw\[-latex, thick, rounded corners=1mm\]/.test(body)) {
+	const bentM = /\\draw\[-latex, thick((?:,\s*[^\]]*)?), rounded corners=1mm\]/.exec(body);
+	if (bentM) {
 		const labM = strokeLab.exec(body);
-		const style = labM ? parseStyleOptions(labM[1]) : {};
+		const style: ParsedStyle = labM ? parseStyleOptions(labM[1], colorMap) : {};
+		Object.assign(style, parseStyleOptions(bentM[1], colorMap));
 		return { type: 'bentarrow', label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style) };
 	}
 	return null;
 }
 
-function parseScopeNode(opts: string, body: string): CanvasNode | null {
+function parseScopeNode(opts: string, body: string, colorMap?: Record<string, string>): CanvasNode | null {
 	const shift = new RegExp(`shift=\\{\\(([-\\d.]+),([-\\d.]+)\\)\\}`).exec(opts);
 	if (!shift) return null;
 	const idM = /\\node\[[^\]]*\] \(([\w-]+)\) at \(0,0\)/.exec(body) || /\\coordinate \(([\w-]+)\) at \(0,0\);/.exec(body);
 	if (!idM) return null;
 
-	const parsed = parseElementSnippet(body);
+	const parsed = parseElementSnippet(body, colorMap);
 	const type: CanvasNodeType = parsed ? parsed.type : 'box';
 	const label = parsed ? parsed.label : '';
 	// Unknown but element-shaped body: keep it as a raw snippet override so
@@ -1367,7 +1418,16 @@ function parseScopeNode(opts: string, body: string): CanvasNode | null {
 		if (s.textColor !== undefined) node.textColor = s.textColor;
 		if (s.fontFamily !== undefined) node.fontFamily = s.fontFamily;
 		if (s.fontSize !== undefined) node.fontSize = s.fontSize;
+		// Bug-hunt cycle 4 (B10/B13): style overrides survive the round-trip.
+		if (s.fillColor !== undefined) node.fillColor = s.fillColor;
+		if (s.strokeColor !== undefined) node.strokeColor = s.strokeColor;
+		if (s.lineWidth !== undefined) node.lineWidth = s.lineWidth;
 	}
+	// Bug-hunt cycle 4 (B9): group membership rides along as a compile-invisible
+	// LaTeX comment after \begin{scope} (generateTikz emits it), so a source
+	// commit no longer silently dissolves every group in the figure.
+	const grp = /%\s*tikz-group:([\w-]+)/.exec(body);
+	if (grp) node.group = grp[1];
 	if (parsed && parsed.pts) node.pts = parsed.pts;
 	const sc = /(?<![xy])scale=\{([-\d.]+)\}/.exec(opts);
 	const xs = /xscale=\{([-\d.]+)\}/.exec(opts);
@@ -1393,21 +1453,49 @@ export function parseCanvasSource(source: string): CanvasModel | null {
 	const edges: CanvasEdge[] = [];
 	let scopes = 0;
 
+	// Bug-hunt cycle 4 (B8/B10): the document's own \definecolor palette maps
+	// generated colour names (tk…) back to CSS hex for edge/node colour recovery.
+	const colorMap: Record<string, string> = {};
+	const defRe = /\\definecolor\{(\w+)\}\{HTML\}\{([0-9A-Fa-f]{6})\}/g;
+	let dm: RegExpExecArray | null;
+	// Lowercase normalization: \definecolor emits upper-case hex, customColorName
+	// lower-cases — restoring lowercase keeps round-trips deterministic.
+	while ((dm = defRe.exec(source))) colorMap[dm[1]] = '#' + dm[2].toLowerCase();
+
 	const scopeRe = /\\begin\{scope\}\[([^\]]*)\]([\s\S]*?)\\end\{scope\}/g;
 	let m: RegExpExecArray | null;
 	while ((m = scopeRe.exec(source))) {
 		scopes++;
-		const node = parseScopeNode(m[1], m[2]);
+		const node = parseScopeNode(m[1], m[2], colorMap);
 		if (node) nodes.push(node);
 	}
 
-	const edgeRe = new RegExp(`\\\\draw\\[(link(?:, dashed)?)\\] \\(([\\w-]+)\\) -- \\(([\\w-]+)\\)(?:\\s*node\\[[^\\]]*\\] \\{${BRACED}\\})?;`, 'g');
+	// Bug-hunt cycle 4 (B8): tolerant edge options. generateTikz appends dash
+	// pattern, arrowheads, colour and width after `link`; the old regex accepted
+	// only bare [link]/[link, dashed] and SILENTLY DROPPED every styled edge on
+	// a source commit (Ctrl+Enter or even blur). The option list is recovered
+	// back into lineStyle/arrow/color/width below.
+	const edgeRe = new RegExp(`\\\\draw\\[link((?:\\s*,\\s*[^\\[\\]]+)?)\\]\\s*\\(([\\w-]+)\\)\\s*--\\s*\\(([\\w-]+)\\)(?:\\s*node\\[[^\\]]*\\]\\s*\\{${BRACED}\\})?\\s*;`, 'g');
 	while ((m = edgeRe.exec(source))) {
-		edges.push({
-			from: m[2], to: m[3],
-			dashed: m[1].includes('dashed'),
-			label: m[4] ? unescapeLatex(m[4]) : '',
-		});
+		const opts = m[1] || '';
+		// Legacy normalization kept: every parsed edge carries `dashed` + `label`
+		// (consumers/tests expect the keys; absent lineStyle/arrow/color/width
+		// stay absent = defaults).
+		const edge: CanvasEdge = { from: m[2], to: m[3], dashed: false, label: '' };
+		// Dash-dot needs `lineStyle` (the legacy flag can't express it); plain
+		// dashed stays `{dashed:true}` exactly as before — edgeLineStyle() derives
+		// the pattern from the fallback, so round-trips stay byte-identical.
+		if (/,\s*dash dot\b/.test(opts)) edge.lineStyle = 'dashdot';
+		else if (/,\s*dashed\b/.test(opts)) edge.dashed = true;
+		// `<->` first — it contains `->`, and the else-if keeps them exclusive.
+		if (/,\s*<->/.test(opts)) edge.arrow = 'both';
+		else if (/,\s*->/.test(opts)) edge.arrow = 'end';
+		const cm = /,\s*draw=([\w]+)/.exec(opts);
+		if (cm && colorMap[cm[1]]) edge.color = colorMap[cm[1]];
+		const wm = /,\s*line width=([\d.]+)pt/.exec(opts);
+		if (wm) edge.width = parseFloat(wm[1]);
+		if (m[4]) edge.label = unescapeLatex(m[4]);
+		edges.push(edge);
 	}
 
 	if (scopes === 0) return null;

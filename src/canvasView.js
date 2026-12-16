@@ -1770,7 +1770,16 @@
 			for (var pi = 0; pi < model.nodes.length; pi++) prevById[model.nodes[pi].id] = model.nodes[pi];
 			for (var pj = 0; pj < parsed.nodes.length; pj++) {
 				var pn = parsed.nodes[pj], prev = prevById[pn.id];
-				if (prev && prev.imageId && pn.type === 'image') pn.imageId = prev.imageId;
+				// Bug-hunt cycle 4 (B10): the image metadata the markup cannot
+				// express — library back-references and the measured ink/aspect
+				// boxes — rides along by node id, so a source commit never turns
+				// icons into "missing" nor changes their crop/letterbox.
+				if (prev && pn.type === 'image') {
+					if (prev.imageId) pn.imageId = prev.imageId;
+					if (prev.imageHash !== undefined && pn.imageHash === undefined) pn.imageHash = prev.imageHash;
+					if (prev.imgAspect !== undefined && pn.imgAspect === undefined) pn.imgAspect = prev.imgAspect;
+					if (prev.imgInk && !pn.imgInk) pn.imgInk = prev.imgInk;
+				}
 			}
 		}
 		if (!parsed) {
@@ -2367,11 +2376,16 @@
 	}
 	function ungroupSelection() {
 		var ids = selectionNodeIds();
+		// Bug-hunt cycle 4 (B11): collect the targets BEFORE recording — a no-op
+		// "ungroup" used to push an empty undo snapshot, so the next Ctrl+Z was
+		// silently consumed and looked dead. (The menu only offers Ungroup when
+		// something is grouped, so this is defensive hardening like B1.)
+		var targets = [];
+		for (var i = 0; i < ids.length; i++) { var n = nodeById(ids[i]); if (n && n.group) targets.push(n); }
+		if (!targets.length) { stHint.textContent = 'Nothing in the selection is grouped.'; return; }
 		recordStep();
-		var touched = 0;
-		for (var i = 0; i < ids.length; i++) { var n = nodeById(ids[i]); if (n && n.group) { delete n.group; touched++; } }
-		if (!touched) { stHint.textContent = 'Nothing in the selection is grouped.'; return; }
-		stHint.textContent = 'Ungrouped ' + touched + ' element(s).';
+		for (var t = 0; t < targets.length; t++) delete targets[t].group;
+		stHint.textContent = 'Ungrouped ' + targets.length + ' element(s).';
 		render();
 	}
 	function cloneSelectionAsGroup() {
@@ -2417,6 +2431,10 @@
 		var sub = {
 			nodes: model.nodes.filter(function (n) { return !!set[n.id]; }),
 			edges: model.edges.filter(function (e) { return !!set[e.from] && !!set[e.to]; }),
+			// Bug-hunt cycle 4 (B12): model-level fields — without the figure's
+			// custom background a group export always rendered on white even when
+			// the canvas itself was tinted.
+			background: model.background,
 		};
 		var f = figures[activeFig];
 		stHint.textContent = 'Exporting group…';
