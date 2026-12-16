@@ -109,6 +109,8 @@
 				edges: ((m && m.edges) || []).map(function (e) {
 					var out = { from: e.from, to: e.to, label: e.label || '', dashed: !!e.dashed };
 					if (e.lineStyle === 'solid' || e.lineStyle === 'dashed' || e.lineStyle === 'dotted' || e.lineStyle === 'dashdot') out.lineStyle = e.lineStyle;
+					// Routing (v0.8.6): the whitelist must not eat elbow/zigzag/curve.
+					if (e.route === 'elbow' || e.route === 'zigzag' || e.route === 'curve') out.route = e.route;
 					if (e.arrow === 'end' || e.arrow === 'both') out.arrow = e.arrow;
 					if (typeof e.color === 'string' && e.color) out.color = e.color;
 					if (typeof e.width === 'number') out.width = e.width;
@@ -567,6 +569,12 @@
 	// Replaces the old separate eBGP/dashed-link buttons — one connector, a
 	// style selector next to it, and per-edge overrides in the format row.
 	var newEdgeStyle = 'solid';
+	// Routing + arrowheads for NEW links (v0.8.6): the Link caret's gallery picks
+	// both; per-edge overrides live in the format row and on the selected link.
+	var newEdgeRoute = 'straight';
+	// v0.8.6: new links keep the historical no-arrow look until the gallery
+	// picks arrowheads — the phase-7 acceptance contract stays byte-identical.
+	var newEdgeTips = 'none';
 	var edgeSource = null;
 	var selected = null; // {kind:'node'|'edge', id|index}
 	var labelCounter = 1;
@@ -842,6 +850,8 @@
 			var de = nodeExtents(n);
 			g.appendChild(el('rect', { x: -de.rx, y: -de.ry, width: 2 * de.rx, height: 2 * de.ry, 'class': 'glyph-hitbox' }));
 			var item = findImportedItem(n.imageId, n.imageHash);
+			// v0.8.6: library removed from the sidebar — the node carries its own copy.
+			if (!item && n.imgSrc) item = { id: n.imageId, src: n.imgSrc };
 			if (item && item.src) {
 				// When the ink box is known, crop the viewBox so the <image> shows
 				// ONLY the artwork — it then fills the (ink-sized) extents exactly,
@@ -1211,6 +1221,50 @@
 	}
 
 	// ---------- rendering ----------
+	// Routing geometry in viewport-local px (v0.8.6): mirrors tikzGen.edgeRouteBends'
+	// axis rules so a canvas bend and its export bend land on the same spot.
+	// Straight links keep the historical two-point chord byte-for-byte.
+	function edgeScreenGeom(route, c1, c2) {
+		var pts = [c1, c2];
+		var d = '';
+		var r10 = function (v) { return Math.round(v * 10) / 10; };
+		if (route === 'elbow' || route === 'zigzag') {
+			var dx = c2[0] - c1[0], dy = c2[1] - c1[1];
+			var horizFirst = Math.abs(dx) >= Math.abs(dy);
+			if (route === 'elbow') {
+				pts = [c1, horizFirst ? [c2[0], c1[1]] : [c1[0], c2[1]], c2];
+			} else {
+				var mx = (c1[0] + c2[0]) / 2, my = (c1[1] + c2[1]) / 2;
+				pts = horizFirst ? [c1, [mx, c1[1]], [mx, c2[1]], c2] : [c1, [c1[0], my], [c2[0], my], c2];
+			}
+		} else if (route === 'curve') {
+			// Quadratic bend: control = chord mid + perpendicular quarter length.
+			var cdx = c2[0] - c1[0], cdy = c2[1] - c1[1];
+			var len = Math.sqrt(cdx * cdx + cdy * cdy) || 1;
+			var cx = (c1[0] + c2[0]) / 2 - (cdy / len) * len * 0.25;
+			var cy = (c1[1] + c2[1]) / 2 + (cdx / len) * len * 0.25;
+			d = 'M' + r10(c1[0]) + ',' + r10(c1[1]) + ' Q' + r10(cx) + ',' + r10(cy) + ' ' + r10(c2[0]) + ',' + r10(c2[1]);
+			return { d: d, pts: [c1, c2], mid: [(c1[0] + 2 * cx + c2[0]) / 4, (c1[1] + 2 * cy + c2[1]) / 4] };
+		}
+		for (var i = 0; i < pts.length; i++) d += (i === 0 ? 'M' : ' L') + r10(pts[i][0]) + ',' + r10(pts[i][1]);
+		// Midpoint at half the polyline length — label anchor and dblclick target.
+		var total = 0, segs = [];
+		for (var s = 1; s < pts.length; s++) {
+			var sl = Math.abs(pts[s][0] - pts[s - 1][0]) + Math.abs(pts[s][1] - pts[s - 1][1]);
+			segs.push(sl); total += sl;
+		}
+		var half = total / 2, acc = 0, mid = pts[pts.length - 1];
+		for (var q = 0; q < segs.length; q++) {
+			if (acc + segs[q] >= half) {
+				var f = segs[q] ? (half - acc) / segs[q] : 0;
+				mid = [pts[q][0] + (pts[q + 1][0] - pts[q][0]) * f, pts[q][1] + (pts[q + 1][1] - pts[q][1]) * f];
+				break;
+			}
+			acc += segs[q];
+		}
+		return { d: d, pts: pts, mid: mid };
+	}
+
 	function renderEdges() {
 		clearEl(edgeLayer);
 		// Edges whose BOTH endpoints are in the current multi-node selection get a
@@ -1227,7 +1281,11 @@
 			var c2 = clipToBoundary(b, pa[0], pa[1]);
 			var ls = tikzGen.edgeLineStyle(e);
 			var g = el('g', { 'class': 'edge' + (ls === 'dashed' ? ' edge-dashed' : ls === 'dashdot' ? ' edge-dashdot' : ls === 'dotted' ? ' edge-dotted' : '') + (selIds.length && selIds.indexOf(e.from) !== -1 && selIds.indexOf(e.to) !== -1 ? ' edge-linked' : '') + (selected && selected.kind === 'edge' && selected.index === idx ? ' selected' : '') });
-			var hit = line(c1[0], c1[1], c2[0], c2[1], { 'class': 'edge-hit' });
+			// Routing (v0.8.6): elbow / zigzag / curve links draw their real path;
+			// the hit target follows the same geometry so routed links stay
+			// clickable along every bend, not just across the chord.
+			var eg = edgeScreenGeom(e.route, c1, c2);
+			var hit = el('path', { d: eg.d, 'class': 'edge-hit' });
 			// B16 (user report: "can't select the link between two nodes"): a left
 			// press on a link used to fall through to the svg's marquee branch,
 			// which calls capturePointer() — pointer capture retargets the
@@ -1243,12 +1301,12 @@
 			});
 			hit.addEventListener('click', function (ev) { onEdgeClick(ev, idx); });
 			hit.addEventListener('dblclick', function (ev) {
-				var mx = ((c1[0] + c2[0]) / 2) * zoom + panX;
-				var my = ((c1[1] + c2[1]) / 2) * zoom + panY;
+				var mx = eg.mid[0] * zoom + panX;
+				var my = eg.mid[1] * zoom + panY;
 				startLabelEdit('edge', idx, mx, my - 14);
 			});
 			g.appendChild(hit);
-			var fgL = line(c1[0], c1[1], c2[0], c2[1], { 'class': 'edge-line' });
+			var fgL = el('path', { d: eg.d, 'class': 'edge-line', fill: 'none' });
 			// Edge stroke overrides paint inline (beats .edge-line CSS; the
 			// .edge.selected highlight has no !important, so user colours win
 			// even while selected — same lesson as the node fix).
@@ -1267,10 +1325,13 @@
 			// drift from the tips. Explicit start/end styles supersede the legacy
 			// none/end/both mirror, which derives plain filled tips.
 			var eTips = tikzGen.effEdgeTips(e);
-			if (eTips.end !== 'none') styledArrowHead(g, c2[0], c2[1], c1[0], c1[1], eTips.end, e.endArrowW, e.color, 7, 3.5);
-			if (eTips.start !== 'none') styledArrowHead(g, c1[0], c1[1], c2[0], c2[1], eTips.start, e.startArrowW, e.color, 7, 3.5);
+			// Arrowheads follow the LAST/FIRST segment direction of a routed path,
+			// so a tip on an elbow lands along the bend it actually arrives on.
+			var egPts = eg.pts;
+			if (eTips.end !== 'none') styledArrowHead(g, c2[0], c2[1], egPts[egPts.length - 2][0], egPts[egPts.length - 2][1], eTips.end, e.endArrowW, e.color, 7, 3.5);
+			if (eTips.start !== 'none') styledArrowHead(g, c1[0], c1[1], egPts[1][0], egPts[1][1], eTips.start, e.startArrowW, e.color, 7, 3.5);
 			if (e.label) {
-				var t = el('text', { x: (c1[0] + c2[0]) / 2, y: (c1[1] + c2[1]) / 2 - 6, 'class': 'edge-label' });
+				var t = el('text', { x: eg.mid[0], y: eg.mid[1] - 6, 'class': 'edge-label' });
 				t.textContent = e.label;
 				g.appendChild(t);
 			}
@@ -1373,6 +1434,7 @@
 			var it = findImportedItem(node.imageId, node.imageHash);
 			if (it && it.src) src = it.src;
 		}
+		if (!src && node.imgSrc) src = node.imgSrc; // library removed (v0.8.6)
 		if (!src) return;
 		inkPending[node.id] = true;
 		measureInkBox(src, function (ink) {
@@ -1697,6 +1759,8 @@
 		return problems;
 	}
 
+	var lastStyledHintId = null; // v0.8.6: gate for the non-styleable explainer
+	var styleHintSkipOnce = false; // v0.8.6: gesture commits speak first (marquee)
 	function syncPanels(t0) {
 		syncState();
 		renderSource();
@@ -1710,16 +1774,23 @@
 	// Full re-render: model edits, tool changes, pointer-up after a drag.
 	function render() {
 		var t0 = performance.now();
-		// The figure background colour lives on the svg root — re-applied on every
-		// render so tab switches, undo and format-bar changes all stick.
-		if (svg && svg.style) svg.style.background = model.background || '';
-		renderEdges();
-		renderNodes();
-		renderOverlay();
-		renderMathOverlays();
-		syncPanels(t0);
-		if (emptyState) emptyState.style.display = model.nodes.length ? 'none' : '';
-		updateHistoryButtons();
+		// v0.8.6 hardening: a throwing render used to leave the DOM half-painted
+		// (the "canvas went crazy" reports) — now it is traced to debug.log and
+		// swallowed, so one bad element can never freeze or blank the editor.
+		try {
+			// The figure background colour lives on the svg root — re-applied on every
+			// render so tab switches, undo and format-bar changes all stick.
+			if (svg && svg.style) svg.style.background = model.background || '';
+			renderEdges();
+			renderNodes();
+			renderOverlay();
+			renderMathOverlays();
+			syncPanels(t0);
+			if (emptyState) emptyState.style.display = model.nodes.length ? 'none' : '';
+			updateHistoryButtons();
+		} catch (e) {
+			trace('RENDER-ERR: ' + (e && e.message) + ' | ' + String((e && e.stack) || '').split('\n').slice(1, 3).join(' / '));
+		}
 	}
 
 	// Drag-time update: patch only the dragged node's transform plus the
@@ -2887,7 +2958,7 @@
 				caret.type = 'button';
 				caret.className = 'tbtn tbtn-caret';
 				caret.id = 'linkStyleBtn';
-				caret.title = 'Stroke pattern for new links — solid, dashed, dotted or dash-dot (per-link override: select the link)';
+				caret.title = 'Link styles — routing (straight / elbow / zigzag / curve) and arrowheads. With a link selected these edit it; otherwise they set the defaults for new links.';
 				var cvIc = document.createElement('span');
 				cvIc.className = 'tbtn-ic';
 				cvIc.innerHTML = IC + '<path d="m6 9 6 6 6-6"/></svg>';
@@ -2908,6 +2979,41 @@
 		var cb = document.getElementById('linkStyleBtn');
 		if (cb) cb.classList.remove('open');
 	}
+	// One icon per routing × arrowhead preset: 4 routes × 3 tip states = the
+	// twelve connector options on the Link button's caret (v0.8.6 user request).
+	var LINK_ROUTES = ['straight', 'elbow', 'zigzag', 'curve'];
+	var LINK_TIPS = ['none', 'end', 'both'];
+	function routeIconSvg(route, tips) {
+		// Icon space is y-down; edgeScreenGeom's axis rules are sign-symmetric so
+		// the same helper draws the preview icon and the canvas path.
+		var eg = edgeScreenGeom(route, [4, 6], [28, 16]);
+		function head(p, prev) {
+			var dx = p[0] - prev[0], dy = p[1] - prev[1];
+			var L = Math.sqrt(dx * dx + dy * dy) || 1; dx /= L; dy /= L;
+			var px = -dy, py = dx;
+			var bx = p[0] - dx * 4.5, by = p[1] - dy * 4.5;
+			return 'M' + p[0] + ',' + p[1] + ' L' + (bx + px * 2.4) + ',' + (by + py * 2.4) + ' L' + (bx - px * 2.4) + ',' + (by - py * 2.4) + ' Z';
+		}
+		var heads = '';
+		var n = eg.pts.length;
+		if (tips !== 'none') heads += '<path d="' + head(eg.pts[n - 1], eg.pts[n - 2]) + '" fill="currentColor" stroke="none"/>';
+		if (tips === 'both') heads += '<path d="' + head(eg.pts[0], eg.pts[1]) + '" fill="currentColor" stroke="none"/>';
+		return '<svg viewBox="0 0 32 22" width="30" height="21" aria-hidden="true"><path d="' + eg.d + '" fill="none" stroke="currentColor" stroke-width="1.7"/>' + heads + '</svg>';
+	}
+	// What the gallery should show as active: the selected link's effective state,
+	// or the new-link defaults when nothing is selected.
+	function currentLinkPreset() {
+		var e = selectedEdge();
+		if (e) {
+			var t = tikzGen.effEdgeTips(e);
+			return {
+				route: e.route || 'straight',
+				tips: (t.start !== 'none' && t.end !== 'none') ? 'both' : (t.end !== 'none' ? 'end' : 'none'),
+				ls: tikzGen.edgeLineStyle(e),
+			};
+		}
+		return { route: newEdgeRoute, tips: newEdgeTips, ls: newEdgeStyle };
+	}
 	function toggleLinkStylePop(caret) {
 		if (linkStylePop && !linkStylePop.hidden) { closeLinkStylePop(); return; }
 		if (!linkStylePop) {
@@ -2915,30 +3021,95 @@
 			linkStylePop.id = 'linkStylePop';
 			linkStylePop.hidden = true;
 			document.body.appendChild(linkStylePop);
+			// Pattern row first — stroke pattern is not visible in the icons.
+			var patRow = document.createElement('div');
+			patRow.className = 'ls-pat-row';
 			[['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['dashdot', 'Dash-dot']].forEach(function (o) {
 				var b = document.createElement('button');
 				b.type = 'button';
-				b.className = 'ctx-item';
+				b.className = 'ctx-item ls-chip';
 				b.dataset.ls = o[0];
 				b.textContent = o[1];
 				b.addEventListener('click', function (ev) {
 					if (ev && ev.stopPropagation) ev.stopPropagation();
-					setNewEdgeStyle(o[0]);
-					closeLinkStylePop();
+					applyLinkPattern(o[0]);
 				});
-				linkStylePop.appendChild(b);
+				patRow.appendChild(b);
 			});
+			linkStylePop.appendChild(patRow);
+			var grid = document.createElement('div');
+			grid.className = 'ls-grid';
+			LINK_ROUTES.forEach(function (rt) {
+				LINK_TIPS.forEach(function (tp) {
+					var b = document.createElement('button');
+					b.type = 'button';
+					b.className = 'ctx-item ls-preset';
+					b.dataset.route = rt;
+					b.dataset.tips = tp;
+					b.title = rt + ' routing · arrows: ' + tp;
+					b.innerHTML = routeIconSvg(rt, tp);
+					b.addEventListener('click', function (ev) {
+						if (ev && ev.stopPropagation) ev.stopPropagation();
+						setLinkPreset(rt, tp);
+					});
+					grid.appendChild(b);
+				});
+			});
+			linkStylePop.appendChild(grid);
 		}
-		// Mark the active pattern, then position under the caret (fixed coords).
+		// Mark the active pattern + preset, then position under the caret.
+		var cur = currentLinkPreset();
 		for (var li = 0; li < linkStylePop.children.length; li++) {
 			var it = linkStylePop.children[li];
-			it.classList.toggle('on', it.dataset.ls === newEdgeStyle);
+			if (it.className === 'ls-pat-row') {
+				for (var ci = 0; ci < it.children.length; ci++) {
+					it.children[ci].classList.toggle('on', it.children[ci].dataset.ls === cur.ls);
+				}
+			} else if (it.className === 'ls-grid') {
+				for (var gi = 0; gi < it.children.length; gi++) {
+					var gc = it.children[gi];
+					gc.classList.toggle('on', gc.dataset.route === cur.route && gc.dataset.tips === cur.tips);
+				}
+			}
 		}
 		var r = caret.getBoundingClientRect ? caret.getBoundingClientRect() : { left: 0, bottom: 0 };
 		linkStylePop.style.left = Math.max(4, (r && r.left) || 0) + 'px';
 		linkStylePop.style.top = (((r && r.bottom) || 0) + 4) + 'px';
 		linkStylePop.hidden = false;
 		caret.classList.add('open');
+	}
+	// Gallery click: edits the selected link when there is one, otherwise stores
+	// the defaults every new link inherits.
+	function setLinkPreset(route, tips) {
+		var e = selectedEdge();
+		if (e) {
+			recordStep();
+			if (route === 'straight') delete e.route; else e.route = route;
+			if (tips === 'none') { delete e.arrow; delete e.startArrow; delete e.endArrow; }
+			else if (tips === 'end') { delete e.startArrow; delete e.endArrow; e.arrow = 'end'; }
+			else { delete e.startArrow; delete e.endArrow; e.arrow = 'both'; }
+			stHint.textContent = 'Link updated — ' + route + ' routing, arrows: ' + tips + '.';
+			render();
+		} else {
+			newEdgeRoute = route;
+			newEdgeTips = tips;
+			stHint.textContent = 'New links will be ' + route + ' with ' + (tips === 'none' ? 'no arrowheads' : tips === 'end' ? 'an arrow at the target' : 'arrowheads on both ends') + '.';
+		}
+		closeLinkStylePop();
+	}
+	function applyLinkPattern(v) {
+		var e = selectedEdge();
+		if (e) {
+			recordStep();
+			if (v === 'dashed') { e.dashed = true; delete e.lineStyle; }
+			else if (v === 'solid') { e.dashed = false; delete e.lineStyle; }
+			else { e.dashed = v === 'dashdot'; e.lineStyle = v; }
+			stHint.textContent = 'Link pattern set to ' + v + '.';
+			render();
+		} else {
+			setNewEdgeStyle(v);
+		}
+		closeLinkStylePop();
 	}
 	function setNewEdgeStyle(v) {
 		newEdgeStyle = v === 'dashed' || v === 'dashdot' ? v : 'solid';
@@ -3203,6 +3374,72 @@
 		return v ? v : null;
 	}
 
+	// ---------- library removal (v0.8.6) ----------
+	var libConfirmEl = null;
+	function closeLibConfirm() {
+		if (libConfirmEl && libConfirmEl.parentNode) libConfirmEl.parentNode.removeChild(libConfirmEl);
+		libConfirmEl = null;
+	}
+	function confirmLibraryRemove(lib) {
+		closeLibConfirm();
+		// How many placed nodes reference this library? They get an inline copy of
+		// the src on confirm, so removal never blanks a diagram.
+		var itemIds = {};
+		for (var ii = 0; ii < lib.items.length; ii++) itemIds[lib.items[ii].id] = true;
+		var placed = 0;
+		for (var fi = 0; fi < figures.length; fi++) {
+			var fn = (figures[fi].model && figures[fi].model.nodes) || [];
+			for (var ni = 0; ni < fn.length; ni++) if (fn[ni].imageId && itemIds[fn[ni].imageId]) placed++;
+		}
+		libConfirmEl = document.createElement('div');
+		libConfirmEl.id = 'libConfirm';
+		var card = document.createElement('div');
+		card.className = 'tkz-confirm-card';
+		var h = document.createElement('div');
+		h.className = 'tkz-confirm-title';
+		h.textContent = 'Remove library?';
+		var body = document.createElement('div');
+		body.className = 'tkz-confirm-body';
+		body.textContent = '"' + lib.name + '" (' + lib.items.length + ' icon' + (lib.items.length === 1 ? '' : 's') + ') will be removed from the plugin.' + (placed ? ' ' + placed + ' placed node(s) keep their artwork as an inline copy — re-exporting still works.' : '');
+		var row = document.createElement('div');
+		row.className = 'tkz-confirm-row';
+		var cancelBtn = document.createElement('button');
+		cancelBtn.type = 'button';
+		cancelBtn.className = 'mini-btn';
+		cancelBtn.textContent = 'Cancel';
+		cancelBtn.addEventListener('click', closeLibConfirm);
+		var okBtn = document.createElement('button');
+		okBtn.type = 'button';
+		okBtn.className = 'mini-btn danger';
+		okBtn.textContent = 'Remove library';
+		okBtn.addEventListener('click', function () {
+			if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') { closeLibConfirm(); return; }
+			window.webviewApi.postMessage({ type: 'tikzCanvas:removeLibrary', id: lib.id }).then(function (r) {
+				closeLibConfirm();
+				if (!r || !r.ok) { stHint.textContent = 'Could not remove the library: ' + ((r && r.error) || 'unknown error'); return; }
+				// Inline-copy the artwork of still-placed nodes BEFORE the list drops.
+				for (var fi2 = 0; fi2 < figures.length; fi2++) {
+					var fn2 = (figures[fi2].model && figures[fi2].model.nodes) || [];
+					for (var ni2 = 0; ni2 < fn2.length; ni2++) {
+						if (!fn2[ni2].imageId || !itemIds[fn2[ni2].imageId] || fn2[ni2].imgSrc) continue;
+						var itm = null;
+						for (var i2 = 0; i2 < lib.items.length; i2++) if (lib.items[i2].id === fn2[ni2].imageId) itm = lib.items[i2];
+						if (itm && itm.src) fn2[ni2].imgSrc = itm.src;
+					}
+				}
+				applyImportedLibraries(r.libraries);
+				render();
+				stHint.textContent = 'Removed library "' + ((r.removed && r.removed.name) || lib.name) + '".';
+			}, function (err) { closeLibConfirm(); stHint.textContent = 'Could not remove the library: ' + err; });
+		});
+		row.appendChild(cancelBtn);
+		row.appendChild(okBtn);
+		card.appendChild(h); card.appendChild(body); card.appendChild(row);
+		libConfirmEl.appendChild(card);
+		libConfirmEl.addEventListener('click', function (ev) { if (ev.target === libConfirmEl) closeLibConfirm(); });
+		document.body.appendChild(libConfirmEl);
+	}
+
 	function applyImportedLibraries(libs) {
 		importedLibraries = normalizeLibraries(Array.isArray(libs) ? libs : []);
 		renderImportedLibraries();
@@ -3252,8 +3489,19 @@
 				if (ev && ev.stopPropagation) ev.stopPropagation();
 				startLibraryRename(lib, titleLeft, renameBtn);
 			});
+			// v0.8.6: removal — every imported library gets an ✕ next to the .
+			var removeBtn = document.createElement('button');
+			removeBtn.className = 'lib-rename lib-remove';
+			removeBtn.title = 'Remove this library from the plugin (placed nodes keep their artwork)';
+			removeBtn.textContent = '\u2715';
+			removeBtn.setAttribute('data-lib-id', lib.id);
+			removeBtn.addEventListener('click', function (ev) {
+				if (ev && ev.stopPropagation) ev.stopPropagation();
+				confirmLibraryRemove(lib);
+			});
 			title.appendChild(titleLeft);
 			title.appendChild(renameBtn);
+			title.appendChild(removeBtn);
 			title.addEventListener('click', function (ev) {
 				if (ev && ev.stopPropagation) ev.stopPropagation();
 				if (collapsedLibs[lib.id]) {
@@ -3715,6 +3963,7 @@
 	var strokeWidthDdEl = document.getElementById('strokeWidthDd');
 	var edgeStyleDd = document.getElementById('edgeStyleDd');
 	var edgeArrowDd = document.getElementById('edgeArrowDd');
+	var edgeRouteDd = document.getElementById('edgeRouteDd');
 	var bgColorInput = document.getElementById('bgColorInput');
 	function selectedEdge() {
 		if (!selected || selected.kind !== 'edge') return null;
@@ -3722,10 +3971,14 @@
 	}
 	// Canonical edge shape for a stroke pattern: solid leaves the legacy fields
 	// untouched, dashed uses the historical flag, dash-dot needs lineStyle.
-	function makeEdge(from, to, ls) {
+	function makeEdge(from, to, ls, route, tips) {
 		var e = { from: from, to: to, label: '', dashed: ls === 'dashed' };
 		if (ls === 'dashdot') e.lineStyle = 'dashdot';
 		else if (ls === 'dotted') e.lineStyle = 'dotted';
+		// v0.8.6 gallery defaults ride along on every new link.
+		if (route && route !== 'straight') e.route = route;
+		if (tips === 'end') e.arrow = 'end';
+		else if (tips === 'both') e.arrow = 'both';
 		return e;
 	}
 	function applyRowStyle(key, v) {
@@ -3805,6 +4058,14 @@
 	if (strokeWidthDdEl) strokeWidthDdEl.addEventListener('change', function () { applyRowLineWidth(strokeWidthDdEl.value); });
 	if (edgeStyleDd) edgeStyleDd.addEventListener('change', function () { applyEdgeLineStyle(edgeStyleDd.value); });
 	if (edgeArrowDd) edgeArrowDd.addEventListener('change', function () { applyEdgeArrow(edgeArrowDd.value); });
+	// Routing dropdown (v0.8.6): same four routes as the Link caret gallery.
+	if (edgeRouteDd) edgeRouteDd.addEventListener('change', function () {
+		var e = selectedEdge();
+		if (!e) return;
+		recordStep();
+		if (edgeRouteDd.value === 'straight') delete e.route; else e.route = edgeRouteDd.value;
+		render();
+	});
 	// Canvas background is MODEL-level, not per-node.
 	if (bgColorInput) bgColorInput.addEventListener('change', function () {
 		recordStep();
@@ -3970,12 +4231,25 @@
 			var eT = eSel ? tikzGen.effEdgeTips(eSel) : null;
 			edgeArrowDd.value = !eT ? 'none' : (eT.start !== 'none' && eT.end !== 'none') ? 'both' : eT.end !== 'none' ? 'end' : 'none';
 		}
+		if (edgeRouteDd) {
+			edgeRouteDd.disabled = !eSel;
+			edgeRouteDd.value = eSel ? (eSel.route || 'straight') : 'straight';
+		}
 		if (bgColorInput) bgColorInput.value = model.background || '#191b1f';
 		if (styleToggleBtn) styleToggleBtn.classList.toggle('active', rightTab === 'inspector');
 		// Immediate feedback: selecting a fixed-colour pic/image explains up front
 		// why the fill/stroke/width controls will not repaint it (no more silent
 		// "the button does nothing" moments — probe20 user report).
-		if (n && !styleableNodeType(n.type)) styleHintIfNotStyleable(n);
+		// v0.8.6: fire the "icons keep their artwork colours" explainer only on
+		// SELECTION change — re-firing it on every render stomped fresher hints
+		// (marquee commit, gallery feedback) off the bar the moment an image node
+		// was the primary selection.
+		if (n && !styleableNodeType(n.type)) {
+			if (styleHintSkipOnce) { styleHintSkipOnce = false; lastStyledHintId = n.id; }
+			else if (lastStyledHintId !== n.id) { lastStyledHintId = n.id; styleHintIfNotStyleable(n); }
+		} else {
+			lastStyledHintId = null;
+		}
 	}
 
 	// Default library categories collapse like the imported-library sections:
@@ -4428,7 +4702,10 @@
 		var a = nodeById(connectDrag.from);
 		if (!a) return;
 		var c = clipToBoundary(a, connectDrag.px[0], connectDrag.px[1]);
-		var l = line(c[0], c[1], connectDrag.px[0], connectDrag.px[1], { id: 'connectPreview', 'class': 'edge-line connect-preview' });
+		// v0.8.6: the rubber band previews the routing picked in the gallery, so
+		// what you drag is what gets created.
+		var egp = edgeScreenGeom(connectDrag.route || 'straight', c, [connectDrag.px[0], connectDrag.px[1]]);
+		var l = el('path', { id: 'connectPreview', d: egp.d, 'class': 'edge-line connect-preview', fill: 'none' });
 		var dash = connectDrag.ls === 'dashed' ? '6 4' : connectDrag.ls === 'dashdot' ? '9 3 2 3' : '';
 		if (dash) l.setAttribute('stroke-dasharray', dash);
 		edgeLayer.appendChild(l);
@@ -5050,6 +5327,9 @@
 	// deleting the selection carries them along automatically (renderEdges()
 	// highlights exactly those).
 	function commitMarquee(x0, y0, x1, y1) {
+		// The marquee message owns the bar for this render; syncPanels must not
+		// stomp it with the non-styleable explainer when hits[0] is an icon.
+		styleHintSkipOnce = true;
 		var mx0 = Math.min(x0, x1), mx1 = Math.max(x0, x1);
 		var my0 = Math.min(y0, y1), my1 = Math.max(y0, y1);
 		var hits = [];
@@ -5057,7 +5337,9 @@
 			var b = nodeScreenAABB(model.nodes[i]);
 			if (b[0] >= mx0 && b[2] <= mx1 && b[1] >= my0 && b[3] <= my1) hits.push(model.nodes[i].id);
 		}
-		trace('marquee commit: ' + hits.length + ' node(s) fully inside');
+		// v0.8.6 diagnostics: the select-all "canvas went crazy" report on Linux
+		// KDE needs environment facts next to the selection size in debug.log.
+		trace('marquee commit: ' + hits.length + ' node(s) fully inside; view=' + (window.innerWidth || 0) + 'x' + (window.innerHeight || 0) + '@' + (window.devicePixelRatio || 1));
 		if (!hits.length) {
 			selected = null; selectedMulti = [];
 			stHint.textContent = 'Marquee selection — no element fully inside the band';
@@ -5151,11 +5433,11 @@
 				// without moving (a click), edgeSource stays armed for the
 				// click-click flow. Real clicks jitter a few px, so 'moved'
 				// is only set past a threshold.
-				connectDrag = { from: id, ls: newEdgeStyle, moved: false, px: null, sx: ev.clientX, sy: ev.clientY };
+				connectDrag = { from: id, ls: newEdgeStyle, route: newEdgeRoute, tips: newEdgeTips, moved: false, px: null, sx: ev.clientX, sy: ev.clientY };
 				capturePointer(ev);
 			} else if (edgeSource !== id) {
 				recordStep();
-				model.edges.push(makeEdge(edgeSource, id, newEdgeStyle));
+				model.edges.push(makeEdge(edgeSource, id, newEdgeStyle, newEdgeRoute, newEdgeTips));
 				trace('link created (click): ' + edgeSource + ' -> ' + id);
 				var srcId = edgeSource; // keep the pair for the hint
 				edgeSource = null;
@@ -5387,7 +5669,7 @@
 				trace('connect drop at world(' + Math.round(wx) + ',' + Math.round(wy) + ') target=' + (target ? target.id : 'none'));
 				if (target && target.id !== cd.from) {
 					recordStep();
-					model.edges.push(makeEdge(cd.from, target.id, cd.ls));
+					model.edges.push(makeEdge(cd.from, target.id, cd.ls, cd.route || 'straight', cd.tips || 'none'));
 					// v0.8.1: land in Select mode WITH the new link selected — the
 					// Link tool used to stay armed and existing links looked
 					// unselectable ("I can't select the links once they are added").

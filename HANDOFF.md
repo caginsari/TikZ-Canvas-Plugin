@@ -172,3 +172,21 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     swatch row in both dropdowns. **Fixed en route:** hard-break labels concatenated into
     one word unless aligned — multi-line labels now inject `align=center` (tectonic-verified).
     314 tests green; released as v0.8.5 (23d30f6 + release commit).
+
+16. [x] **v0.8.6 link-options + removal pass** (user report 2026-12-16): Link caret is
+    now a connector gallery — 4 routings (straight / elbow `|-`·`-|` / zigzag numeric
+    bends / curve `.. controls ..`) × 3 arrowhead states = 12 presets + pattern row;
+    edits the selected link or arms new-link defaults; rubber-band preview follows the
+    picked routing; format-row **Routing** dropdown mirrors it. Canvas and export share
+    `tikzGen.edgeRouteBends()` so bends agree; edge parser widened for all four routes
+    (label capture moved to m[3]); makeFigure whitelist keeps `route`; clone deep-copies
+    carry it free. **Library removal**: ✕ per imported section → confirm card →
+    `tikzCanvas:removeLibrary` (router + dialog + undock deps) → svgLibrary.removeLibrary;
+    placed nodes inline-copy `imgSrc` (view lookups + stageImageAssets fallback).
+    **Select-all glitch (B17, Fedora/KDE)**: hardened blind — render() try/catch with
+    `RENDER-ERR:` trace, marquee commit logs view size/dpr; if transparency recurs read
+    those debug.log lines. **B18 fixed**: syncPanels' non-styleable explainer fired every
+    render and stomped fresher hints — gated on selection change + once-only skip for
+    gesture commits. 320 tests green (56 files); tsc clean; routed syntax compile-verified
+    with bundled tectonic + rasterised (elbow/zigzag/curve all draw as designed).
+    Released as v0.8.6.

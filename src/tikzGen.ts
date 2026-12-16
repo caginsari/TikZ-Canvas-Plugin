@@ -40,6 +40,10 @@ export interface CanvasNode {
 	imageId?: string;
 	/** sha256 of the placed artwork — id-miss fallback after library re-imports. */
 	imageHash?: string;
+	/** Inline copy of the artwork src (v0.8.6): written when the library that
+	 *  owned the item was removed, so placed nodes keep rendering/exporting.
+	 *  Only consulted after the id and hash lookups miss. */
+	imgSrc?: string;
 	/** Label font family as a LaTeX family command ('rmfamily'|'sffamily'|'ttfamily'). Absent = document default. */
 	fontFamily?: string;
 	/** Label size as a LaTeX size command ('small'|'large'|'Large'|'huge'). Absent = the element's base size. */
@@ -122,6 +126,14 @@ export interface CanvasEdge {
 	 */
 	lineStyle?: 'solid' | 'dashed' | 'dotted' | 'dashdot';
 	/**
+	 * Routing geometry (v0.8.6): straight (the historical `--` chord) | elbow
+	 * (one right-angle bend, `|-` / `-|`) | zigzag (three axis-aligned segments
+	 * through explicit bend coordinates) | curve (a cubic whose two controls
+	 * coincide, i.e. a quadratic bend). Absent = straight; the canvas preview
+	 * and the export share edgeRouteBends() so they never disagree.
+	 */
+	route?: 'straight' | 'elbow' | 'zigzag' | 'curve';
+	/**
 	 * Arrowheads (v0.8.0): none | end | both — `end` is the `to` node, `both`
 	 * adds the `from` one. Absent = none (the historical link look).
 	 */
@@ -170,6 +182,50 @@ export function edgeLineStyle(e: CanvasEdge): 'solid' | 'dashed' | 'dotted' | 'd
 /** Effective arrowhead mode of an edge (absent = none, historical look). */
 export function edgeArrow(e: CanvasEdge): 'none' | 'end' | 'both' {
 	return e.arrow === 'end' || e.arrow === 'both' ? e.arrow : 'none';
+}
+
+/**
+ * Routing geometry of an edge in WORLD cm (y up), shared by the export and the
+ * canvas preview so a routed link looks identical on both sides.
+ *
+ * - `elbow`: one right-angle bend. Horizontal-first when the chord is wider
+ *   than tall (bend under the target), vertical-first otherwise.
+ * - `zigzag`: three axis-aligned segments through two explicit bends —
+ *   H-V-H when horizontal-dominant, V-H-V otherwise.
+ * - `curve`: a single control point offset perpendicular to the chord by a
+ *   quarter of its length; the export emits it as a cubic with coincident
+ *   controls (a quadratic bend), which is exactly what the canvas draws.
+ *
+ * Straight edges need no geometry — callers keep the plain `(a) -- (b)` path.
+ */
+export function edgeRouteBends(
+	route: 'straight' | 'elbow' | 'zigzag' | 'curve',
+	ax: number, ay: number, bx: number, by: number,
+): { op: '--' | '-|' | '|-'; bends: Array<[number, number]>; ctrl: [number, number] | null } {
+	const dx = bx - ax;
+	const dy = by - ay;
+	const horizFirst = Math.abs(dx) >= Math.abs(dy);
+	if (route === 'elbow') {
+		return { op: horizFirst ? '-|' : '|-', bends: [[horizFirst ? bx : ax, horizFirst ? ay : by]], ctrl: null };
+	}
+	if (route === 'zigzag') {
+		const mx = (ax + bx) / 2;
+		const my = (ay + by) / 2;
+		return {
+			op: '--',
+			bends: horizFirst ? [[mx, ay], [mx, by]] : [[ax, my], [bx, my]],
+			ctrl: null,
+		};
+	}
+	// curve: perpendicular offset of a quarter chord length (quadratic bend).
+	const len = Math.sqrt(dx * dx + dy * dy) || 1;
+	const px = -dy / len;
+	const py = dx / len;
+	return {
+		op: '--',
+		bends: [],
+		ctrl: [(ax + bx) / 2 + px * len * 0.25, (ay + by) / 2 + py * len * 0.25],
+	};
 }
 
 // ---- Graphic Styles (v0.8.4) ---------------------------------------------
@@ -1225,7 +1281,26 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 		const labelPart = edge.label
 			? ` node[midway, above, font=\\scriptsize] {${escapeLatex(edge.label)}}`
 			: '';
-		lines.push(`  \\draw[${style}] (${edge.from}) -- (${edge.to})${labelPart};`);
+		// Routing (v0.8.6): elbow / zigzag / curve replace the plain chord. The
+		// geometry comes from edgeRouteBends() — the same helper the canvas
+		// preview uses — and node centres are read off the live model, so a link
+		// bends exactly where the user saw it bend.
+		let pathPart = `(${edge.from}) -- (${edge.to})`;
+		if (edge.route && edge.route !== 'straight') {
+			const na = model.nodes.find((n) => n.id === edge.from);
+			const nb = model.nodes.find((n) => n.id === edge.to);
+			if (na && nb) {
+				const g = edgeRouteBends(edge.route, na.x, na.y, nb.x, nb.y);
+				if (edge.route === 'elbow') {
+					pathPart = `(${edge.from}) ${g.op} (${edge.to})`;
+				} else if (edge.route === 'zigzag') {
+					pathPart = `(${edge.from}) -- (${round2(g.bends[0][0])},${round2(g.bends[0][1])}) -- (${round2(g.bends[1][0])},${round2(g.bends[1][1])}) -- (${edge.to})`;
+				} else if (g.ctrl) {
+					pathPart = `(${edge.from}) .. controls (${round2(g.ctrl[0])},${round2(g.ctrl[1])}) and (${round2(g.ctrl[0])},${round2(g.ctrl[1])}) .. (${edge.to})`;
+				}
+			}
+		}
+		lines.push(`  \\draw[${style}] ${pathPart}${labelPart};`);
 	}
 
 	lines.push(`  ${CANVAS_MODEL_PREFIX}${JSON.stringify(model)}`);
@@ -1777,16 +1852,28 @@ export function parseCanvasSource(source: string): CanvasModel | null {
 	// only bare [link]/[link, dashed] and SILENTLY DROPPED every styled edge on
 	// a source commit (Ctrl+Enter or even blur). The option list is recovered
 	// back into lineStyle/arrow/color/width below.
-	const edgeRe = new RegExp(`\\\\draw\\[(link[\\s\\S]*?)\\]\\s*\\(([\\w-]+)\\)\\s*--\\s*\\(([\\w-]+)\\)(?:\\s*node\\[[^\\]]*\\]\\s*\\{${BRACED}\\})?\\s*;`, 'g');
+	// v0.8.6: routed links changed the path shape (elbow `|-`, zigzag numeric
+	// bends, curve `.. controls ..`), so the WHOLE path after the option list is
+	// captured and decomposed below instead of assuming `(from) -- (to)`.
+	const edgeRe = new RegExp(`\\\\draw\\[(link[\\s\\S]*?)\\]\\s*(\\([\\w-]+\\)[\\s\\S]*?)(?:\\s*node\\[[^\\]]*\\]\\s*\\{${BRACED}\\})?\\s*;`, 'g');
 	while ((m = edgeRe.exec(source))) {
 		// v0.8.4: the option list can now contain arrows.meta tip pairs with
 		// bracketed length options, so the capture is lazy up to the
 		// `] (from) -- (to)` anchor instead of a bracket-free character class.
 		const opts = (m[1] || '').replace(/^link/, '');
+		const pathPart = m[2] || '';
+		const coords = (pathPart.match(/\(([^)]*)\)/g) || []).map((s) => s.slice(1, -1).trim());
+		if (coords.length < 2) continue; // defensive: never emit a half edge
+		const NUMC = /^-?[\d.]+,\s*-?[\d.]+$/;
+		let route: 'straight' | 'elbow' | 'zigzag' | 'curve' = 'straight';
+		if (/controls/.test(pathPart)) route = 'curve';
+		else if (pathPart.replace(/--/g, '').indexOf('|') !== -1) route = 'elbow';
+		else if (coords.length >= 3 && coords.slice(1, -1).some((c) => NUMC.test(c))) route = 'zigzag';
 		// Legacy normalization kept: every parsed edge carries `dashed` + `label`
 		// (consumers/tests expect the keys; absent lineStyle/arrow/color/width
 		// stay absent = defaults).
-		const edge: CanvasEdge = { from: m[2], to: m[3], dashed: false, label: '' };
+		const edge: CanvasEdge = { from: coords[0], to: coords[coords.length - 1], dashed: false, label: '' };
+		if (route !== 'straight') edge.route = route;
 		// Dash-dot/dotted need `lineStyle` (the legacy flag can't express it);
 		// plain dashed stays `{dashed:true}` exactly as before — edgeLineStyle()
 		// derives the pattern from the fallback, so round-trips stay identical.
@@ -1814,7 +1901,9 @@ export function parseCanvasSource(source: string): CanvasModel | null {
 		if (joinM) edge.lineJoin = joinM[1] as 'miter' | 'round';
 		const opM = /,\s*draw opacity=([\d.]+)/.exec(opts);
 		if (opM) edge.opacity = Math.round((1 - parseFloat(opM[1])) * 100);
-		if (m[4]) edge.label = unescapeLatex(m[4]);
+		// v0.8.6: the path capture took over group 2, so the label BRACED moved
+		// from m[4] to m[3].
+		if (m[3]) edge.label = unescapeLatex(m[3]);
 		edges.push(edge);
 	}
 

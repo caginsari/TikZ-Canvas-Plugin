@@ -427,7 +427,25 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .tbtn-caret.open { background:var(--btn-hover, rgba(255,255,255,.08)); }
 /* The pattern popup under the caret — fixed-positioned (viewport coords),
    same visual language as the right-click menu. */
-#linkStylePop { position:fixed; z-index:70; background:var(--btn-bg); border:1px solid var(--btn-border); border-radius:6px; padding:4px; display:flex; flex-direction:column; gap:2px; min-width:130px; box-shadow:0 6px 18px rgba(0,0,0,.5); }
+#linkStylePop { position:fixed; z-index:70; background:var(--btn-bg); border:1px solid var(--btn-border); border-radius:6px; padding:4px; display:flex; flex-direction:column; gap:2px; min-width:130px; max-width:230px; box-shadow:0 6px 18px rgba(0,0,0,.5); }
+/* v0.8.6 gallery: pattern chips over a 4×3 routing × arrowhead icon grid. */
+.ls-pat-row { display:flex; gap:2px; flex-wrap:wrap; padding:2px 2px 5px; border-bottom:1px solid var(--border-soft); margin-bottom:4px; }
+.ls-pat-row .ls-chip.on { background:var(--hover); color:#fff; }
+.ls-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:2px; }
+.ls-preset { display:flex; align-items:center; justify-content:center; padding:4px 6px; border:none; background:transparent; color:var(--text); border-radius:5px; cursor:pointer; }
+.ls-preset:hover { background:var(--hover); }
+.ls-preset.on { background:#2d4a63; outline:1px solid var(--accent); }
+/* Library removal (v0.8.6): ✕ beside the ✎, and its confirm card. */
+.lib-remove:hover { color:#ff8f85 !important; background:var(--hover); }
+#libConfirm { position:fixed; inset:0; z-index:90; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; }
+.tkz-confirm-card { width:min(380px, 90vw); background:var(--btn-bg); border:1px solid var(--btn-border); border-radius:8px; padding:14px 16px; box-shadow:0 10px 30px rgba(0,0,0,.5); }
+.tkz-confirm-title { font-size:13px; font-weight:600; margin-bottom:6px; color:var(--text); }
+.tkz-confirm-body { font-size:12px; color:var(--muted); line-height:1.5; margin-bottom:12px; }
+.tkz-confirm-row { display:flex; justify-content:flex-end; gap:8px; }
+.tkz-confirm-row .mini-btn { border:1px solid var(--btn-border); background:var(--btn-bg); color:var(--btn-text); border-radius:6px; padding:5px 10px; cursor:pointer; font-size:11.5px; }
+.tkz-confirm-row .mini-btn:hover { background:#343943; }
+.tkz-confirm-row .mini-btn.danger { background:#7a2e2a; border-color:#93403b; color:#ffd7d4; }
+.tkz-confirm-row .mini-btn.danger:hover { background:#8d3531; }
 #linkStylePop[hidden] { display:none; }
 #linkStylePop .ctx-item.on { color:var(--accent); }
 .ctx-item { background:none; border:none; color:var(--text); font:inherit; text-align:left; padding:5px 9px; border-radius:4px; cursor:pointer; }
@@ -607,6 +625,7 @@ export function buildHtml(initJson: string, previews: Record<string, string | nu
     <span class="dd" title="Stroke width of the selected shape"><select id="strokeWidthDd" style="max-width:70px"><option value="">Default</option><option value="1">1 pt</option><option value="2">2 pt</option><option value="3">3 pt</option><option value="4">4 pt</option></select></span>
     <span class="dd" title="Stroke pattern of the selected link — solid, dashed, dotted or dash-dot (exports as TikZ dashed / dotted / dash dot)"><select id="edgeStyleDd" style="max-width:104px" disabled><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option><option value="dashdot">Dash-dot</option></select></span>
     <span class="dd" title="Arrowheads of the selected link — none, one at the target end, or both ends (exports as TikZ -> / <->)"><select id="edgeArrowDd" style="max-width:96px" disabled><option value="none">No arrows</option><option value="end">Arrow →</option><option value="both">↔ Both ends</option></select></span>
+    <span class="dd" title="Routing of the selected link — straight chord, right-angle elbow, three-segment zigzag or a curved bend (same four as the Link caret gallery)"><select id="edgeRouteDd" style="max-width:104px" disabled><option value="straight">Straight</option><option value="elbow">Elbow</option><option value="zigzag">Zigzag</option><option value="curve">Curve</option></select></span>
     <span class="sep"></span>
     <button id="alignLeftBtn" class="tbtn icon-only" title="Align the selected element to the left edge of the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3v10M5 4h9M5 8h6M5 12h8"/></svg></button>
     <button id="alignCenterHBtn" class="tbtn icon-only" title="Center the selected element horizontally on the visible canvas"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3v10M2 4h12M4 8h8M3 12h10"/></svg></button>
@@ -1012,13 +1031,14 @@ export async function openTikzCanvas(
 	renameLibrary?: RenameLibrary,
 	readCachedPreviews?: () => Promise<Record<string, string | null>>,
 	addImageItem?: (name: string, src: string) => Promise<any>,
+	removeLibrary?: (id: string) => Promise<any>,
 ): Promise<CanvasEdits | null> {
 	if (canvasBusy) {
 		throw new CompileError('TikZ Canvas: already opening — wait for the dialog to close and try again.');
 	}
 	canvasBusy = true;
 	try {
-		return await openTikzCanvasInner(renderPreview, exportFigure, libraries, importSvgs, renameLibrary, readCachedPreviews, addImageItem);
+		return await openTikzCanvasInner(renderPreview, exportFigure, libraries, importSvgs, renameLibrary, readCachedPreviews, addImageItem, removeLibrary);
 	} finally {
 		canvasBusy = false;
 	}
@@ -1032,6 +1052,7 @@ async function openTikzCanvasInner(
 	renameLibrary?: RenameLibrary,
 	readCachedPreviews?: () => Promise<Record<string, string | null>>,
 	addImageItem?: (name: string, src: string) => Promise<any>,
+	removeLibrary?: (id: string) => Promise<any>,
 ): Promise<CanvasEdits | null> {
 	const { doc, cursor, blocks } = await getEditorStateForCanvas();
 
@@ -1096,6 +1117,7 @@ async function openTikzCanvasInner(
 				importSvgs,
 				renameLibrary,
 				addImageItem,
+				removeLibrary,
 				getPreview: getPreviewDep,
 				setDialogButtons: async (mode) => {
 					// The native bar is empty while the user edits; the close
@@ -1104,7 +1126,7 @@ async function openTikzCanvasInner(
 					// through a submit-id button in this list.
 					await joplin.views.dialogs.setButtons(handle, mode === 'hide' ? [] : [{ id: 'submit', title: ' ' }]);
 				},
-				onUndock: (stateB64, tab) => undockFromDialog(stateB64, tab, figures, libraries, previews, exportFigure, importSvgs, renameLibrary, renderPreview, addImageItem),
+				onUndock: (stateB64, tab) => undockFromDialog(stateB64, tab, figures, libraries, previews, exportFigure, importSvgs, renameLibrary, renderPreview, addImageItem, removeLibrary),
 				log: (m) => debugLog(`[view] ${m}`),
 			}),
 		);
@@ -1288,6 +1310,7 @@ async function undockFromDialog(
 	renameLibrary?: RenameLibrary,
 	renderPreview?: (item: LibraryItem) => Promise<string | null>,
 	addImageItem?: (name: string, src: string) => Promise<any>,
+	removeLibrary?: (id: string) => Promise<any>,
 ): Promise<{ ok: boolean; error?: string }> {
 	if (!canUndock()) {
 		const why = discoveryReason() || 'unknown';
@@ -1328,6 +1351,7 @@ async function undockFromDialog(
 		importSvgs,
 		renameLibrary,
 		addImageItem,
+		removeLibrary,
 		// §4.2: the undocked window streams its own previews over the bridge
 		// (the shim exposes the same webviewApi.postMessage channel).
 		getPreview: async (id: string) => {

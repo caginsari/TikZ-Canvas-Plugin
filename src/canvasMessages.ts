@@ -20,6 +20,8 @@ export interface CanvasMessageDeps {
 	addImageItem?: (name: string, src: string) => Promise<any>;
 	importSvgs?: (mode: 'file' | 'folder', libraryName: string | null) => Promise<any>;
 	renameLibrary?: (id: string, name: string) => Promise<any>;
+	/** v0.8.6: delete one imported library from the persisted store. */
+	removeLibrary?: (id: string) => Promise<any>;
 	/** Compiles (or cache-reads) one built-in library preview SVG — streamed to
 	 *  the view after first paint so a cold cache never blocks the dialog (§4.2). */
 	getPreview?: (id: string) => Promise<string | null>;
@@ -93,6 +95,15 @@ export async function routeCanvasMessage(message: any, deps: CanvasMessageDeps):
 			if (typeof deps.renameLibrary !== 'function') return { ok: false, error: 'library rename is unavailable' };
 			try {
 				return await deps.renameLibrary(String(message.id || ''), String(message.name || ''));
+			} catch (err) {
+				return { ok: false, error: (err as Error).message };
+			}
+		}
+
+		case 'tikzCanvas:removeLibrary': {
+			if (typeof deps.removeLibrary !== 'function') return { ok: false, error: 'library removal is unavailable' };
+			try {
+				return await deps.removeLibrary(String(message.id || ''));
 			} catch (err) {
 				return { ok: false, error: (err as Error).message };
 			}

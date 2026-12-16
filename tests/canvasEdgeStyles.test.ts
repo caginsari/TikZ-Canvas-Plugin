@@ -2,7 +2,7 @@
 // → TikZ export) and the Link-tool style dropdown that replaces the old
 // separate eBGP / solid-link buttons.
 import { describe, it, expect } from 'vitest';
-import { bootView, registry, fire, exportedModel, toolbarBtns, svgEl } from './canvasHarness';
+import { bootView, docKeyDown, registry, fire, exportedModel, toolbarBtns, svgEl } from './canvasHarness';
 import { generateTikz, edgeLineStyle, edgeArrow } from '../src/tikzGen';
 
 type El = any;
@@ -124,15 +124,25 @@ describe('edge line styles + arrowheads (v0.8.0)', () => {
 		expect(registry['linkStyleSel']).toBeFalsy();    // the stray separate <select> is gone (v0.8.1)
 		const caret = registry['linkStyleBtn'] as El;
 		expect(caret).toBeTruthy();
+		// v0.8.6: the gallery edits a SELECTED link or arms new-link defaults —
+		// drop any leftover selection from earlier phases so this phase tests
+		// the arming path.
+		docKeyDown({ key: 'Escape' });
 		// The caret rides right after the Link button — one attached control.
 		fire(caret, 'click', {});
 		await flush();
 		const pop = registry['linkStylePop'] as El;
 		expect(pop).toBeTruthy();
 		expect(pop.hidden).toBe(false);
-		expect(pop.children.map((c: El) => c.textContent)).toEqual(['Solid', 'Dashed', 'Dotted', 'Dash-dot']);
+		// v0.8.6 gallery: a pattern chip row over a 4×3 routing × arrowhead grid.
+		const patRow = pop.children[0] as El;
+		const grid = pop.children[1] as El;
+		expect(patRow.className).toContain('ls-pat-row');
+		expect(patRow.children.map((c: El) => c.textContent)).toEqual(['Solid', 'Dashed', 'Dotted', 'Dash-dot']);
+		expect(grid.className).toContain('ls-grid');
+		expect(grid.children.length).toBe(12); // 4 routes × 3 arrowhead states
 		// Picking Dash-dot closes the popup and arms it for new links.
-		const dd = pop.children.find((c: El) => c.textContent === 'Dash-dot');
+		const dd = patRow.children.find((c: El) => c.textContent === 'Dash-dot') as El;
 		fire(dd, 'click', {});
 		await flush();
 		expect(pop.hidden).toBe(true);

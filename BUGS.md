@@ -109,3 +109,18 @@ with a conditional library header; everything round-trips through the Source pan
 (edge regex widened for bracketed tip options, node style recovery extended, STYLE_KEYS
 grown so snippet edits apply/clear the new fields). makeFigure's reopen whitelist keeps
 the new edge/node fields. 307 tests green (54 files); tsc clean.
+
+## Session — 2026-12-16 (user report: link options + select-all glitch + library removal)
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B17 | H | canvasView render / Linux dialog | User report (Fedora 44 KDE Plasma, plugin ≥0.8.5): after marquee-selecting every node "the canvas started to go crazy" and Joplin's note content became visible behind the canvas — never reproduced on Windows 0.8.4 or in any harness here. Two code-level contributors were found and fixed blind: (1) a throwing `render()` left the DOM half-painted with no trace, so one bad element could freeze/blank the editor; (2) see B18. The remaining transparency is likely an Electron/KDE compositing artefact around the dialog webview, which no renderer-side code can fix — diagnostics now land in debug.log (`marquee commit: … view=WxH@dpr`, `RENDER-ERR: …`) so a recurrence is actionable from the user's machine. | Hardened + instrumented; awaiting user retest on Fedora |
+| B18 | L | canvasView syncPanels | The "imported icons keep their artwork colours" explainer re-fired on EVERY render whenever the primary selection was an image node — it stomped fresher status messages (marquee commit, gallery feedback) off the bar within one frame. | Fixed — the explainer fires only on selection change (`lastStyledHintId`), and gesture commits (marquee) get a once-only skip (`styleHintSkipOnce`). Regression pins both in canvasLinkRoutes.test.ts. |
+
+**v0.8.6 feature work shipped alongside:** routed links (straight / elbow / zigzag /
+curve × none/end/both arrowheads = the 12-preset gallery on the Link caret, plus a
+format-row routing dropdown and live rubber-band preview), library removal (✕ per
+imported section with confirm card; placed nodes inline-copy their artwork via
+`imgSrc` so nothing blanks), and the tolerant edge-path parser that round-trips all
+four routes. 320 tests green (56 files); tsc clean; elbow/zigzag/curve syntax
+compile-verified with the bundled tectonic + rasterised.

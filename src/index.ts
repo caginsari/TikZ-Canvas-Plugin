@@ -20,7 +20,7 @@ import { CompilerService, RenderSettings, RenderResult, CompileError, sweepStale
 import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRender, hashBlockContent, TikzEdit } from './tikzBlocks';
 import { openTikzCanvas, produceEditsForUndock, FigureExportResult } from './canvasDialog';
 import { initUndock } from './undock';
-import { loadSvgsLibrary, importSvgs, renameLibrary, appendImageItem, SvgsLibrary } from './svgLibrary';
+import { loadSvgsLibrary, importSvgs, renameLibrary, removeLibrary, appendImageItem, SvgsLibrary } from './svgLibrary';
 import { LibraryItem, CanvasModel, CANVAS_LIBRARY, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, downgradeImageNode, upgradeImageNode, cropSvgViewBox, inlineSvgCss, stripSvgCss } from './tikzGen';
 import { convertPdfToPng, svgToPng, toolBin } from './SvgConverter';
 import * as path from 'path';
@@ -596,6 +596,9 @@ async function stageImageAssets(
 		for (const n of imageNodes) {
 			let src = srcById.get(n.imageId ?? '');
 			if (!src && n.imageHash) src = hashById.get(n.imageHash); // id-miss → hash fallback
+			// v0.8.6: library removed from the sidebar — the view inlined the src
+			// into the node, so placed artwork keeps exporting.
+			if (!src && n.imgSrc) src = n.imgSrc;
 			if (!src) {
 				debugLog(`stageImageAssets(${n.id}): no library item for imageId=${n.imageId ?? '(none)'}`);
 				unresolved.add(n.id);
@@ -709,11 +712,20 @@ async function handleRenameLibrary(id: string, name: string) {
 	return { ok: true, libraries };
 }
 
+/** Remove handler (v0.8.6): deletes one imported library and returns the fresh list. */
+async function handleRemoveLibrary(id: string) {
+	const dataDir = await joplin.plugins.dataDir();
+	const result = await removeLibrary(dataDir, id);
+	if (!result.ok) return { ok: false, error: result.error || 'remove failed' };
+	const libraries = (await loadSvgsLibrary(dataDir)).libraries;
+	return { ok: true, libraries, removed: result.removed ? { id: result.removed.id, name: result.removed.name, items: result.removed.items.length } : null };
+}
+
 async function openCanvasCommand() {
 	try {
 		const dataDir = await joplin.plugins.dataDir();
 		const libraries = (await loadSvgsLibrary(dataDir)).libraries;
-		const edits = await openTikzCanvas(renderLibraryPreview, exportFigure, libraries, handleImportSvgs, handleRenameLibrary, readCachedLibraryPreviews, handleAddImageItem);
+		const edits = await openTikzCanvas(renderLibraryPreview, exportFigure, libraries, handleImportSvgs, handleRenameLibrary, readCachedLibraryPreviews, handleAddImageItem, handleRemoveLibrary);
 		if (edits === null) return; // user cancelled — stay silent
 		debugLog(`openCanvasCommand: canvas returned ${edits.length} edit(s)`);
 		if (edits.length > 0) {

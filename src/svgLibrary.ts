@@ -222,6 +222,26 @@ export async function renameLibrary(
 	return { ok: true, library };
 }
 
+/**
+ * Remove a library and every item it owns (v0.8.6, user request: "after adding
+ * the svg library there is no way to remove the library"). The reserved
+ * 'Inserted images' bucket is removable too — the view inlines the src of any
+ * still-placed node into the model before asking for this, so those nodes keep
+ * rendering and exporting from their own copy.
+ */
+export async function removeLibrary(
+	dataDir: string,
+	id: string,
+): Promise<{ ok: boolean; error?: string; removed?: ImportedLibrary }> {
+	const lib = await loadSvgsLibrary(dataDir);
+	const idx = lib.libraries.findIndex((l) => l.id === id);
+	if (idx === -1) return { ok: false, error: 'library not found' };
+	const removed = lib.libraries[idx];
+	lib.libraries.splice(idx, 1);
+	await saveSvgsLibrary(dataDir, lib);
+	return { ok: true, removed };
+}
+
 /** Find an imported item by its id (across all libraries). */
 /** Look an item up by content hash across all libraries (id-miss fallback). */
 export function findItemByHash(libs: SvgsLibrary, hash: string): ImportedItem | null {
