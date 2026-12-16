@@ -163,3 +163,12 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     (regression test drives press-then-click). The Link split-caret came out shorter than the
     button face (padding-only height); main face + caret now share one `.split-btn` flex box
     with align-items:stretch, so heights match exactly (structure test added).
+
+15. [x] **Editing-freedom pass** (user report 2026-12-16: "I don't have that much freedom
+    in editing even with the things that I can select"): Label textarea per element; Fill
+    section (swatch + Default) for shapes/text/icons; dash patterns for shape frames;
+    Corner radius (mm) → `rounded corners=` for rect/text; B+I independent
+    (`'bolditalic'`); font tiers Normal/Larger+/Huge+; custom hex text colour via a
+    swatch row in both dropdowns. **Fixed en route:** hard-break labels concatenated into
+    one word unless aligned — multi-line labels now inject `align=center` (tectonic-verified).
+    314 tests green; released as v0.8.5 (23d30f6 + release commit).
