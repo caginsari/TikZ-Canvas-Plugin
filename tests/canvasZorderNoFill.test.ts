@@ -59,6 +59,7 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 		expect(model().nodes[0].fillColor).toBe('none'); // init carries it
 		expect(bodyOf('rc').style.fill).toBe('transparent'); // clickable, not none
 		fire(nodeEl('rc'), 'pointerdown', {});
+		fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
 		await flush();
 		const def = registry['inspFillDefault'] as El;
 		expect(def, 'Fill section Default button').toBeTruthy();
@@ -75,6 +76,7 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 		// --- z-order: front pins last, attached link travels ------------------
 		expect(order()).toBe('rc,n1,n2,n3');
 		fire(nodeEl('n1'), 'pointerdown', {});
+		fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
 		await flush();
 		ctx('Bring to front');
 		await flush();
@@ -83,6 +85,7 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 
 		// --- back pins first ---------------------------------------------------
 		fire(nodeEl('n1'), 'pointerdown', {});
+		fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
 		await flush();
 		ctx('Send to back');
 		await flush();
@@ -91,6 +94,7 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 
 		// --- forward swaps one slot --------------------------------------------
 		fire(nodeEl('n1'), 'pointerdown', {});
+		fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
 		await flush();
 		ctx('Bring forward');
 		await flush();
@@ -100,6 +104,7 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 		// --- a no-op at the edge pushes NO undo snapshot (B22) -----------------
 		// n3 is last: "Bring forward" cannot move it.
 		fire(nodeEl('n3'), 'pointerdown', {});
+		fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
 		await flush();
 		const before = order();
 		fire(registry['canvas'], 'contextmenu', { clientX: 400, clientY: 300 });
@@ -112,6 +117,7 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 		expect(order()).toBe(before); // nothing moved…
 		// …so the next Ctrl+Z must undo a REAL move, not be swallowed: make one.
 		fire(nodeEl('n2'), 'pointerdown', {});
+		fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
 		await flush();
 		ctx('Bring to front');
 		await flush();

@@ -102,7 +102,12 @@ describe('inspector v2 style controls (phase 8a)', () => {
 		// --- op 9: source commit (no changes) — parseCanvasSource must recover
 		// the style fields from the generated snippets -------------------------
 		fire(registry['srcEditBtn'], 'click', {});
-		fire(registry['sourceEdit']!, 'keydown', { key: 'Enter', ctrlKey: true });
+		// v0.8.10: an UNTOUCHED source commit is a deliberate no-op (the Esc-rescales-
+		// icons fix) — make this commit real so the round-trip still exercises the
+		// parser and pushes its undo step like the chain below expects.
+		const ta9 = registry['sourceEdit']!;
+		ta9.value = String(ta9.value).replace('RECT1', 'RECT2');
+		fire(ta9, 'keydown', { key: 'Enter', ctrlKey: true });
 		expect(state().nodes[0]).toMatchObject({
 			id: 'n0', type: 'circle', label: 'RECT1',
 			innerSep: 3, minW: 24, minH: 16, align: 'left', fontWeight: 'bold', textColor: 'red',
