@@ -84,6 +84,15 @@ function makeEl(tag: string): El {
 		},
 	});
 	el.addEventListener = (t: string, f: (...a: any[]) => void) => { (el.listeners[t] = el.listeners[t] || []).push(f); };
+	// Real DOM parity (v0.8.10 endSourceEdit): the view detaches its own blur
+	// handler before removing the source editor — without removeEventListener on
+	// the fake El, every source-commit test died inside endSourceEdit.
+	el.removeEventListener = (t: string, f: (...a: any[]) => void) => {
+		const list = el.listeners[t];
+		if (!list) return;
+		const i = list.indexOf(f);
+		if (i !== -1) list.splice(i, 1);
+	};
 	el.contains = (c: El) => { let n: El | null = c; while (n) { if (n === el) return true; n = n.parent; } return false; };
 	el.querySelector = (sel: string) => findInTree(el, sel);
 	// Simple class-selector walker (".foo, .bar") — enough for the library
