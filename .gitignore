@@ -8,3 +8,6 @@ src/bin/
 .npm-cache/
 probe/
 probe*.js
+
+# generated boot-smoke bundle (esbuild tests/canvasHarness.ts)
+smoke-harness.cjs

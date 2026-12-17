@@ -238,3 +238,23 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     tests/canvasHarness.ts with 'vitest' aliased to a no-op stub, boots the REAL view,
     fake webviewApi captures traces): script-eval-start fires first, getInit round-trips,
     first-render-done dt=4ms, exportedModel reads back. Released as v0.8.8.
+
+19. [x] **v0.8.9 startup fix — attributed and removed** (user debug.log 2026-12-17,
+    v0.8.8 session): the iframe half is FAST (dialogs.open → script-eval-start = 102 ms,
+    pre-warm works). The waits were plugin-side: (a) getInit round-trip 3.6 s (earlier
+    sessions: 6.4/10.4 s) because initJson embedded every imported item's base64 `src`
+    (8250 KB with the user's photo inserts); (b) setDialogButtons(hide) took 8.1 s,
+    landing behind a 22-message per-id preview storm requested right after boot. Fixes:
+    init/getInit/undock-init now ship `libraryMeta()` metadata only; new batched router
+    messages `tikzCanvas:getLibraryImages` (view pulls bytes on demand: figure-used ids
+    first, palette thumbnails in chunks of 24 at +1.5 s; nodes repaint via a `viewRepaint`
+    hook because render() lives inside start()) and `tikzCanvas:getPreviews` (one hop,
+    per-id fallback); native bar hidden at the view's FIRST statement (earlyHide IIFE —
+    postPluginMessage is nested-scope, not hoisted to IIFE top; Escape still cancels if
+    boot dies). Scope traps hit and fixed: resolveSrc/requestLibImages/refreshLibImageCards
+    must stay at IIFE TOP level (bootStart calls them) while render/svgDataUri/importedLibraries
+    are INSIDE start() — hence the viewRepaint hook + duplicated data-URI formula.
+    Verification: tsc --noEmit clean; node --check; esbuild harness smoke-boot.cjs extended
+    (hide-before-getInit ordering, getLibraryImages batch for a metadata-only init item,
+    'lib-images … cached' trace) — SMOKE PASS. vitest still host-broken → CI gate.
+    Released v0.8.9 (tag pushed). Next: user re-test; if still slow the log names the stage.

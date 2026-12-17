@@ -35,6 +35,38 @@ export interface SvgsLibrary {
 	libraries: ImportedLibrary[];
 }
 
+/** v0.8.9: metadata-only projection of an item — no `src` bytes. */
+export interface ImportedItemMeta {
+	id: string;
+	label: string;
+	hash?: string;
+}
+
+/** v0.8.9: metadata-only projection of a library (items keep id/label/hash). */
+export interface ImportedLibraryMeta {
+	id: string;
+	name: string;
+	items: ImportedItemMeta[];
+}
+
+/**
+ * v0.8.9 startup fix: the dialog init payload used to embed every imported
+ * item's `src` (base64 SVG/raster) — a user library with a few photos made
+ * initJson multi-megabyte and every open paid for serialise+IPC+parse before
+ * first paint (user log: 3.6–10.4 s between view script-eval and getInit OK).
+ * Init now carries metadata only; the view fetches bytes on demand through
+ * `tikzCanvas:getLibraryImages` (figure-used images first, palette thumbnails
+ * in background chunks), so nothing on the critical path waits for megabytes.
+ */
+export function libraryMeta(libs: SvgsLibrary['libraries'] | undefined): ImportedLibraryMeta[] {
+	if (!Array.isArray(libs)) return [];
+	return libs.map((l) => ({
+		id: l.id,
+		name: l.name,
+		items: (Array.isArray(l.items) ? l.items : []).map((it) => ({ id: it.id, label: it.label, hash: it.hash })),
+	}));
+}
+
 /** The bucket used when a file is imported without a library name. */
 export const UNGROUPED_LIBRARY_NAME = 'Ungrouped';
 /** v0.8.0: Insert ▸ Add image / clipboard paste land here (rasters wrapped in SVG). */

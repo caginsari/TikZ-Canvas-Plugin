@@ -25,6 +25,13 @@ export interface CanvasMessageDeps {
 	/** Compiles (or cache-reads) one built-in library preview SVG — streamed to
 	 *  the view after first paint so a cold cache never blocks the dialog (§4.2). */
 	getPreview?: (id: string) => Promise<string | null>;
+	/** v0.8.9: lazy library item bytes — init payloads carry metadata only, so
+	 *  the view pulls `src` on demand in batches (figure images first). */
+	getLibraryImages?: (ids: string[]) => Promise<Record<string, string>>;
+	/** v0.8.9: batched built-in previews — one IPC hop for N ids instead of N
+	 *  round-trips competing with boot messages (the hide-bar call used to land
+	 *  behind a 22-message preview storm in the user's log). */
+	getPreviewsBatch?: (ids: string[]) => Promise<Record<string, string | null>>;
 	/** Dialog transport only: show/hide the native button bar. Absent when undocked. */
 	setDialogButtons?: (mode: 'hide' | 'restore') => Promise<void>;
 	/** Dialog transport only: the user asked to move the canvas into a new OS window. */
@@ -114,6 +121,31 @@ export async function routeCanvasMessage(message: any, deps: CanvasMessageDeps):
 			try {
 				const id = String(message.id || '');
 				return { ok: true, id, svg: (await deps.getPreview(id)) ?? null };
+			} catch (err) {
+				return { ok: false, error: (err as Error).message };
+			}
+		}
+
+		case 'tikzCanvas:getLibraryImages': {
+			// v0.8.9: lazy item bytes for the metadata-only init payload.
+			if (typeof deps.getLibraryImages !== 'function') return { ok: false, error: 'library image fetch unavailable' };
+			try {
+				const ids = Array.isArray(message.ids) ? message.ids.map(String) : [];
+				return { ok: true, images: await deps.getLibraryImages(ids) };
+			} catch (err) {
+				return { ok: false, error: (err as Error).message };
+			}
+		}
+
+		case 'tikzCanvas:getPreviews': {
+			// v0.8.9: one hop for all missing built-in previews.
+			if (typeof deps.getPreviewsBatch !== 'function' && typeof deps.getPreview !== 'function') return { ok: false, error: 'preview unavailable' };
+			try {
+				const ids = Array.isArray(message.ids) ? message.ids.map(String) : [];
+				if (typeof deps.getPreviewsBatch === 'function') return { ok: true, previews: await deps.getPreviewsBatch(ids) };
+				const out: Record<string, string | null> = {};
+				for (const id of ids) out[id] = (await deps.getPreview?.(id)) ?? null;
+				return { ok: true, previews: out };
 			} catch (err) {
 				return { ok: false, error: (err as Error).message };
 			}

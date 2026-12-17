@@ -13,6 +13,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { generateTikz, parseCanvasModel, CANVAS_LIBRARY, LibraryItem, CanvasModel } from './tikzGen';
 import type { SvgsLibrary } from './svgLibrary';
+import { libraryMeta, loadSvgsLibrary } from './svgLibrary';
 import { CompileError } from './CompilerService';
 import { routeCanvasMessage } from './canvasMessages';
 import { openUndockedCanvas, canUndock, discoveryReason } from './undock';
@@ -1109,6 +1110,25 @@ async function openTikzCanvasInner(
 		return await renderPreview(item);
 	};
 
+	// v0.8.9 startup fix: lazy library bytes. Init carries metadata only (see
+	// libraryMeta), so the view fetches item srcs on demand — figure-used images
+	// first, palette thumbnails in background chunks. One disk read per batch.
+	const getLibraryImagesDep = async (ids: string[]): Promise<Record<string, string>> => {
+		const out: Record<string, string> = {};
+		if (!Array.isArray(ids) || ids.length === 0) return out;
+		const want = new Set(ids.map(String));
+		const lib = await loadSvgsLibrary(await joplin.plugins.dataDir());
+		for (const l of lib.libraries) for (const it of l.items) if (want.has(it.id)) out[it.id] = it.src;
+		return out;
+	};
+	// v0.8.9: one IPC hop for N previews instead of N round-trips that used to
+	// compete with the boot messages (the hide-bar call landed behind them).
+	const getPreviewsBatchDep = async (ids: string[]): Promise<Record<string, string | null>> => {
+		const out: Record<string, string | null> = {};
+		await Promise.all((Array.isArray(ids) ? ids : []).map(async (id) => { out[id] = await getPreviewDep(id); }));
+		return out;
+	};
+
 	// Reuse the session dialog (see ensureCanvasDialog). The content is
 	// re-set on every open, so a stale page from a previous session can never
 	// be shown.
@@ -1118,7 +1138,9 @@ async function openTikzCanvasInner(
 	// v0.8.1: the rendering style (colour vs old B&W) is chosen in File ▸
 	// Canvas settings… ▸ Export settings; the plugin setting is its hidden store.
 	const renderStyle = (await joplin.settings.values(['iconRenderMode'])).iconRenderMode === 'bw' ? 'bw' : 'color';
-	const initJson = JSON.stringify({ figures, initialTab, isNew: figures.length === 0, libraries: libraries || [], renderStyle });
+	// v0.8.9: metadata-only library payload — the bytes arrive lazily via
+	// tikzCanvas:getLibraryImages so first paint never waits on megabytes.
+	const initJson = JSON.stringify({ figures, initialTab, isNew: figures.length === 0, libraries: libraryMeta(libraries), renderStyle });
 	const tHtml = Date.now();
 	// Dialog transport: NO inline init payload (inert-scripts anyway — the view
 	// fetches it via getInit) and NO embedded previews; both used to bloat every
@@ -1137,7 +1159,7 @@ async function openTikzCanvasInner(
 	try {
 		await (joplin.views.panels as any).onMessage(handle, async (message: any) =>
 			routeCanvasMessage(message, {
-				getInit: () => ({ figures, initialTab, isNew: figures.length === 0, build: BUILD_TAG, libraries: libraries || [], renderStyle }),
+				getInit: () => ({ figures, initialTab, isNew: figures.length === 0, build: BUILD_TAG, libraries: libraryMeta(libraries), renderStyle }),
 				setRenderStyle: async (mode: string) => {
 					await joplin.settings.setValue('iconRenderMode', mode === 'bw' ? 'bw' : 'color');
 				},
@@ -1147,6 +1169,8 @@ async function openTikzCanvasInner(
 				addImageItem,
 				removeLibrary,
 				getPreview: getPreviewDep,
+				getLibraryImages: getLibraryImagesDep,
+				getPreviewsBatch: getPreviewsBatchDep,
 				setDialogButtons: async (mode) => {
 					// The native bar is empty while the user edits; the close
 					// mechanism (a submit-id button) is restored only for the
@@ -1157,7 +1181,7 @@ async function openTikzCanvasInner(
 					await joplin.views.dialogs.setButtons(handle, mode === 'hide' ? [] : [{ id: 'submit', title: ' ' }]);
 					debugLog(`setDialogButtons(${mode}) done in ${Date.now() - t}ms`);
 				},
-				onUndock: (stateB64, tab) => undockFromDialog(stateB64, tab, figures, libraries, exportFigure, importSvgs, renameLibrary, renderPreview, addImageItem, removeLibrary),
+				onUndock: (stateB64, tab) => undockFromDialog(stateB64, tab, figures, libraries, exportFigure, importSvgs, renameLibrary, renderPreview, addImageItem, removeLibrary, getLibraryImagesDep),
 				log: (m) => debugLog(`[view] ${m}`),
 			}),
 		);
@@ -1348,6 +1372,7 @@ async function undockFromDialog(
 	renderPreview?: (item: LibraryItem) => Promise<string | null>,
 	addImageItem?: (name: string, src: string) => Promise<any>,
 	removeLibrary?: (id: string) => Promise<any>,
+	getLibraryImages?: (ids: string[]) => Promise<Record<string, string>>,
 ): Promise<{ ok: boolean; error?: string }> {
 	if (!canUndock()) {
 		const why = discoveryReason() || 'unknown';
@@ -1375,11 +1400,11 @@ async function undockFromDialog(
 	const initTab = Math.max(0, Math.min(Number(tab) || 0, Math.max(0, undockFigures.length - 1)));
 	const renderStyle = (await joplin.settings.values(['iconRenderMode'])).iconRenderMode === 'bw' ? 'bw' : 'color';
 	const html = await buildUndockHtml(
-		JSON.stringify({ figures: undockFigures, initialTab: initTab, isNew, libraries: libraries || [], renderStyle }),
+		JSON.stringify({ figures: undockFigures, initialTab: initTab, isNew, libraries: libraryMeta(libraries), renderStyle }),
 	);
 	return await openUndockedCanvas({
 		html,
-		getInit: () => ({ figures: undockFigures, initialTab: initTab, isNew, build: BUILD_TAG, libraries: libraries || [], renderStyle }),
+		getInit: () => ({ figures: undockFigures, initialTab: initTab, isNew, build: BUILD_TAG, libraries: libraryMeta(libraries), renderStyle }),
 		setRenderStyle: async (mode: string) => {
 			await joplin.settings.setValue('iconRenderMode', mode === 'bw' ? 'bw' : 'color');
 		},
@@ -1393,6 +1418,16 @@ async function undockFromDialog(
 		getPreview: async (id: string) => {
 			const item = CANVAS_LIBRARY.find((i) => i.id === id);
 			return item && renderPreview ? await renderPreview(item) : null;
+		},
+		// v0.8.9: same lazy-bytes contract as the dialog transport.
+		getLibraryImages,
+		getPreviewsBatch: async (ids: string[]): Promise<Record<string, string | null>> => {
+			const out: Record<string, string | null> = {};
+			await Promise.all((Array.isArray(ids) ? ids : []).map(async (id) => {
+				const item = CANVAS_LIBRARY.find((i) => i.id === id);
+				out[id] = item && renderPreview ? await renderPreview(item) : null;
+			}));
+			return out;
 		},
 		log: (m) => debugLog(`[undock] ${m}`),
 	});

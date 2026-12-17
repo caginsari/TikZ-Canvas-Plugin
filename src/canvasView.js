@@ -37,11 +37,38 @@
 	var viewT0 = (typeof performance !== 'undefined' ? performance.now() : Date.now());
 	trace('view: script-eval-start');
 
+	// v0.8.9 startup fix: hide the native button bar at the FIRST statement of the
+	// view instead of after first paint — the user-visible "canvas started" moment
+	// (the blank cancel pill in the lower-right corner) then ends ~0.2 s into the
+	// click rather than after boot + preview traffic. Inlined guard because the
+	// shared postPluginMessage helper lives in a nested scope further down. If
+	// the view dies mid-boot Escape still cancels (the Dialog's onCancel stays).
+	(function earlyHide() {
+		if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') return;
+		try {
+			var p = window.webviewApi.postMessage({ type: 'tikzCanvas:hideDialogButtons' });
+			if (p && typeof p.catch === 'function') p.catch(function () { });
+		} catch (e) { }
+	})();
+
 	// v0.8.1: 'color' (current look) or 'bw' (old v0.7 silhouette icons + Roman
 	// font). Chosen in File ▸ Canvas settings… ▸ Export settings; the plugin
 	// persists it and gates rasterisation/compilation on it. Declared at IIFE
 	// top so every scope below (settings dialog, bootStart) sees one binding.
 	var renderStyle = 'color';
+
+	// v0.8.9 startup fix: lazy library bytes. The init payload carries item
+	// METADATA only (id/label/hash), so first paint and the native-bar hide never
+	// wait on megabytes of base64 over IPC; `src` arrives in batches through
+	// tikzCanvas:getLibraryImages (figure-used images first, palette thumbnails
+	// in background chunks). libSrcCache is session-scoped: one fetch per item.
+	var libSrcCache = {};
+	var libImgPending = {};
+	var libImgQueue = [];
+	var libImgScheduled = false;
+	// v0.8.9: render() lives INSIDE start(), so the top-level lazy-image helpers
+	// repaint through this hook (start() assigns it right after boot).
+	var viewRepaint = null;
 
 	// Explicit .ts extension: webpack resolves it fine, and it keeps the view
 	// loadable from Node-based test harnesses (plain './tikzGen' is not).
@@ -151,11 +178,13 @@
 		if (!Array.isArray(raw)) return [];
 		return raw.map(function (l) {
 			if (!l || typeof l !== 'object') return null;
-			var items = Array.isArray(l.items) ? l.items.filter(function (i) { return i && typeof i.id === 'string' && typeof i.src === 'string'; }).map(function (i) {
+			// v0.8.9: items may arrive WITHOUT src (metadata-only init payload);
+			// the bytes are fetched on demand into libSrcCache.
+			var items = Array.isArray(l.items) ? l.items.filter(function (i) { return i && typeof i.id === 'string' && i.id; }).map(function (i) {
 				return {
 					id: i.id,
 					label: typeof i.label === 'string' && i.label ? i.label : i.id,
-					src: i.src,
+					src: typeof i.src === 'string' ? i.src : undefined,
 					hash: typeof i.hash === 'string' && i.hash ? i.hash : undefined,
 				};
 			}) : [];
@@ -167,6 +196,28 @@
 		}).filter(Boolean);
 	}
 	var importedLibraries = normalizeLibraries(init.libraries);
+	viewRepaint = render; // v0.8.9: expose the in-start render() to top-level helpers
+	// v0.8.9 startup fix: bytes for images the figures actually use go out
+	// immediately (one batch); the rest of the library follows in background
+	// chunks so palette thumbnails fill without ever blocking paint or the
+	// native-bar hide.
+	var usedImg = {};
+	try {
+		var figsInit = (init && init.figures) || [];
+		for (var fui = 0; fui < figsInit.length; fui++) {
+			var nsInit = (figsInit[fui].model && figsInit[fui].model.nodes) || [];
+			for (var nii = 0; nii < nsInit.length; nii++) if (nsInit[nii].imageId) usedImg[nsInit[nii].imageId] = 1;
+		}
+	} catch (e) { /* boot must never die on this */ }
+	requestLibImages(Object.keys(usedImg));
+	setTimeout(function () {
+		var rest = [];
+		for (var lri = 0; lri < importedLibraries.length; lri++) {
+			var itsRest = importedLibraries[lri].items || [];
+			for (var jri = 0; jri < itsRest.length; jri++) if (!libSrcCache[itsRest[jri].id]) rest.push(itsRest[jri].id);
+		}
+		requestLibImages(rest);
+	}, 1500);
 
 	var figures = (init.figures && init.figures.length)
 		? init.figures.map(function (f) { return makeFigure(f.label || 'Figure', f.hadModel, f.model); })
@@ -875,6 +926,9 @@
 				im.setAttribute('xlink:href', svgDataUri(drawSrc));
 				g.appendChild(im);
 			} else {
+				// v0.8.9: metadata-only init — kick the lazy byte fetch for this
+				// node's item; the repaint lands via requestLibImages' callback.
+				if (n.imageId) requestLibImages([n.imageId]);
 				// Dashed frame mirrors the note's placeholder box (tikzGen's
 				// imagePlaceholderSnippet) so canvas and rendered picture agree on
 				// what an unresolvable icon looks like; paintNodeG still draws the
@@ -1462,18 +1516,19 @@
 		for (i = 0; i < importedLibraries.length; i++) {
 			lib = importedLibraries[i];
 			for (j = 0; j < lib.items.length; j++) {
-				if (lib.items[j].id === itemId) return lib.items[j];
+				if (lib.items[j].id === itemId) return resolveSrc(lib.items[j]);
 			}
 		}
 		if (!imageHash) return null;
 		for (i = 0; i < importedLibraries.length; i++) {
 			lib = importedLibraries[i];
 			for (j = 0; j < lib.items.length; j++) {
-				if (lib.items[j].hash && lib.items[j].hash === imageHash) return lib.items[j];
+				if (lib.items[j].hash && lib.items[j].hash === imageHash) return resolveSrc(lib.items[j]);
 			}
 		}
 		return null;
 	}
+
 	function svgDataUri(src) {
 		return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src);
 	}
@@ -3536,8 +3591,9 @@
 					card.dataset.imported = '1';
 					card.draggable = true;
 					card.title = item.label + ' — imported SVG';
+					// v0.8.9: shimmer placeholder until the lazy byte batch lands.
 					card.innerHTML = '<div class="lib-head"><span class="lib-name">' + escapeHtml(item.label) + '</span></div>' +
-						'<div class="lib-preview"><img src="' + svgDataUri(item.src) + '" alt=""></div>' +
+						'<div class="lib-preview">' + (item.src ? '<img src="' + svgDataUri(item.src) + '" alt="">' : '<div class="lib-imgpending"></div>') + '</div>' +
 						'<div class="lib-sub">IMPORTED</div>';
 					card.addEventListener('click', function () {
 						if (tool !== 'select') setTool('select');
@@ -3550,6 +3606,7 @@
 					grid.appendChild(card);
 				})(lib.items[j]);
 			}
+			requestLibImages(lib.items.map(function (it) { return it.id; })); // v0.8.9 lazy thumbnails
 			sec.appendChild(title);
 			sec.appendChild(grid);
 			wrap.appendChild(sec);
@@ -4587,7 +4644,7 @@
 	// source resolves via the library registry at render time.
 	function placeImage(item, cm) {
 		recordStep();
-		var node = { id: nextId(), type: 'image', x: cm[0], y: cm[1], label: item.label, imageId: item.id, imageHash: item.hash || undefined, scaleX: 1, scaleY: 1, rotation: 0, imgAspect: svgAspect(item.src) };
+		var node = { id: nextId(), type: 'image', x: cm[0], y: cm[1], label: item.label, imageId: item.id, imageHash: item.hash || undefined, scaleX: 1, scaleY: 1, rotation: 0, imgAspect: item.src ? svgAspect(item.src) : undefined };
 		model.nodes.push(node);
 		trace('placed image ' + item.id + ' as ' + node.id + ' at (' + cm[0] + ',' + cm[1] + ')');
 		if (tool !== 'select') setTool('select');
@@ -6119,24 +6176,109 @@
 		if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') return;
 		previewsRequested = true;
 		var cards = document.querySelectorAll('.lib-card');
-		var missing = 0;
+		var pendingCards = [];
 		for (var i = 0; i < cards.length; i++) {
 			var card = cards[i];
 			var id = card.getAttribute ? card.getAttribute('data-lib') : null;
-			if (!id) continue;
+			if (!id || id.indexOf('img:') === 0) continue; // imported items ride the image batch
 			var prevBox = classWithin(card, 'lib-preview');
-			if (!prevBox || classWithin(prevBox, 'lib-noprev') || classWithin(prevBox, 'lib-pending')) {
-				missing++;
-				(function (cardEl, libId) {
-					window.webviewApi.postMessage({ type: 'tikzCanvas:getPreview', id: libId }).then(function (res) {
-						if (!res || !res.ok || !res.svg) return; // failure keeps the placeholder
-						var box = classWithin(cardEl, 'lib-preview');
-						if (box) box.innerHTML = centerPreviewInline(res.svg);
-					}, function () { /* channel error — keep the placeholder */ });
-				})(card, id);
-			}
+			if (prevBox && !classWithin(prevBox, 'lib-noprev') && !classWithin(prevBox, 'lib-pending')) continue;
+			pendingCards.push({ card: card, id: id });
 		}
-		trace('previews: ' + missing + ' card(s) requested after boot');
+		trace('previews: ' + pendingCards.length + ' card(s) requested after boot');
+		if (!pendingCards.length) return;
+		var swap = function (entry, svg) {
+			if (!svg) return; // failure keeps the placeholder
+			var box = classWithin(entry.card, 'lib-preview');
+			if (box) box.innerHTML = centerPreviewInline(svg);
+		};
+		// v0.8.9: ONE hop for all missing previews — the per-id storm used to
+		// compete with boot messages and delayed the hide-bar round-trip.
+		window.webviewApi.postMessage({ type: 'tikzCanvas:getPreviews', ids: pendingCards.map(function (e) { return e.id; }) }).then(function (res) {
+			if (!res || !res.ok || !res.previews) {
+				for (var f = 0; f < pendingCards.length; f++) fetchOnePreview(pendingCards[f]); // old-bridge fallback
+				return;
+			}
+			for (var g = 0; g < pendingCards.length; g++) swap(pendingCards[g], res.previews[pendingCards[g].id] || null);
+		}, function () {
+			for (var f = 0; f < pendingCards.length; f++) fetchOnePreview(pendingCards[f]);
+		});
+	}
+
+	// v0.8.9 fallback: single-card preview request (kept for bridges that predate
+	// the batched message).
+	function fetchOnePreview(entry) {
+		window.webviewApi.postMessage({ type: 'tikzCanvas:getPreview', id: entry.id }).then(function (res) {
+			if (!res || !res.ok || !res.svg) return;
+			var box = classWithin(entry.card, 'lib-preview');
+			if (box) box.innerHTML = centerPreviewInline(res.svg);
+		}, function () { /* channel error — keep the placeholder */ });
+	}
+
+	// v0.8.9: overlay the lazily fetched bytes on a metadata-only item.
+	function resolveSrc(item) {
+		if (item && !item.src && libSrcCache[item.id]) return { id: item.id, label: item.label, hash: item.hash, src: libSrcCache[item.id] };
+		return item;
+	}
+
+	// v0.8.9: batched lazy fetch of library item bytes. Ids are deduped against
+	// cache/pending/queue and drained in chunks so a big library never sends one
+	// multi-megabyte message; each landed batch repaints the affected nodes and
+	// swaps the palette thumbnails that were waiting for them.
+	function requestLibImages(ids) {
+		if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') return;
+		var i;
+		for (i = 0; i < ids.length; i++) {
+			var id = ids[i];
+			if (!id || libSrcCache[id] || libImgPending[id] || libImgQueue.indexOf(id) >= 0) continue;
+			libImgQueue.push(id);
+		}
+		if (libImgScheduled || !libImgQueue.length) return;
+		libImgScheduled = true;
+		setTimeout(function () {
+			var batch = libImgQueue.splice(0, 24);
+			libImgScheduled = false;
+			for (var b = 0; b < batch.length; b++) libImgPending[batch[b]] = true;
+			trace('lib-images: requesting ' + batch.length + ' item(s)');
+			window.webviewApi.postMessage({ type: 'tikzCanvas:getLibraryImages', ids: batch }).then(function (res) {
+				var got = 0;
+				if (res && res.ok && res.images) {
+					for (var k in res.images) {
+						if (!Object.prototype.hasOwnProperty.call(res.images, k)) continue;
+						libSrcCache[k] = res.images[k];
+						delete libImgPending[k];
+						got++;
+					}
+				} else {
+					for (var c = 0; c < batch.length; c++) delete libImgPending[batch[c]];
+				}
+				if (got) {
+					trace('lib-images: ' + got + ' item(s) cached');
+					refreshLibImageCards();
+					if (viewRepaint) viewRepaint(); // render() is scoped to start()
+				}
+			}, function () {
+				for (var c = 0; c < batch.length; c++) delete libImgPending[batch[c]];
+			});
+			if (libImgQueue.length) requestLibImages([]); // keep draining in chunks
+		}, 0);
+	}
+
+	// v0.8.9: swap a palette thumbnail in once its bytes have landed.
+	function refreshLibImageCards() {
+		var cards = document.querySelectorAll('.lib-card');
+		for (var i = 0; i < cards.length; i++) {
+			var card = cards[i];
+			var id = card.getAttribute ? card.getAttribute('data-lib') : null;
+			if (!id || id.indexOf('img:') !== 4) continue;
+			var src = libSrcCache[id.slice(4)];
+			if (!src) continue;
+			var box = classWithin(card, 'lib-preview');
+			if (!box || !classWithin(box, 'lib-imgpending')) continue;
+			// svgDataUri() is scoped to start(); the formula is duplicated here on
+			// purpose so this top-level helper never depends on it.
+			box.innerHTML = '<img src="data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src) + '" alt="">';
+		}
 	}
 
 	function bootStart(init) {
