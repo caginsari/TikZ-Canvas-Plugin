@@ -124,3 +124,73 @@ imported section with confirm card; placed nodes inline-copy their artwork via
 `imgSrc` so nothing blanks), and the tolerant edge-path parser that round-trips all
 four routes. 320 tests green (56 files); tsc clean; elbow/zigzag/curve syntax
 compile-verified with the bundled tectonic + rasterised.
+
+## Cycle 6 — 2026-12-17 (v0.9.0 label placement: export + parse paths)
+
+Target: the new `labelPos` feature end to end — `outsideLabelOption` emission,
+`parseStyleOptions` recovery, `parseElementSnippet` merge points, round-trip probes.
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B19 | M | outsideLabelOption / labelFromOpt | LaTeX control words swallow letters: the emitted `label=above:{\smallCore}` (no separator) compiles as ONE command named `\smallCore`, and the parse-side switch-strip regex then ate the whole label — every outside-placed label came back EMPTY from a source commit. Found by the generator probe suite, not by reading. | FIXED — emission adds a load-bearing separator space; the strip regex takes the switches plus their separator (`^((?:\\[a-zA-Z]+)+)\s*`) so a hand-written no-space form still strips to nothing instead of mangling |
+| B20 | M | parseScopeNode style merge | The per-key style application list never grew `labelPos` — placement recovered perfectly inside `parseElementSnippet` was dropped at the scope-merge step, so every source commit silently reverted labels to auto. | FIXED — key added to the merge; round-trip probes pin all four directions on rect/icon/text/stroke |
+
+Cycle-6 probes that came back clean: auto placement keeps its historical form
+(rect label stays in the body, icons keep the below-node), the legacy bentarrow
+`above left` pair is deliberately NOT mis-recovered as a placement, midway
+direction tokens round-trip on strokes, font/colour switches travel inside the
+label braces and strip back off cleanly (`text=` still rides the node options so
+the colour survives via the document palette).
+
+## Cycle 7 — 2026-12-17 (no-fill sentinel interaction paths)
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B21 | L | hasStyleOverrides / pic variants | The `'none'` fill sentinel is truthy, so an icon with no-fill was treated as style-overridden: it emitted a pointless `…v_def_def_w0` variant pic and the sentinel was silently dropped on the round-trip (icons carry fixed Cisco art — they cannot be no-filled anyway). | FIXED — the override check ignores `'none'`; icon keeps its base pic and the sentinel stays meaningful only for fillable bodies |
+
+Cycle-7 probes that came back clean: `fill=none` exports explicitly and parses
+back as the sentinel on rect/text; the canvas body paints `transparent` (not
+`none`) so it stays a click target; inspector None/Default buttons write/clear
+the field; option ordering keeps `fill=none` after the shape style key so it wins.
+
+## Cycle 8 — 2026-12-17 (z-order × history interaction)
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B22 | L | zOrder undo snapshots | A no-op move at the array edge (send-backward on the first node, bring-forward on the last) still pushed an undo snapshot — the B11 class: the next Ctrl+Z was silently consumed by a change that never happened. | FIXED — pure `zCanMove()` feasibility twin of `moveZBlock`; `recordStep()` fires only when nodes OR edges can actually move; regression pins the no-op-then-undo sequence |
+
+Cycle-8 probes that came back clean: attached links travel with their nodes in
+all four modes (edge set = touches either endpoint); front/back pin to the ends,
+fwd/back1 swap one slot in rest-space so non-contiguous multi-picks stay sane;
+group members move as one block through `selectionNodeIds`; undo restores both
+orders.
+
+## Cycle 9 — 2026-12-17 (label placement × canvas/inspector edge families)
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B23 | L | math labels + placement | `$$…$$` labels with explicit placement: the export guard now refuses (`label=` carries a one-level brace capture; nested `\frac{a}{b}` braces cannot read back) — but the canvas still painted the offset, so paint and note would disagree. | FIXED — both sides guard on the math shape; such labels stay inside the body everywhere |
+| B24 | L | image nodes + placement select | Imported rasters offered the placement select, but their export carrier regex is strict: moving the caption node (offset coords / anchor option) breaks `embM`/`labM` and turns the element into an opaque snippet override on the next commit — identity loss. | FIXED — no placement control for type `image`; the caption stays tied to the artwork (pinned in smoke-labelpos.cjs, boot-per-file rule) |
+
+Cycle-9 probes that came back clean: left/right flip `text-anchor` via inline
+style (a presentation attribute would lose to the `.node-label` CSS rule); the
+icon/image inverse-transform branch carries the new x/y offsets; Auto clears the
+field back to the type default; every other node type — shapes, icons, text,
+strokes — gets the select and its export/parse pair.
+
+## Cycle 10 — 2026-12-17 (source-editor / snippet-override surface + compile)
+
+Probes: hand-written sources carrying `label=pos:{…}` on a shape-key-first node
+parse through the normal node branch; on anything else they fall to the snippet
+override exactly as before (no new loss class); `STYLE_KEYS` walks include
+`labelPos`, so the snippet editor's change detection, `passStyle` and `mapNode`
+all carry it across reopen; clone deep-copies the field; `needsArrowsMeta` and
+the library header are untouched by the feature.
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| — | L | compile verification | No tectonic binary on this host (publish/ bundles empty), so the new `label=pos:{…}` / midway-direction syntax could not be compile-verified locally. Both are core TikZ node-option syntax (pgf manual §nodes), and the generator probes pin the exact emitted strings; verification rides with CI and the user's next note render. | Noted, not a code defect |
+
+**Bug-hunt campaign for the v0.9.0 feature package complete: cycles 6–10, six
+bugs logged (B19–B24), all fixed; B19/B20 were user-visible round-trip losses
+caught before ship.**

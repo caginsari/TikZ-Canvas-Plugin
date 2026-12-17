@@ -1584,6 +1584,15 @@
 			// it above the line/curve; basic shapes have it centered inside.
 			var ext = nodeExtents(n);
 			var strokeLike = isStrokeType(n.type);
+			// v0.9.0: explicit label placement (inspector "Label" select) overrides
+			// the type default. Offsets live in the node frame; left/right flip the
+			// text-anchor so the label grows AWAY from the body instead of over it.
+			// Math labels ignore it (the export keeps them inside the body — nested
+			// braces cannot round-trip through a label= option).
+			var lp = n.labelPos && !/^\$\$[\s\S]+\$\$$/.test(String(n.label || '').trim()) ? n.labelPos : '';
+			var labelX = 0, labelAnchor = null;
+			if (lp === 'left') { labelX = -(ext.rx + 8); labelAnchor = 'end'; }
+			else if (lp === 'right') { labelX = ext.rx + 8; labelAnchor = 'start'; }
 			// Text nodes centre their label block on the node origin (y=0) so it is
 			// concentric with the box frame, the hit area and the in-place editor —
 			// the old +4 fudge made the text sit visibly below the dashed box.
@@ -1591,17 +1600,23 @@
 				: ICON_TYPES[n.type] ? ext.ry + 13
 				: n.type === 'text' ? 0
 				: 4;
+			if (lp === 'above') labelY = -(ext.ry + 8);
+			else if (lp === 'below') labelY = ext.ry + 16;
+			else if (labelAnchor) labelY = n.type === 'text' ? 0 : 4;
 			// rect/circle/diamond render their label INSIDE a light paper body
 			// (dark text); every other label sits on the dark canvas (light text).
 			var onPaper = n.type === 'rect' || n.type === 'circle' || n.type === 'diamond';
 			var t = el('text', { y: labelY, 'class': onPaper ? 'node-label on-paper' : 'node-label' });
+			// Inline style beats the .node-label CSS text-anchor (a presentation
+			// attribute would lose to the stylesheet rule).
+			if (labelAnchor) t.style.textAnchor = labelAnchor;
 			// Icon/image labels never transform: resize/rotate moves the anchor
 			// point but the glyphs stay upright at their set font size — the
 			// inverse of the parent transform, exactly like the TikZ export
 			// (which keeps transform shape off the label node).
 			if (ICON_TYPES[n.type] || n.type === 'image') {
 				var isx = 1 / (n.scaleX || 1), isy = 1 / (n.scaleY || 1);
-				t.setAttribute('transform', 'translate(0,' + labelY + ') scale(' + isx + ',' + isy + ') rotate(' + (n.rotation || 0) + ')');
+				t.setAttribute('transform', 'translate(' + labelX + ',' + labelY + ') scale(' + isx + ',' + isy + ') rotate(' + (n.rotation || 0) + ')');
 				t.setAttribute('y', '0');
 			}
 			// Label typography (font family / size) mirrors the TikZ font switch.
@@ -2398,6 +2413,10 @@
 			'</div>' +
 			// v0.8.5: the Fill section — body fill colour for every styleable
 			// non-stroke family (strokes are lines; they have no fill).
+			// Imported rasters keep their caption tied to the artwork: the export
+			// carrier regex is strict, so a moved label node would break the
+			// round-trip identity — no placement control for type 'image'.
+			(n.type !== 'image' ? gsLabelRows(n) : '') +
 			(!isStroke && styleableNodeType(n.type) ? gsFillRows(n) : '') + gsHtml;
 	}
 
@@ -2410,6 +2429,19 @@
 	/** Fill section (v0.8.5): body fill colour + a Default button that clears
 	    the override. Hexes export via a generated \definecolor; network icons
 	    recolour through their variant pics — same field, same panel. */
+	/** Label placement (v0.9.0): every node type gets the same freedom — Auto
+	    keeps the type default (shapes/text inside, icons below, strokes above);
+	    the four directions move the label outside the body on canvas AND export. */
+	function gsLabelRows(n) {
+		var cur = n.labelPos || 'auto';
+		function o(v, t) { return '<option value="' + v + '"' + (cur === v ? ' selected' : '') + '>' + t + '</option>'; }
+		return '<div class="insp-section">Label</div>' +
+			'<div class="insp-form">' +
+				'<label for="gsLabelPos" title="Where the label sits relative to the body — Auto keeps the type default">Position</label>' +
+				'<select id="gsLabelPos">' + o('auto', 'Auto') + o('above', 'Above') + o('below', 'Below') + o('left', 'Left') + o('right', 'Right') + '</select>' +
+			'</div>';
+	}
+
 	function gsFillRows(n) {
 		var cur = /^#[0-9a-fA-F]{6}$/.test(n.fillColor || '') ? n.fillColor : '#2f6fed';
 		return '<div class="insp-section">Fill</div>' +
@@ -2592,6 +2624,12 @@
 		if (fnone) fnone.addEventListener('click', function () { gsNode(function () { n.fillColor = 'none'; }); });
 		var fdef = document.getElementById('inspFillDefault');
 		if (fdef) fdef.addEventListener('click', function () { gsNode(function () { delete n.fillColor; }); });
+		// v0.9.0: label placement select — 'auto' clears the field back to the
+		// type default, the four directions pin it.
+		var lpos = document.getElementById('gsLabelPos');
+		if (lpos) lpos.addEventListener('change', function () {
+			gsNode(function () { if (lpos.value === 'auto') delete n.labelPos; else n.labelPos = lpos.value; });
+		});
 		var sync = document.getElementById('gsSync');
 		function applyTip(changed) {
 			var sEl = document.getElementById('gsStartStyle'), eEl = document.getElementById('gsEndStyle');
@@ -2912,10 +2950,12 @@
 	// Moves the picked block within `arr` by mode. front/back pin the block to
 	// an end; fwd/back1 swap it one slot with its nearest neighbour on that side
 	// (insertion index derived in rest-space so non-contiguous picks stay sane).
+	// Returns false when the move is a no-op (already at the edge) — zOrder uses
+	// that to skip the undo snapshot, the B11 class of bug.
 	function moveZBlock(arr, inSet, mode) {
 		var picked = [], rest = [], i;
 		for (i = 0; i < arr.length; i++) (inSet(arr[i]) ? picked : rest).push(arr[i]);
-		if (!picked.length) return;
+		if (!picked.length) return false;
 		var a = -1, cnt = 0;
 		for (i = 0; i < arr.length; i++) {
 			if (!inSet(arr[i])) { cnt++; continue; }
@@ -2924,23 +2964,42 @@
 		var idx;
 		if (mode === 'front') idx = rest.length;
 		else if (mode === 'back') idx = 0;
-		else if (mode === 'fwd') { if (a + 1 > rest.length) return; idx = a + 1; }
-		else { if (a <= 0) return; idx = a - 1; }
+		else if (mode === 'fwd') { if (a + 1 > rest.length) return false; idx = a + 1; }
+		else { if (a <= 0) return false; idx = a - 1; }
 		var out = [];
 		for (i = 0; i < idx; i++) out.push(rest[i]);
 		for (i = 0; i < picked.length; i++) out.push(picked[i]);
 		for (i = idx; i < rest.length; i++) out.push(rest[i]);
 		arr.length = 0;
 		for (i = 0; i < out.length; i++) arr.push(out[i]);
+		return true;
 	}
 	function zOrder(mode) {
 		var z = zSetForSelection();
 		if (!z) return;
-		recordStep();
-		moveZBlock(model.nodes, function (n) { return !!z.set[n.id]; }, mode);
-		moveZBlock(model.edges, function (e) { return !!z.set[e.from] || !!z.set[e.to]; }, mode);
+		// Record only when something can actually move — a no-op at the edge must
+		// not consume the next Ctrl+Z (B11 class, found in cycle-8 hunt).
+		var movedNodes = false, movedEdges = false;
+		var canN = zCanMove(model.nodes, function (n) { return !!z.set[n.id]; }, mode);
+		var canE = zCanMove(model.edges, function (e) { return !!z.set[e.from] || !!z.set[e.to]; }, mode);
+		if (canN || canE) recordStep();
+		movedNodes = moveZBlock(model.nodes, function (n) { return !!z.set[n.id]; }, mode);
+		movedEdges = moveZBlock(model.edges, function (e) { return !!z.set[e.from] || !!z.set[e.to]; }, mode);
+		if (!movedNodes && !movedEdges) return;
 		setStatus(true, 'Z-order: ' + ({ front: 'front', back: 'back', fwd: 'forward', back1: 'backward' })[mode]);
 		render();
+	}
+	// Pure feasibility twin of moveZBlock: same index maths, no mutation.
+	function zCanMove(arr, inSet, mode) {
+		var picked = 0, restLen = 0, a = -1, cnt = 0, i;
+		for (i = 0; i < arr.length; i++) {
+			if (inSet(arr[i])) { picked++; if (a < 0) a = cnt; }
+			else { restLen++; cnt++; }
+		}
+		if (!picked) return false;
+		if (mode === 'fwd') return a + 1 <= restLen;
+		if (mode === 'back1') return a > 0;
+		return true; // front/back always move when something is picked
 	}
 
 	function cloneSelectionAsGroup() {

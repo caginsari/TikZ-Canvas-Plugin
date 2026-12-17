@@ -48,6 +48,9 @@ export interface CanvasNode {
 	fontFamily?: string;
 	/** Label size as a LaTeX size command ('small'|'large'|'Large'|'huge'). Absent = the element's base size. */
 	fontSize?: string;
+	/** v0.9.0: explicit label placement relative to the body — 'above'|'below'|'left'|'right'.
+	 *  Absent = the type default (shapes/text inside, icons below, strokes above). */
+	labelPos?: 'above' | 'below' | 'left' | 'right';
 	/**
 	 * Raw TikZ body override. When set, it is exported verbatim inside the
 	 * element's scope instead of the generated snippet (custom hand-edits the
@@ -542,7 +545,12 @@ const PIC_SPEC: Partial<Record<CanvasNodeType, PicSpec>> = {
 };
 
 function hasStyleOverrides(node: CanvasNode): boolean {
-	return !!(node.fillColor || node.strokeColor || node.lineWidth !== undefined);
+	// v0.9.0 (cycle-7 hunt): the 'none' fill sentinel is NOT an override for
+	// pic-exported icons — their art carries fixed Cisco colours, so treating it
+	// as one would emit a pointless def-def variant and silently drop the
+	// sentinel on the round-trip.
+	const fill = node.fillColor && node.fillColor !== 'none' ? node.fillColor : undefined;
+	return !!(fill || node.strokeColor || node.lineWidth !== undefined);
 }
 
 /** \draw tip option for drawn arrow nodes: the historical `-latex`, or the
@@ -825,11 +833,47 @@ function fmtPt(p: [number, number]): string {
 	return `(${round2(p[0])},${round2(p[1])})`;
 }
 
-/** Midway label for drawn strokes (line / curve / drawn arrow), like arrows. */
+/** Midway label for drawn strokes (line / curve / drawn arrow), like arrows.
+ *  v0.9.0: the placement follows `labelPos` when set — TikZ's midway accepts the
+ *  same four directions, so canvas and note agree on which side the text sits. */
 function strokeLabelPart(node: CanvasNode): string {
 	return node.label
-		? ` node[midway, above, ${labelTextOptions(node, 'scriptsize').join(', ')}] {${labelText(node)}}`
+		? ` node[midway, ${node.labelPos || 'above'}, ${labelTextOptions(node, 'scriptsize').join(', ')}] {${labelText(node)}}`
 		: '';
+}
+
+/** v0.9.0: the `label=pos:{…}` option that carries an explicitly placed label.
+ *  The body node is empty once the label moves outside, so node-level options
+ *  (font=, text=) would apply to nothing — the switches travel INSIDE the braces
+ *  instead. Parse strips them back off (labelFromOpt); `text=` is still emitted
+ *  on the node so the colour round-trips through the document palette. */
+function outsideLabelOption(node: CanvasNode, base: 'small' | 'scriptsize' = 'small'): string | null {
+	const lbl = labelText(node);
+	// Math labels stay inside the body: `$$…$$` carries nested braces the
+	// label= option's one-level capture cannot read back faithfully.
+	if (!node.labelPos || !lbl || isMathLabel(lbl)) return null;
+	const sw: string[] = [];
+	const fw = node.fontWeight || '';
+	if (fw === 'bold' || fw === 'italic' || fw === 'bolditalic') sw.push(fw === 'bold' ? '\\bfseries' : fw === 'italic' ? '\\itshape' : '\\bfseries\\itshape');
+	if (node.fontFamily) sw.push('\\' + node.fontFamily);
+	sw.push(node.fontSize ? '\\' + node.fontSize : '\\' + base);
+	const tc = textColorOption(node);
+	if (tc) sw.push(`\\color{${tc.slice('text='.length)}}`);
+	// The separator space is load-bearing: LaTeX control words swallow letters,
+	// so `\smallCore` would compile as ONE command named \smallCore.
+	return `label=${node.labelPos}:{${sw.join('')} ${lbl}}`;
+}
+
+/** v0.9.0: inverse of outsideLabelOption — the plain label text out of a
+ *  `label=pos:{…}` option, with the embedded font/colour switches stripped. */
+function labelFromOpt(opts: string): string | null {
+	const m = /label=(?:above|below|left|right):\{((?:[^{}]|\\[\{\}]|\{[^{}]*\})*)\}/.exec(opts);
+	if (!m) return null;
+	let t = m[1].replace(/\\color\{[\w]+\}/g, '');
+	// Switch sequence + its separator space come off together; without the \s*
+	// a hand-written `\smallCore` (no space) would strip to nothing.
+	t = t.replace(/^((?:\\[a-zA-Z]+)+)\s*/, '');
+	return unescapeLatex(t);
 }
 
 /**
@@ -880,13 +924,20 @@ export function nodeSnippet(node: CanvasNode): string {
 		const h = node.minH !== undefined ? round2(node.minH) : String(icon.h);
 		const carrierOpts = [`minimum width=${w}mm`, `minimum height=${h}mm`];
 		if (node.innerSep !== undefined) carrierOpts.push(`inner sep=${round2(node.innerSep)}mm`);
-		return [
+		// v0.9.0: an explicitly placed label rides on the carrier as a
+		// `label=pos:{…}` option; the separate below-node is only for auto.
+		const outLab = outsideLabelOption(node);
+		if (outLab) carrierOpts.push(outLab);
+		const tcIcon = textColorOption(node);
+		if (outLab && tcIcon) carrierOpts.push(tcIcon);
+		const lines = [
 			// transform shape: the invisible carrier must follow the scale so
 			// edge endpoints keep clipping to the glyph's visual boundary.
 			`\\node[transform shape, ${carrierOpts.join(', ')}] (${node.id}) at (0,0) {};`,
 			`\\pic at (0,0) {${hasStyleOverrides(node) ? picVariantName(node.type, node.fillColor, node.strokeColor, node.lineWidth) : icon.pic}};`,
-			`\\node[${labelTextOptions(node).join(', ')}] at (0,${icon.labelYmm}mm) {${label}};`,
-		].join('\n');
+		];
+		if (!outLab) lines.push(`\\node[${labelTextOptions(node).join(', ')}] at (0,${icon.labelYmm}mm) {${label}};`);
+		return lines.join('\n');
 	}
 	switch (node.type) {
 		case 'rect':
@@ -905,7 +956,11 @@ export function nodeSnippet(node: CanvasNode): string {
 			// Style overrides — node options come after the brect/bcirc/bdiamond
 			// style, so fill/draw/line width win over its defaults.
 			opts.push(...styleOverrideOpts(node));
-			return `\\node[${style}${opts.length ? ', ' + opts.join(', ') : ''}] (${node.id}) at (0,0) {${label}};`;
+			// v0.9.0: explicit placement moves the label out of the body — the
+			// node keeps its frame options and carries `label=pos:{…}` instead.
+			const outLab = outsideLabelOption(node);
+			if (outLab) opts.push(outLab);
+			return `\\node[${style}${opts.length ? ', ' + opts.join(', ') : ''}] (${node.id}) at (0,0) {${outLab ? '' : label}};`;
 		}
 		case 'arrow':
 		case 'bentarrow':
@@ -945,7 +1000,7 @@ export function nodeSnippet(node: CanvasNode): string {
 				? `\\draw[${tipPart}thick${so}] (-7.5mm,0) -- (7.5mm,0)`
 				: `\\draw[${tipPart}thick${so}, rounded corners=1mm] (-7.5mm,-3mm) |- (7.5mm,3mm)`;
 			const labelPart = label
-				? ` node[midway, ${node.type === 'arrow' ? 'above' : 'above left'}, ${labelTextOptions(node, 'scriptsize').join(', ')}] {${label}}`
+				? ` node[midway, ${node.labelPos || (node.type === 'arrow' ? 'above' : 'above left')}, ${labelTextOptions(node, 'scriptsize').join(', ')}] {${label}}`
 				: '';
 			return `\\coordinate (${node.id}) at (0,0);\n${stroke}${labelPart};`;
 		}
@@ -961,7 +1016,9 @@ export function nodeSnippet(node: CanvasNode): string {
 			// Text-box frame styling: fill = box background, draw = frame colour,
 			// line width = frame thickness — mirrors the canvas dashed-frame paint.
 			opts.push(...styleOverrideOpts(node));
-			return `\\node[${opts.join(', ')}] (${node.id}) at (0,0) {${label}};`;
+			const outLabT = outsideLabelOption(node);
+			if (outLabT) opts.push(outLabT);
+			return `\\node[${opts.join(', ')}] (${node.id}) at (0,0) {${outLabT ? '' : label}};`;
 		}
 		case 'image':
 			return imageEmbedSnippet(node);
@@ -1466,6 +1523,9 @@ export interface ParsedStyle {
 	fontSize?: string;
 	/** v0.8.5: recovered from `rounded corners=…mm` (rect/text bodies). */
 	cornerRadius?: number;
+	/** v0.9.0: outside-label placement — recovered from a `label=pos:{…}` option
+	 *  (shapes/text/icons) or a midway placement token on strokes. */
+	labelPos?: 'above' | 'below' | 'left' | 'right';
 	/** Bug-hunt cycle 4 (B10/B13): style overrides the source round-trip used
 	 *  to drop. Recovered from `fill=`/`draw=` (via the document's own
 	 *  \definecolor palette) or from a variant pic name; absent = default. */
@@ -1488,7 +1548,9 @@ export const STYLE_KEYS: Array<keyof ParsedStyle> = ['innerSep', 'minW', 'minH',
 	// Cycle-4 style overrides + Graphic Styles (v0.8.4): a snippet edit applies
 	// or clears these too, so the textarea stays the source of truth for them.
 	'fillColor', 'strokeColor', 'lineWidth', 'lineStyle', 'lineCap', 'lineJoin', 'opacity',
-	'startArrow', 'endArrow', 'startArrowW', 'endArrowW'];
+	'startArrow', 'endArrow', 'startArrowW', 'endArrowW',
+	// v0.9.0: label placement survives snippet edits / reopen like every other field.
+	'labelPos'];
 
 /** Extracts the Inspector v2 options from one node-option list.
  *  `colorMap` (name → CSS hex, built from the document's \definecolor lines)
@@ -1548,6 +1610,16 @@ function parseStyleOptions(opts: string, colorMap?: Record<string, string>): Par
 		if (fc && colorMap[fc[2]] && fc[2] !== 'none') style.fillColor = colorMap[fc[2]];
 		const dc = /(^|,)\s*draw=([\w]+)/.exec(opts);
 		if (dc && colorMap[dc[2]]) style.strokeColor = colorMap[dc[2]];
+	}
+	// v0.9.0 label placement: outside labels ship as `label=pos:{…}` on the body
+	// node; stroke midway labels carry a bare direction token after `midway`.
+	// The pair form (`above left`, legacy bentarrow) is deliberately NOT matched —
+	// it predates labelPos and must keep parsing as auto.
+	const lpM = /label=(above|below|left|right):/.exec(opts);
+	if (lpM) style.labelPos = lpM[1] as ParsedStyle['labelPos'];
+	else {
+		const mwM = /midway\s*,\s*(above|below|left|right)(?=\s*(?:,|$))/.exec(opts);
+		if (mwM) style.labelPos = mwM[1] as ParsedStyle['labelPos'];
 	}
 	const lw = /line width=([\d.]+)pt/.exec(opts);
 	if (lw) style.lineWidth = parseFloat(lw[1]);
@@ -1635,12 +1707,15 @@ export function parseElementSnippet(body: string, colorMap?: Record<string, stri
 			const style: ParsedStyle = Object.assign({}, variantStyle);
 			if (carrierM) Object.assign(style, parseStyleOptions(carrierM[1], colorMap));
 			if (labM) Object.assign(style, parseStyleOptions(labM[1], colorMap));
+			// v0.9.0: an explicitly placed icon label rides on the carrier —
+			// recover its text from there instead of the below-node.
+			const optLab = carrierM && style.labelPos ? labelFromOpt(carrierM[1]) : null;
 			// The carrier always carries minimum width/height; values equal to
 			// this icon's defaults are the generated default → unset.
 			const def = ICON_PICS[type]!;
 			if (style.minW === def.w) delete style.minW;
 			if (style.minH === def.h) delete style.minH;
-			return { type, label: parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style) };
+			return { type, label: optLab !== null ? optLab : parseBodyLabel(labM ? labM[2] : undefined, style), style: withStyle(style) };
 		}
 	}
 	// Imported-SVG element (phase 9): either an embedded \includegraphics
@@ -1674,7 +1749,9 @@ export function parseElementSnippet(body: string, colorMap?: Record<string, stri
 		if (!type && /^font=\\/.test(firstOpt)) type = 'text';
 		if (!type) return null;
 		const style = parseStyleOptions(nodeM[1], colorMap);
-		return { type, label: parseBodyLabel(nodeM[3], style), style: withStyle(style) };
+		// v0.9.0: empty body + `label=pos:{…}` option = an outside-placed label.
+		const optLabN = labelFromOpt(nodeM[1]);
+		return { type, label: optLabN !== null ? optLabN : parseBodyLabel(nodeM[3], style), style: withStyle(style) };
 	}
 	const strokeLab = new RegExp(`node\\[([^\\]]*)\\] \\{${BRACED}\\};`);
 	// Bug-hunt cycle 4 (B10): every stroke pattern below tolerates the extra
@@ -1791,6 +1868,8 @@ function parseScopeNode(opts: string, body: string, colorMap?: Record<string, st
 		if (s.textColor !== undefined) node.textColor = s.textColor;
 		if (s.fontFamily !== undefined) node.fontFamily = s.fontFamily;
 		if (s.fontSize !== undefined) node.fontSize = s.fontSize;
+		// v0.9.0: outside-label placement rides the round-trip like every other field.
+		if (s.labelPos !== undefined) node.labelPos = s.labelPos;
 		// Bug-hunt cycle 4 (B10/B13): style overrides survive the round-trip.
 		if (s.fillColor !== undefined) node.fillColor = s.fillColor;
 		if (s.strokeColor !== undefined) node.strokeColor = s.strokeColor;

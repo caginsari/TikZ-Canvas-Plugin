@@ -1,22 +1,32 @@
 # Handoff report — 2026-12-17 (read this first in the next chat)
 
 Repo: `/home/cagin/Documents/Certifications/Joplin_TikZPlugin` · Joplin TikZ Canvas plugin.
-State at handoff: **v0.8.9** tagged & pushed; CI release published with per-platform `.jpl`
-assets (`joplin-tikz-{linux-x64,win32-x64,darwin-arm64}.jpl`). v0.8.7–v0.8.9 were the
-startup-speed pass: streamed shimmer previews, no embedded init payload in the dialog HTML,
-metadata-only init with lazy batched library-image fetches (`tikzCanvas:getLibraryImages`),
-one batched preview message (`tikzCanvas:getPreviews`), native bar hidden at the view's
-first statement. Every open stage is timestamped in debug.log (`openTikzCanvas:` / `[view]`
-lines) — that log is the source of truth if slowness returns. `tsc` clean; boot smoke green
-on this host (vitest itself is broken here, CI is the real test gate).
+State at handoff: **v0.9.0 feature package complete on main** (logo E-final shipped in
+`0509fe4`, user-report fixes in `a870394`, no-fill + z-order in `440ddaa`, label placement
++ bug-hunt cycles 6–10 in the closing commit); version bump + tag are the last step.
+Feature set now includes: label placement above/below/left/right on every node type
+(inspector "Label" select; TikZ `label=pos:{…}` / midway directions, round-trips through
+the Source panel), no-fill sentinel (`fill=none`, transparent-but-clickable bodies),
+z-order bring/send front/back carrying attached links, Ctrl+C/V copy-paste, Esc that
+cancels drags and clears both selections, imported-library previews on the batched hop.
+Logo: `assets/logo.svg` (E-final dark: CM Sigma on dot grid, switch node, red accents) +
+`assets/logo-light.svg` companion. Earlier startup-speed pass (v0.8.7–v0.8.9) record
+unchanged: metadata-only init, batched image fetches, bar hidden at first statement;
+debug.log (`openTikzCanvas:` / `[view]` lines) stays the source of truth for slowness.
+`tsc` clean; **vitest OOMs on this host even for untouched files** — local gate is
+`tsc` + `node smoke-labelpos.cjs` + generator probes; CI (`npm test`) is the real gate.
 
 ## 0. Resume checklist (next chat)
 1. Read this file, then `git log --oneline -8` and `npm test`.
-2. **Two things wait on the user:** (a) logo verdict — direction E mockups (C's graph-Z on
-   D's dot grid, dark + light colorways) live in the sandbox `design-pass/` dir
-   (`dirE-zdot-{dark,light}.svg`, sheet `dirE-sheet.png`); on "ship E" swap
-   `assets/logo.svg` to E-dark, add `assets/logo-light.svg`, rewire the 18 px menubar mark,
-   fold into a release. (b) B17 marquee-select-all retest on his Fedora machine.
+2. **One thing waits on the user:** B17 marquee-select-all retest on his Fedora machine
+   (diagnostics land in debug.log). The logo verdict is DONE — E-final shipped with red
+   accents, CM Sigma and darker paper-tile dots (`0509fe4`).
+2b. Local test gate: vitest workers OOM here (sandbox-infra breakage, not repo code) —
+   use `node smoke-labelpos.cjs` (view-level: label select / no-fill / z-order / image
+   exclusion) and the generator probe pattern in `tests/canvasLabelPos.test.ts` bundled
+   via esbuild (`npx esbuild src/tikzGen.ts --bundle --platform=node --format=cjs`).
+   Rebuild `smoke-harness.cjs` after any canvasView/harness edit:
+   `npx esbuild tests/canvasHarness.ts --bundle --platform=node --format=cjs --outfile=smoke-harness.cjs --alias:vitest=./smoke-vitest-stub.cjs`.
 3. If the canvas still feels slow after v0.8.9, ask for debug.log again and read the
    timestamped stage lines; the two attributed culprits (8 MB init payload from embedded
    base64 image srcs; 22-message preview storm behind the bar hide) are fixed.
@@ -27,8 +37,9 @@ on this host (vitest itself is broken here, CI is the real test gate).
 TikZ canvas editor inside Joplin: draw nodes/edges/curves/pen strokes, SVG library with
 collapsible sidebars (Source, Library), inspector tab, Tools menu (Import SVG Library…),
 toolbar strips to restore collapsed panels, F11 / File ▸ Full screen canvas (in-dialog
-fullscreen — pins the dialog page to the viewport). Logo: `assets/logo.svg` (dark tile,
-three joined nodes, pink pen stroke) + 18 px menubar mark. Version files that must stay in
+fullscreen — pins the dialog page to the viewport). Logo: `assets/logo.svg` (E-final dark
+tile: Computer Modern Σ over a dot grid, switch node, red accents) + `assets/logo-light.svg`
+paper companion + 18 px menubar mark. Version files that must stay in
 sync: `package.json`, `src/manifest.json` (the build copies manifest into `publish/`).
 
 ## 2. Undock / real-OS-window saga — COMPLETE technical record
