@@ -1,16 +1,25 @@
-# Handoff report — 2026-12-13 (read this first in the next chat)
+# Handoff report — 2026-12-17 (read this first in the next chat)
 
 Repo: `/home/cagin/Documents/Certifications/Joplin_TikZPlugin` · Joplin TikZ Canvas plugin.
-State at handoff: **v0.7.3** tagged & pushed; CI publishes per-platform `.jpl` assets
-(`joplin-tikz-{linux-x64,win32-x64,darwin-arm64}.jpl`). Last full test run before this
-commit: 38 files / 207 tests green; `tsc` clean. CI-on-main green since the node-22 bump.
+State at handoff: **v0.8.9** tagged & pushed; CI release published with per-platform `.jpl`
+assets (`joplin-tikz-{linux-x64,win32-x64,darwin-arm64}.jpl`). v0.8.7–v0.8.9 were the
+startup-speed pass: streamed shimmer previews, no embedded init payload in the dialog HTML,
+metadata-only init with lazy batched library-image fetches (`tikzCanvas:getLibraryImages`),
+one batched preview message (`tikzCanvas:getPreviews`), native bar hidden at the view's
+first statement. Every open stage is timestamped in debug.log (`openTikzCanvas:` / `[view]`
+lines) — that log is the source of truth if slowness returns. `tsc` clean; boot smoke green
+on this host (vitest itself is broken here, CI is the real test gate).
 
 ## 0. Resume checklist (next chat)
 1. Read this file, then `git log --oneline -8` and `npm test`.
-2. **Ask the user for the new F11 hint text** from v0.7.3 on their Linux machine (see §2).
-   Everything about the undock roadmap branches on what probe4 says.
-3. Then work the Priority-2 backlog in §4 order; design mockups (§4.6) last, with a
-   feedback loop (user explicitly wants to approve designs before they ship).
+2. **Two things wait on the user:** (a) logo verdict — direction E mockups (C's graph-Z on
+   D's dot grid, dark + light colorways) live in the sandbox `design-pass/` dir
+   (`dirE-zdot-{dark,light}.svg`, sheet `dirE-sheet.png`); on "ship E" swap
+   `assets/logo.svg` to E-dark, add `assets/logo-light.svg`, rewire the 18 px menubar mark,
+   fold into a release. (b) B17 marquee-select-all retest on his Fedora machine.
+3. If the canvas still feels slow after v0.8.9, ask for debug.log again and read the
+   timestamped stage lines; the two attributed culprits (8 MB init payload from embedded
+   base64 image srcs; 22-message preview storm behind the bar hide) are fixed.
 4. Release flow: bump `package.json` + `src/manifest.json` versions together, commit,
    `git tag vX.Y.Z`, push branch + tags. CI builds the release; never hand-build `.jpl`.
 
@@ -145,7 +154,8 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
 9. [x] **Insert images** (png/svg/jpg): Insert ▸ Add image + clipboard paste; rasters
    wrapped in an SVG carrier so the whole library pipeline applies; persisted in the
    reserved "Inserted images" library; placed like a drop → connectable (81b5e22)
-10. [ ] §4.6 design pass — DEFERRED: needs user approval loop on mockups before shipping.
+10. [~] §4.6 design pass — mockups delivered (A–D contact sheet + direction E combo in
+   design-pass/); AWAITING user pick; nothing ships without his sign-off.
 11. Release: bump package.json + src/manifest.json to 0.8.0, write v0.8.0.md notes, tag,
     push branch+tags, watch the release pipeline (build matrix → .jpl assets → GitHub Release).
 12. [x] **Rendering-style option relocated** (user request 2026-12-14): the colour / B&W switch
