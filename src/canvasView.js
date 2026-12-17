@@ -5983,6 +5983,13 @@
 
 	document.addEventListener('keydown', function (ev) {
 		if (ev.key === 'Escape') {
+			// The right-click menu is the most modal overlay and takes Escape
+			// first (bug-hunt cycle 1, B4): it used to survive Esc and hang over
+			// the canvas while the selection behind it was cleared. It also has to
+			// outrank the gesture-cancel branches below — a press that opened the
+			// menu leaves dragOp armed, and swallowing Esc there would leave the
+			// menu hanging (canvasBugHunt B-chain test pins this order).
+			if (ctxMenu) { closeCtxMenu(); return; }
 			// In-progress gestures own the pointer too (v0.8.10): Esc releases a
 			// node drag / connect drag / pan instead of leaving it stuck, and a
 			// move-drag reverts to where it started.
@@ -5992,10 +5999,7 @@
 			// An in-progress marquee band is cancelled first — it owns the pointer,
 			// and Esc must never leave a half-drawn band stuck on the canvas.
 			if (marquee) { marquee = null; render(); return; }
-			// Overlays take Escape before the canvas gestures. The right-click
-			// menu first (bug-hunt cycle 1, B4): it used to survive Esc and hang
-			// over the canvas while the selection behind it was cleared.
-			if (ctxMenu) { closeCtxMenu(); return; }
+			// Remaining overlays next, then the selection fall-through.
 			if (closeOpenMenu()) return;
 			if (closeHelp()) return;
 			if (closeTabConfirm()) return;

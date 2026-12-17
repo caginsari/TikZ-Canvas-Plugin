@@ -109,7 +109,7 @@ describe('inspector v2 style controls (phase 8a)', () => {
 		ta9.value = String(ta9.value).replace('RECT1', 'RECT2');
 		fire(ta9, 'keydown', { key: 'Enter', ctrlKey: true });
 		expect(state().nodes[0]).toMatchObject({
-			id: 'n0', type: 'circle', label: 'RECT1',
+			id: 'n0', type: 'circle', label: 'RECT2', // op-9 commits a REAL change now (v0.8.10 no-op guard)
 			innerSep: 3, minW: 24, minH: 16, align: 'left', fontWeight: 'bold', textColor: 'red',
 		}); // everything survived the round trip
 		record(null); // committing source clears the selection (existing behavior)

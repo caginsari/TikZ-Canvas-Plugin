@@ -1618,8 +1618,12 @@ function parseStyleOptions(opts: string, colorMap?: Record<string, string>): Par
 	const lpM = /label=(above|below|left|right):/.exec(opts);
 	if (lpM) style.labelPos = lpM[1] as ParsedStyle['labelPos'];
 	else {
+		// Stroke midway tokens: 'above' IS the stroke default, so recovering it
+		// would pin every auto-placed stroke label with an explicit field and
+		// break model-equality round-trips (tikzGen.test.ts). The other three
+		// directions are real choices and recover.
 		const mwM = /midway\s*,\s*(above|below|left|right)(?=\s*(?:,|$))/.exec(opts);
-		if (mwM) style.labelPos = mwM[1] as ParsedStyle['labelPos'];
+		if (mwM && mwM[1] !== 'above') style.labelPos = mwM[1] as ParsedStyle['labelPos'];
 	}
 	const lw = /line width=([\d.]+)pt/.exec(opts);
 	if (lw) style.lineWidth = parseFloat(lw[1]);

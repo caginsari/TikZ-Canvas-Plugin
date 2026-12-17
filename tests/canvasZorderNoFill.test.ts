@@ -41,6 +41,19 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 		const viewport = svg.children.find((c: El) => c._attrs && c._attrs.id === 'viewport');
 		const nodesLayer = viewport.children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		function nodeEl(id: string): El { return nodesLayer.children.find((c: El) => c.dataset && c.dataset.id === id); }
+		// The view counts two presses on the same node inside 450 ms as a
+		// double-click and opens the in-place label editor — whose `typing`
+		// guard then swallows Ctrl+Z. Real users get that behaviour by design;
+		// this suite re-selects nodes fast, so keep presses on one node apart.
+		let lastDown = { id: '', t: 0 };
+		async function sel(id: string): Promise<void> {
+			const now = Date.now();
+			if (lastDown.id === id && now - lastDown.t < 500) await new Promise((r) => setTimeout(r, 500 - (now - lastDown.t)));
+			lastDown = { id: id, t: Date.now() };
+			fire(nodeEl(id), 'pointerdown', {});
+			fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
+			await flush();
+		}
 		function bodyOf(id: string): El {
 			return nodeEl(id).children.find((c: El) => String(c.getAttribute ? c.getAttribute('class') || '' : '').indexOf('glyph-body') !== -1);
 		}
@@ -58,9 +71,7 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 		// --- no-fill sentinel -------------------------------------------------
 		expect(model().nodes[0].fillColor).toBe('none'); // init carries it
 		expect(bodyOf('rc').style.fill).toBe('transparent'); // clickable, not none
-		fire(nodeEl('rc'), 'pointerdown', {});
-		fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
-		await flush();
+		await sel('rc');
 		const def = registry['inspFillDefault'] as El;
 		expect(def, 'Fill section Default button').toBeTruthy();
 		fire(def, 'click', {});
@@ -75,27 +86,21 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 
 		// --- z-order: front pins last, attached link travels ------------------
 		expect(order()).toBe('rc,n1,n2,n3');
-		fire(nodeEl('n1'), 'pointerdown', {});
-		fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
-		await flush();
+		await sel('n1');
 		ctx('Bring to front');
 		await flush();
 		expect(order()).toBe('rc,n2,n3,n1');
 		expect(edgeOrder()).toBe('n2-n3,n1-n2'); // e(n1,n2) touches the moved set
 
 		// --- back pins first ---------------------------------------------------
-		fire(nodeEl('n1'), 'pointerdown', {});
-		fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
-		await flush();
+		await sel('n1');
 		ctx('Send to back');
 		await flush();
 		expect(order()).toBe('n1,rc,n2,n3');
 		expect(edgeOrder()).toBe('n1-n2,n2-n3');
 
 		// --- forward swaps one slot --------------------------------------------
-		fire(nodeEl('n1'), 'pointerdown', {});
-		fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
-		await flush();
+		await sel('n1');
 		ctx('Bring forward');
 		await flush();
 		expect(order()).toBe('rc,n1,n2,n3');
@@ -103,9 +108,7 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 
 		// --- a no-op at the edge pushes NO undo snapshot (B22) -----------------
 		// n3 is last: "Bring forward" cannot move it.
-		fire(nodeEl('n3'), 'pointerdown', {});
-		fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
-		await flush();
+		await sel('n3');
 		const before = order();
 		fire(registry['canvas'], 'contextmenu', { clientX: 400, clientY: 300 });
 		await flush();
@@ -116,9 +119,7 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 		await flush();
 		expect(order()).toBe(before); // nothing moved…
 		// …so the next Ctrl+Z must undo a REAL move, not be swallowed: make one.
-		fire(nodeEl('n2'), 'pointerdown', {});
-		fire(registry['canvas'], 'pointerup', { clientX: 400, clientY: 300 });
-		await flush();
+		await sel('n2');
 		ctx('Bring to front');
 		await flush();
 		expect(order()).toBe('rc,n1,n3,n2');
