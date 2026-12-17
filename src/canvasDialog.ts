@@ -59,6 +59,8 @@ let canvasBusy = false;
 
 async function ensureCanvasDialog(): Promise<ViewHandle> {
 	if (canvasDialog) return canvasDialog;
+	const t0 = Date.now(); // v0.8.8: view-creation cost belongs in the log — it
+	// is one of the few plugin-side steps between the click and dialogs.open().
 	try {
 		canvasDialog = await joplin.views.dialogs.create('tikzCanvas');
 	} catch (err) {
@@ -67,7 +69,18 @@ async function ensureCanvasDialog(): Promise<ViewHandle> {
 		console.warn('[tikz] canvas dialog create("tikzCanvas") failed, retrying with unique id:', (err as Error).message);
 		canvasDialog = await joplin.views.dialogs.create('tikzCanvas-' + Date.now().toString(36));
 	}
+	debugLog(`ensureCanvasDialog: created in ${Date.now() - t0}ms`);
 	return canvasDialog;
+}
+
+/**
+ * v0.8.8: pre-create the canvas dialog at plugin start (index.ts warm-up) so
+ * the first click on the canvas button never pays view-creation cost. Safe to
+ * call any number of times; failures are the caller's to log — this one throws
+ * only if Joplin itself refuses both IDs.
+ */
+export async function warmCanvasDialog(): Promise<void> {
+	await ensureCanvasDialog();
 }
 
 const CSS = `
@@ -1139,7 +1152,10 @@ async function openTikzCanvasInner(
 					// mechanism (a submit-id button) is restored only for the
 					// Apply/Cancel handshake — Joplin can only close a dialog
 					// through a submit-id button in this list.
+					const t = Date.now(); // v0.8.8: when the bar actually hides is
+					// the user-visible "canvas started" moment — log it.
 					await joplin.views.dialogs.setButtons(handle, mode === 'hide' ? [] : [{ id: 'submit', title: ' ' }]);
+					debugLog(`setDialogButtons(${mode}) done in ${Date.now() - t}ms`);
 				},
 				onUndock: (stateB64, tab) => undockFromDialog(stateB64, tab, figures, libraries, exportFigure, importSvgs, renameLibrary, renderPreview, addImageItem, removeLibrary),
 				log: (m) => debugLog(`[view] ${m}`),
@@ -1179,6 +1195,10 @@ async function openTikzCanvasInner(
 	// shrunk to the content size.
 	await joplin.views.dialogs.setFitToContent(handle, false);
 
+	// v0.8.8: timestamp the open call — together with the view's first
+	// 'script-eval-start' trace this splits Joplin-side iframe/host-page time
+	// from our own boot work in debug.log.
+	debugLog('openTikzCanvas: calling dialogs.open() now');
 	const result = await joplin.views.dialogs.open(handle);
 	if (!result || result.id === 'cancel') return null;
 

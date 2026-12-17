@@ -28,6 +28,15 @@
 (function () {
 	'use strict';
 
+	// v0.8.8 startup instrumentation: FIRST executable statement of the view.
+	// Its debug.log line ('[view] view: script-eval-start') vs the plugin's
+	// 'calling dialogs.open' line splits "Joplin mounting the dialog iframe /
+	// loading its host page" from "our own boot work" — the two halves of the
+	// user-reported slow first start. trace() is a hoisted function declaration,
+	// so it is callable here before its definition below.
+	var viewT0 = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+	trace('view: script-eval-start');
+
 	// v0.8.1: 'color' (current look) or 'bw' (old v0.7 silhouette icons + Roman
 	// font). Chosen in File ▸ Canvas settings… ▸ Export settings; the plugin
 	// persists it and gates rasterisation/compilation on it. Declared at IIFE
@@ -6060,6 +6069,11 @@
 	var initFig = figures[activeFig];
 	initFig.panX = panX; initFig.panY = panY; initFig.zoom = zoom; initFig.fitted = true;
 	render();
+	// v0.8.8: the canvas is painted and interactive from here — dt measures our
+	// own boot cost (script eval → first render), independent of Joplin's iframe
+	// spawn time that 'view: script-eval-start' helps isolate.
+	trace('view: first-render-done dt=' + Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - viewT0)) +
+		'ms nodes=' + model.nodes.length + ' edges=' + model.edges.length);
 	}
 
 	// Bootstrap: Joplin injects the dialog HTML via innerHTML, so the inline

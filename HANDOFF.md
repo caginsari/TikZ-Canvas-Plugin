@@ -210,3 +210,31 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     genuine double press still fits). Suite: 316 green / 57 files under the sandbox
     runner (vitest itself can't run here — host wasm constraint, see
     vitest.sandbox.config.ts); tsc clean. Released as v0.8.7.
+
+18. [x] **v0.8.8 startup attribution + dialog pre-warm** (user report 2026-12-17:
+    "canvas takes 25 seconds to fully start from the first click on the canvas button
+    until the cancel button contour disappears from the lower right corner"; v0.8.7's
+    payload removal did not fix it). Findings from Joplin sources (UserWebviewDialog.tsx
+    / UserWebview.tsx): the dialog is an <iframe> loading services/plugins/UserWebviewIndex.html,
+    mounted when the dialog opens; with no buttons set Joplin would show default
+    [OK][Cancel] — our blank forwarder pill is what the user sees bottom-right, and it
+    hides only when the view's first `hideDialogButtons` message lands, i.e. the 25 s
+    ends at VIEW SCRIPT EVAL + IPC, not at any plugin-side step we log. CompilerService
+    is single-flight (preview compiles serialize; they cannot block the bar). Changes:
+    `warmCanvasDialog()` export + onStart setTimeout(25 s) pre-create of the dialog view;
+    debug.log now brackets every stage — ensureCanvasDialog ms, "calling dialogs.open()
+    now", view's first-statement trace `view: script-eval-start`, `view: first-render-done
+    dt=…ms` at the end of start(), and `setDialogButtons(hide) done in Nms`. Next step:
+    user's debug.log from a slow open attributes the 25 s (iframe spawn vs our boot);
+    if it is Joplin-side iframe cold spawn, plugin options are limited (pre-warm is the
+    main lever).
+    **Verification on this host:** vitest is BROKEN post-reset — every worker dies in
+    V8 GC (~3.8 GB heap OOM: "Scavenger: semi-space copy Allocation failed") even for
+    untouched pure-logic tests (logParser/svgInlineCss), under system node 22.23.4 AND
+    standalone node 22.14.0, with and without the wasm shim → sandbox-infra breakage,
+    not repo code; CI (`npm test` on ubuntu-latest) stays the real gate. Verified here
+    instead: `tsc --noEmit` clean; `node --check src/canvasView.js`; esbuild-bundled
+    harness boot smoke (committed: smoke-boot.cjs + smoke-vitest-stub.cjs — bundles
+    tests/canvasHarness.ts with 'vitest' aliased to a no-op stub, boots the REAL view,
+    fake webviewApi captures traces): script-eval-start fires first, getInit round-trips,
+    first-render-done dt=4ms, exportedModel reads back. Released as v0.8.8.

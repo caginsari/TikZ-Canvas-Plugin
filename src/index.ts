@@ -18,7 +18,7 @@ import joplin from 'api';
 import { ToolbarButtonLocation, ContentScriptType, SettingItemType, SettingItem, ToastType, MenuItemLocation } from 'api/types';
 import { CompilerService, RenderSettings, RenderResult, CompileError, sweepStaleTempDirs, platformKey, tempRoot, nextAvailablePath } from './CompilerService';
 import { findTikzBlocks, computeAllRenderEdits, detectShading, findExistingRender, hashBlockContent, TikzEdit } from './tikzBlocks';
-import { openTikzCanvas, produceEditsForUndock, FigureExportResult } from './canvasDialog';
+import { openTikzCanvas, produceEditsForUndock, warmCanvasDialog, FigureExportResult } from './canvasDialog';
 import { initUndock } from './undock';
 import { loadSvgsLibrary, importSvgs, renameLibrary, removeLibrary, appendImageItem, SvgsLibrary } from './svgLibrary';
 import { LibraryItem, CanvasModel, CANVAS_LIBRARY, libraryPreviewSource, generateTikz, parseCanvasSource, parseCanvasModel, imagePngName, downgradeImageNode, upgradeImageNode, cropSvgViewBox, inlineSvgCss, stripSvgCss } from './tikzGen';
@@ -846,6 +846,24 @@ joplin.plugins.register({
 		setTimeout(() => {
 			void prewarm();
 		}, 15_000);
+
+		// v0.8.8: warm the canvas dialog view ~25 s after start (once Joplin
+		// itself is idle and prewarm's Tectonic run is done). Creating the view
+		// early means the first click on the canvas button skips view creation;
+		// if Joplin also mounts the dialog's iframe hidden, the whole webview is
+		// warm before the user ever asks for it. Fire-and-forget: a failure here
+		// must never break plugin start — the open path creates it on demand.
+		setTimeout(() => {
+			void (async () => {
+				try {
+					const t = Date.now();
+					await warmCanvasDialog();
+					debugLog(`prewarm: canvas dialog warmed in ${Date.now() - t}ms`);
+				} catch (err) {
+					debugLog(`prewarm: canvas dialog warm-up failed: ${(err as Error).message}`);
+				}
+			})();
+		}, 25_000);
 
 		console.info('[tikz] TikZ Renderer ready');
 	},
