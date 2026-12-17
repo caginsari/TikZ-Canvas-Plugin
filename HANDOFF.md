@@ -1,9 +1,10 @@
 # Handoff report — 2026-12-17 (read this first in the next chat)
 
 Repo: `/home/cagin/Documents/Certifications/Joplin_TikZPlugin` · Joplin TikZ Canvas plugin.
-State at handoff: **v0.9.0 feature package complete on main** (logo E-final shipped in
+State at handoff: **v0.9.0 tagged & pushed; CI publishes the per-platform `.jpl` assets**
+(logo E-final shipped in
 `0509fe4`, user-report fixes in `a870394`, no-fill + z-order in `440ddaa`, label placement
-+ bug-hunt cycles 6–10 in the closing commit); version bump + tag are the last step.
++ bug-hunt cycles 6–10; CI triage commits followed; release notes in v0.9.0.md).
 Feature set now includes: label placement above/below/left/right on every node type
 (inspector "Label" select; TikZ `label=pos:{…}` / midway directions, round-trips through
 the Source panel), no-fill sentinel (`fill=none`, transparent-but-clickable bodies),
