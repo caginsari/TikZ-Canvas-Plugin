@@ -5,6 +5,7 @@
 // `it` against one shared model — a second bootView() in this file would be a
 // no-op import and see the stale model (the mistake CI caught here).
 import { describe, it, expect } from 'vitest';
+import { drawOrderTokens } from '../src/tikzGen';
 import { bootView, exportedModel, fire, registry, docKeyDown } from './canvasHarness';
 
 type El = any;
@@ -58,8 +59,15 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 			return nodeEl(id).children.find((c: El) => String(c.getAttribute ? c.getAttribute('class') || '' : '').indexOf('glyph-body') !== -1);
 		}
 		const model = () => exportedModel();
-		const order = () => model().nodes.map((n: any) => n.id).join(',');
-		const edgeOrder = () => model().edges.map((e: any) => e.from + '-' + e.to).join(',');
+		// v0.9.1: z-order is ONE global paint order over nodes AND links now (the
+		// arrays keep their relative order; `z` carries the visual sequence), so
+		// the assertions read the merged token list, not either array alone.
+		const vis = () => {
+			const m = model();
+			return drawOrderTokens(m.nodes, m.edges)
+				.map((t) => (t.kind === 'edge' ? 'e:' + m.edges[t.index].from + '-' + m.edges[t.index].to : 'n:' + m.nodes[t.index].id))
+				.join(',');
+		};
 		function ctx(label: string): El {
 			fire(registry['canvas'], 'contextmenu', { clientX: 400, clientY: 300 });
 			const m = registry['ctxMenu'] as El;
@@ -85,31 +93,31 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 		expect(bodyOf('rc').style.fill).toBe('transparent');
 
 		// --- z-order: front pins last, attached link travels ------------------
-		expect(order()).toBe('rc,n1,n2,n3');
+		// Legacy order (no z yet): shapes first, links over them — the sequence
+		// the TikZ export has always emitted.
+		expect(vis()).toBe('n:rc,n:n1,n:n2,n:n3,e:n1-n2,e:n2-n3');
 		await sel('n1');
 		ctx('Bring to front');
 		await flush();
-		expect(order()).toBe('rc,n2,n3,n1');
-		expect(edgeOrder()).toBe('n2-n3,n1-n2'); // e(n1,n2) touches the moved set
+		// the picked block (node + its link) lands at the tail in token order
+		expect(vis()).toBe('n:rc,n:n2,n:n3,e:n2-n3,n:n1,e:n1-n2');
 
 		// --- back pins first ---------------------------------------------------
 		await sel('n1');
 		ctx('Send to back');
 		await flush();
-		expect(order()).toBe('n1,rc,n2,n3');
-		expect(edgeOrder()).toBe('n1-n2,n2-n3');
+		expect(vis()).toBe('n:n1,e:n1-n2,n:rc,n:n2,n:n3,e:n2-n3');
 
 		// --- forward swaps one slot --------------------------------------------
 		await sel('n1');
 		ctx('Bring forward');
 		await flush();
-		expect(order()).toBe('rc,n1,n2,n3');
-		expect(edgeOrder()).toBe('n2-n3,n1-n2');
+		expect(vis()).toBe('n:rc,n:n1,e:n1-n2,n:n2,n:n3,e:n2-n3');
 
 		// --- a no-op at the edge pushes NO undo snapshot (B22) -----------------
 		// n3 is last: "Bring forward" cannot move it.
 		await sel('n3');
-		const before = order();
+		const before = vis();
 		fire(registry['canvas'], 'contextmenu', { clientX: 400, clientY: 300 });
 		await flush();
 		const m = registry['ctxMenu'] as El;
@@ -117,14 +125,14 @@ describe('no-fill sentinel + z-order with attached links (v0.8.10)', () => {
 		expect(b).toBeTruthy();
 		fire(b, 'click', {});
 		await flush();
-		expect(order()).toBe(before); // nothing moved…
+		expect(vis()).toBe(before); // nothing moved…
 		// …so the next Ctrl+Z must undo a REAL move, not be swallowed: make one.
 		await sel('n2');
 		ctx('Bring to front');
 		await flush();
-		expect(order()).toBe('rc,n1,n3,n2');
+		expect(vis()).toBe('n:rc,n:n1,n:n3,e:n1-n2,n:n2,e:n2-n3');
 		docKeyDown({ key: 'z', ctrlKey: true });
 		await flush();
-		expect(order()).toBe(before); // the no-op consumed nothing
+		expect(vis()).toBe(before); // the no-op consumed nothing
 	});
 });

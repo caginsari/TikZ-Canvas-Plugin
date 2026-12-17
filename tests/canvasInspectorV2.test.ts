@@ -24,7 +24,7 @@ describe('inspector v2 style controls (phase 8a)', () => {
 		const emptyState = registry['emptyState']!;
 		const undoBtn = registry['undoBtn']!;
 		const redoBtn = registry['redoBtn']!;
-		const nodeLayer = svgEl.children[1].children[1]; // viewport > nodes
+		const nodeLayer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes'); // viewport > nodes
 
 		function sourceText(): string { return sourceEl.innerHTML.replace(/<[^>]*>/g, ''); }
 		function assertSynced(expectedSelected: string | null): void {
@@ -138,7 +138,7 @@ describe('inspector v2 style controls (phase 8a)', () => {
 
 	it('empty size fields reset to the default; raw-snippet nodes get no Style section', async () => {
 		// Continues in the same booted view: n0 is the styled circle, nothing selected.
-		const nodeLayer = svgEl.children[1].children[1];
+		const nodeLayer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		expect(state().nodes[0].type).toBe('circle');
 
 		// Select n0 (plain click — no drag, so no undo step), then reset min

@@ -70,7 +70,7 @@ describe('v0.5 distribute selection', () => {
 		fire(registry['canvasWrap'] as El, 'drop', { clientX: x, clientY: y, dataTransfer: { getData: () => type } });
 	}
 	function nodeGs(): El[] {
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		return exportedModel().nodes.map((n: any) => layer.children.find((c: El) => c.dataset.id === n.id));
 	}
 

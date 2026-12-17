@@ -43,7 +43,7 @@ describe('drawing tools honour the svg rect offset', () => {
 		fire(svgEl, 'pointermove', { clientX: 640, clientY: 380 });
 		// preview path must carry RAW world px (first sample = local-pan = -120,-80),
 		// never the double-transformed 480,270.
-		const edgeLayer = svgEl.children[1].children[0];
+		const edgeLayer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'preview'); // v0.9.1: live previews ride the preview layer
 		const prev = edgeLayer.children.find((c: El) => c._classes.has('connect-preview'));
 		expect(prev, 'pen preview missing').toBeTruthy();
 		expect(prev.getAttribute('d').startsWith('M-120,-80')).toBe(true);

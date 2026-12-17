@@ -280,3 +280,25 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     (hide-before-getInit ordering, getLibraryImages batch for a metadata-only init item,
     'lib-images … cached' trace) — SMOKE PASS. vitest still host-broken → CI gate.
     Released v0.8.9 (tag pushed). Next: user re-test; if still slow the log names the stage.
+
+20. [x] **v0.9.1 — label-size ownership, numeric pt, imported previews, true z-order**
+    (user reports 2026-12-17 after v0.9.0 testing). B25: labels scaled with the node
+    (giant "RECT1") — canvas counter-scales every label inside the node transform and
+    tikzGen drops `transform shape` from scopes; KaTeX overlay lost its scaleX factor.
+    B26: fontSize is a point NUMBER now (`FONT_PT_LEGACY` maps old tier names to pt;
+    canvas px = pt×96/72 reproduces the old table exactly; export emits
+    `\fontsize{N}{1.2N}\selectfont`; parser reads it back, excluding the `\small` base
+    switch so untouched docs don't get stamped). Inspector + format row are numeric
+    inputs; `applyNumOpt` applies on bare `change` too (tests/programmatic sets).
+    B27: imported previews stuck on shimmer — rebuilt cards paint from libSrcCache,
+    getLibraryImages answers under a 1.5 MB budget with view-side re-request of the
+    remainder, drain timer re-checks webviewApi at fire time. B28 (links hidden under
+    sent-to-back shapes AND white-bg compile ≠ canvas): ONE global paint order —
+    `tikzGen.drawOrderTokens(nodes, edges)` shared by renderer and export; z-order ops
+    write dense `z` over the merged token list (node + attached links move together);
+    legacy docs keep shapes-first byte-identical compiles. Canvas renders into a single
+    merged layer (keeps id 'nodes'; live previews ride a new 'preview' layer above it);
+    lightRender swaps affected edge `<g>`s and scale/rotation-changed node `<g>`s in
+    place (data-sig signature; harness gained replaceChild). Gates: tsc clean; shim
+    runner (.mv/, gitignored) 330/330 incl. new tests/canvasV091.test.ts; undock suite
+    19/19. Released v0.9.1 (tag pushed); CI release workflow publishes the .jpl assets.

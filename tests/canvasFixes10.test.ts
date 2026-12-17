@@ -42,7 +42,7 @@ describe('real-dialog fixes (rename, source edit, comment strip)', () => {
 		});
 		expect(exportedModel().nodes).toHaveLength(1);
 		const nodeId = exportedModel().nodes[0].id;
-		const nodeLayer = svgEl.children[1].children[1]; // viewport > nodes
+		const nodeLayer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes'); // viewport > nodes
 		const nodeG = nodeLayer.children.find((c: El) => c.dataset.id === nodeId);
 		expect(nodeG).toBeTruthy();
 

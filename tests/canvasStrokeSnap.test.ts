@@ -42,7 +42,8 @@ function nodeLayerEl(id: string): El {
 function drawPreview(): El | null {
 	const svg = registry['canvas'] as El;
 	const viewport = svg.children.find((c: El) => c._attrs && c._attrs.id === 'viewport');
-	const edges = viewport.children.find((c: El) => c._attrs && c._attrs.id === 'edges');
+	// v0.9.1: live draw previews ride the thin preview layer above the content.
+	const edges = viewport.children.find((c: El) => c._attrs && c._attrs.id === 'preview');
 	const all = edges.children.filter((c: El) => c._attrs && c._attrs.id === 'drawPreview');
 	return all.length ? all[all.length - 1] : null;
 }

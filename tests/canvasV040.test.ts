@@ -63,7 +63,7 @@ describe('v0.4.0 canvas interactions', () => {
 		await bootView();
 		const state = (): any => exportedModel();
 		const sourceText = (): string => registry['sourceView'].innerHTML.replace(/<[^>]*>/g, '');
-		const nodeLayer = svgEl.children[1].children[1]; // viewport > nodes
+		const nodeLayer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes'); // viewport > nodes
 		const overlay = svgEl.children[2];
 		function nodeEl(id: string): El { return nodeLayer.querySelector(`g.node[data-id="${id}"]`); }
 		function ovByClass(cls: string): El[] { return overlay.children.filter((c: El) => c._classes.has(cls)); }

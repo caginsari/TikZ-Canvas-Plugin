@@ -25,7 +25,7 @@ const findEditor = () => registry['canvasWrap'].children.find((c: any) => c._cla
 describe('ctrl+click multi-select fixes (round 19)', () => {
 	it('primary toggles off with promotion; rapid ctrl+clicks never rename', async () => {
 		await bootView();
-		const layer = svgEl.children[1].children[1]; // viewport > nodes
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes'); // viewport > nodes
 		const drop = (x: number, y: number) => fire(registry['canvasWrap'] as El, 'drop', { clientX: x, clientY: y, dataTransfer: { getData: () => 'router' } });
 
 		// --- phase 1: ctrl+click on the primary toggles it off, promoting a member ---

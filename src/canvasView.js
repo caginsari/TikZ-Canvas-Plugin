@@ -469,12 +469,16 @@
 	}
 
 	// ---------- text-box metrics (shared: glyph, extents, label wrap) ----------
-	var LABEL_FONT_PX = 11; // matches the .node-label CSS font-size
-	// v0.8.5: one fontSize→px map for BOTH the text-box metrics and the label
-	// paint (they used to carry two copies of the old four-tier table). The new
-	// tiers keep the historical values monotonic: small < normalsize < large <
-	// Large < LARGE < huge < Huge.
-	var FONT_SIZE_PX = { small: 10, normalsize: 11, large: 13, Large: 15, LARGE: 17, huge: 18, Huge: 21 };
+	var LABEL_FONT_PX = 11; // matches the .node-label CSS font-size (the default pt)
+	// v0.9.1: the model's fontSize is a POINT number now — one numeric owner of
+	// label size, shared with the export through tikzGen.FONT_PT_LEGACY. px =
+	// pt × 96/72 reproduces the old tier table exactly for legacy documents and
+	// keeps canvas and compiled figure on the same size to the decimal.
+	function labelFontPx(n) {
+		var pt = typeof n.fontSize === 'number' && isFinite(n.fontSize)
+			? n.fontSize : (tikzGen.FONT_PT_LEGACY[n.fontSize] || 8.25);
+		return Math.round(pt * (96 / 72) * 100) / 100;
+	}
 	// Default text-box size on placement: 4:3 (40×30 mm = 180×135 px, matching
 	// the popup editor width). Pasted/typed text wraps inside it and grows the
 	// height as needed — the ratio is a starting floor, never a hard lock.
@@ -498,7 +502,7 @@
 	// can never disagree about where the box is.
 	function textBoxMetrics(n) {
 		var def = NODE_DEFS.text || { rx: 30, ry: 12 };
-		var fp = FONT_SIZE_PX[n.fontSize] || LABEL_FONT_PX;
+		var fp = labelFontPx(n);
 		var boxW = n.minW !== undefined ? n.minW * (PX_PER_CM / 10) : 0; // mm → px
 		var lineH = Math.round(fp * 1.4);
 		var lines = [];
@@ -596,8 +600,17 @@
 
 	var gridLayer = ensureLayer('gridLayer', svg, 0);
 	var viewport = ensureLayer('viewport', svg, 1);
-	var edgeLayer = ensureLayer('edges', viewport, 0);
-	var nodeLayer = ensureLayer('nodes', viewport, 1);
+	// v0.9.1: ONE content layer for nodes AND links — the global paint order
+	// (tikzGen.drawOrderTokens) interleaves them, so two stacked layers could
+	// never express "send this shape behind its links" (the user's report: links
+	// vanished under a sent-to-back rectangle). `nodeLayer` stays as an alias for
+	// the queries that only care about node groups; live previews (connect rubber
+	// band, snap dots) ride a thin layer ABOVE the content.
+	// The merged layer keeps the historical 'nodes' id — hit-test helpers and
+	// tests look layers up by id.
+	var contentLayer = ensureLayer('nodes', viewport, 0);
+	var previewLayer = ensureLayer('preview', viewport, 1);
+	var nodeLayer = contentLayer;
 	var overlayLayer = ensureLayer('overlay', svg, 2);
 	var rulerTop = document.getElementById('rulerTop');
 	var rulerLeft = document.getElementById('rulerLeft');
@@ -1222,10 +1235,11 @@
 				}
 				div.style.left = Math.round(sp[0]) + 'px';
 				div.style.top = Math.round(sp[1] + dy * zoom) + 'px';
-				// The equation scales with the node (resize handles) and with the
-				// zoom, and rotates with the node — matching the export, which
-				// keeps transform shape on scaled/rotated text nodes.
-				div.style.fontSize = Math.round(14 * zoom * (n.scaleX || 1)) + 'px';
+				// v0.9.1: the equation's size is its own — it scales with the ZOOM
+				// and rotates with the node, but never with the node's scale handles
+				// (the export dropped `transform shape` on text scopes for this).
+				// A label's size belongs to its font size alone, on both surfaces.
+				div.style.fontSize = Math.round(14 * zoom) + 'px';
 				div.style.transform = 'translate(-50%,-50%) rotate(' + (-(n.rotation || 0)) + 'deg)';
 				mathLayer.appendChild(div);
 				mathAnchor[n.id] = { div: div, dy: dy };
@@ -1331,17 +1345,18 @@
 		return { d: d, pts: pts, mid: mid };
 	}
 
-	function renderEdges() {
-		clearEl(edgeLayer);
+	// v0.9.1: one edge <g> per call, no layer writes — the merged render appends
+	// them in global paint order and lightRender swaps a single one in place at
+	// its own DOM slot, so interleaved z survives every drag frame.
+	function buildEdgeG(e, idx) {
 		// Edges whose BOTH endpoints are in the current multi-node selection get a
 		// lighter highlight: they reference node ids, so they follow the selection
 		// on move and die with it on delete — highlighting keeps that honest for
 		// marquee and ctrl+click results alike. User edge colours paint inline and
 		// still win (same lesson as .edge.selected).
 		var selIds = selected && selected.kind === 'node' && selectionIds().length > 1 ? selectionIds() : [];
-		model.edges.forEach(function (e, idx) {
-			var a = nodeById(e.from), b = nodeById(e.to);
-			if (!a || !b) return;
+		var a = nodeById(e.from), b = nodeById(e.to);
+		if (!a || !b) return null;
 			var pa = toWorld(a.x, a.y), pb = toWorld(b.x, b.y);
 			var c1 = clipToBoundary(a, pb[0], pb[1]);
 			var c2 = clipToBoundary(b, pa[0], pa[1]);
@@ -1401,8 +1416,27 @@
 				t.textContent = e.label;
 				g.appendChild(t);
 			}
-			edgeLayer.appendChild(g);
-		});
+		g.setAttribute('data-eidx', String(idx));
+		return g;
+	}
+
+	// v0.9.1: the merged paint — nodes and links interleaved by the shared global
+	// order (tikzGen.drawOrderTokens), so canvas and compiled figure cover each
+	// other identically and send-to-back really sinks a shape behind its links.
+	function renderContent() {
+		healImageAspects();
+		clearEl(contentLayer);
+		clearEl(previewLayer);
+		var toks = tikzGen.drawOrderTokens(model.nodes, model.edges);
+		for (var ti = 0; ti < toks.length; ti++) {
+			var tok = toks[ti];
+			if (tok.kind === 'edge') {
+				var eg2 = buildEdgeG(model.edges[tok.index], tok.index);
+				if (eg2) contentLayer.appendChild(eg2);
+			} else {
+				contentLayer.appendChild(buildNodeG(model.nodes[tok.index]));
+			}
+		}
 	}
 
 	// Intrinsic width/height ratio of an SVG source (viewBox, else width/height
@@ -1536,7 +1570,7 @@
 		return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src);
 	}
 
-	function renderNodes() {
+	function healImageAspects() {
 		// Self-heal: image nodes placed before imgAspect existed get their SVG
 		// ratio backfilled here (idempotent, cheap) so the carrier-box fix also
 		// repairs existing diagrams on the next Apply.
@@ -1550,20 +1584,31 @@
 			// repaint when it lands tightens the carrier so edges touch the glyph).
 			if (hn.type === 'image' && hn.imageId && !hn.imgInk) measureInkAsync(hn, null);
 		}
-		clearEl(nodeLayer);
-		model.nodes.forEach(function (n) { nodeLayer.appendChild(buildNodeG(n)); });
 	}
 
 	// One node's <g>: structure + gesture listeners. The content lives in
 	// paintNodeG so a live update can repaint an EXISTING g in place (lightRender
 	// for text boxes) without rebuilding layers or stealing focus from a focused
 	// Inspector input.
+	// v0.9.1: signature of everything that changes a node's PAINTED content beyond
+	// position (scale / rotation / font size) — lightRender compares it against
+	// the <g>'s data-sig and swaps in a fresh one when it moves.
+	function sigOf(n) {
+		return String(n.scaleX || 1) + ',' + String(n.scaleY || 1) + ',' +
+			String(n.rotation || 0) + ',' + (n.fontSize === undefined ? '' : String(n.fontSize));
+	}
+
 	function buildNodeG(n) {
 		var g = el('g', {
 				transform: nodeTransformAttr(n),
 				'class': 'node' + (selected && selected.kind === 'node' && selected.id === n.id ? ' selected' : '') + (edgeSource === n.id ? ' edge-source' : ''),
 			});
 		g.dataset.id = n.id;
+		// v0.9.1: signature of everything that changes the node's PAINTED content
+		// beyond position — lightRender compares it and swaps in a fresh <g>
+		// (listeners included) when it moves, instead of repainting in place and
+		// dropping the gesture listeners with the old children.
+		g.setAttribute('data-sig', sigOf(n));
 		paintNodeG(g, n);
 		g.addEventListener('pointerdown', function (ev) { onNodePointerDown(ev, n.id); });
 		g.addEventListener('dblclick', function (ev) {
@@ -1618,12 +1663,23 @@
 				var isx = 1 / (n.scaleX || 1), isy = 1 / (n.scaleY || 1);
 				t.setAttribute('transform', 'translate(' + labelX + ',' + labelY + ') scale(' + isx + ',' + isy + ') rotate(' + (n.rotation || 0) + ')');
 				t.setAttribute('y', '0');
+			} else if ((n.scaleX !== undefined && n.scaleX !== 1) || (n.scaleY !== undefined && n.scaleY !== 1)) {
+				// v0.9.1: a label's size is owned by its font size ALONE — the glyph
+				// counter-scales inside the node transform, so resizing a shape never
+				// inflates or deflates its text (the user's giant "RECT1" report).
+				// The anchor offset still rides the body edge and rotation stays
+				// coupled to the body; the export drops `transform shape` for the
+				// same reason, so both surfaces agree.
+				var isx2 = 1 / (n.scaleX || 1), isy2 = 1 / (n.scaleY || 1);
+				t.setAttribute('transform', 'translate(' + labelX + ',' + labelY + ') scale(' + isx2 + ',' + isy2 + ')');
+				t.setAttribute('y', '0');
 			}
 			// Label typography (font family / size) mirrors the TikZ font switch.
 			var famCls = n.fontFamily === 'sffamily' ? ' label-sans' : n.fontFamily === 'rmfamily' ? ' label-serif' : n.fontFamily === 'ttfamily' ? ' label-mono' : '';
 			if (famCls) t.setAttribute('class', t.getAttribute('class') + famCls);
-			var sizePx = FONT_SIZE_PX[n.fontSize];
-			if (sizePx) t.setAttribute('style', 'font-size:' + sizePx + 'px');
+			// v0.9.1: always painted from the numeric pt size — the node's scale
+			// never touches it (see the counter-scale transform below).
+			t.setAttribute('style', 'font-size:' + labelFontPx(n) + 'px');
 			// B/I/U typography — presentation attributes on the <text> element.
 			// Without these the model fields only reached the TikZ export and the
 			// canvas never showed bold/italic/underline ("B does nothing").
@@ -1863,8 +1919,7 @@
 			// The figure background colour lives on the svg root — re-applied on every
 			// render so tab switches, undo and format-bar changes all stick.
 			if (svg && svg.style) svg.style.background = model.background || '';
-			renderEdges();
-			renderNodes();
+			renderContent();
 			renderOverlay();
 			renderMathOverlays();
 			syncPanels(t0);
@@ -1886,8 +1941,27 @@
 		// fontSize — repaint the node's <g> in place so live gestures (drag
 		// resize) and Inspector typing reflow without a full render() (which
 		// would rebuild the Inspector and steal focus mid-typing).
-		if (n.type === 'text' && g) { clearEl(g); paintNodeG(g, n); }
-		renderEdges();
+		// v0.9.1: scale/rotation/font-size changes repaint the node by SWAPPING in a
+		// fresh <g> at its own DOM slot (buildNodeG carries the gesture listeners —
+		// clearEl+paintNodeG would drop them), and never via a full render() that
+		// would steal focus from the Inspector input being typed.
+		if (g && (n.type === 'text' || g.getAttribute('data-sig') !== sigOf(n))) {
+			var ng = buildNodeG(n);
+			if (g.parentNode) g.parentNode.replaceChild(ng, g);
+		}
+		// v0.9.1: links follow the dragged node without a layer rebuild — each
+		// affected edge <g> is rebuilt and swapped at its own DOM slot.
+		var lids = selectionIds();
+		if (lids.indexOf(n.id) === -1) lids = [n.id];
+		for (var ei = 0; ei < model.edges.length; ei++) {
+			var le = model.edges[ei];
+			if (lids.indexOf(le.from) === -1 && lids.indexOf(le.to) === -1) continue;
+			var oldG = contentLayer.querySelector('g.edge[data-eidx="' + ei + '"]');
+			var newG = buildEdgeG(le, ei);
+			if (!newG) continue;
+			if (oldG && oldG.parentNode) oldG.parentNode.replaceChild(newG, oldG);
+			else contentLayer.appendChild(newG);
+		}
 		renderOverlay();
 		// Live math overlay follow: the dragged/resized node's fraction moves
 		// and scales with it (multi-selection moves the whole group).
@@ -1901,7 +1975,7 @@
 				if (!qn) continue;
 				ma.div.style.left = Math.round(qn.x * PX_PER_CM * zoom + panX) + 'px';
 				ma.div.style.top = Math.round(-qn.y * PX_PER_CM * zoom + panY + ma.dy * zoom) + 'px';
-				ma.div.style.fontSize = Math.round(14 * zoom * (qn.scaleX || 1)) + 'px';
+				ma.div.style.fontSize = Math.round(14 * zoom) + 'px';
 				ma.div.style.transform = 'translate(-50%,-50%) rotate(' + (-(qn.rotation || 0)) + 'deg)';
 			}
 		}
@@ -2406,9 +2480,9 @@
 				'<label for="inspUnderline" title="Underline the element&#39;s label — independent of bold/italic">Underline</label><input id="inspUnderline" type="checkbox"' + (n.underline ? ' checked' : '') + '>' +
 				(isStroke ? '' : '<label for="inspFamily">Font family</label><select id="inspFamily">' +
 					selOpt('', 'Default', n.fontFamily || '') + selOpt('sffamily', 'Sans', n.fontFamily || '') + selOpt('rmfamily', 'Serif', n.fontFamily || '') + selOpt('ttfamily', 'Mono', n.fontFamily || '') + '</select>' +
-				'<label for="inspSize">Font size</label><select id="inspSize">' +
-					// v0.8.5: more tiers between the historical Default/Large/Larger/Huge.
-					selOpt('', 'Default', n.fontSize || '') + selOpt('normalsize', 'Normal', n.fontSize || '') + selOpt('large', 'Large', n.fontSize || '') + selOpt('Large', 'Larger', n.fontSize || '') + selOpt('LARGE', 'Larger+', n.fontSize || '') + selOpt('huge', 'Huge', n.fontSize || '') + selOpt('Huge', 'Huge+', n.fontSize || '') + '</select>') +
+				// v0.9.1: font size is a NUMERIC point value now — the one owner of
+				// label size (node scale never touches it). Empty = element base.
+				'<label for="inspSize">Font size</label><input id="inspSize" type="number" min="4" max="96" step="0.5" value="' + (typeof n.fontSize === 'number' ? String(n.fontSize) : '') + '" title="Label size in points — the one owner of label size; node scale never touches it">') +
 				'<label for="inspColor">Text color</label><button type="button" id="inspColorBtn" class="dd-toggle" aria-haspopup="listbox">' + colorLabelFor(n.textColor || '') + '</button>' +
 			'</div>' +
 			// v0.8.5: the Fill section — body fill colour for every styleable
@@ -2776,7 +2850,7 @@
 			render();
 		});
 		applySelect('inspFamily', function (v) { if (v) n.fontFamily = v; else delete n.fontFamily; });
-		applySelect('inspSize', function (v) { if (v) n.fontSize = v; else delete n.fontSize; });
+		applyNumOpt('inspSize', 'fontSize'); // v0.9.1: numeric pt, empty clears back to base
 		// Custom colour dropdown (same component as the format row) — the popup is
 		// cached by id, so re-rendering the inspector only rebinds the new toggle.
 		// v0.8.5: allowCustom adds the native swatch row — any hex works for
@@ -2805,7 +2879,17 @@
 				if (!pushed) { recordStep(focusSnap); pushed = true; }
 				lightRender(n);
 			});
-			input.addEventListener('change', function () { render(); });
+			// v0.9.1: a bare `change` (tests, programmatic value sets) must APPLY
+			// the value too, not just repaint — the old select fired change with
+			// the new tier attached.
+			input.addEventListener('change', function () {
+				var snap = snapshot();
+				var before = JSON.stringify(n);
+				if (input.value === '') delete n[key];
+				else { var v = parseFloat(input.value); if (!isNaN(v) && v >= 0) n[key] = v; }
+				if (before !== JSON.stringify(n)) recordStep(snap);
+				render();
+			});
 		}
 		applyNumOpt('inspSep', 'innerSep');
 		applyNumOpt('inspMinW', 'minW');
@@ -2947,59 +3031,48 @@
 		for (var i = 0; i < ids.length; i++) set[ids[i]] = true;
 		return { set: set };
 	}
-	// Moves the picked block within `arr` by mode. front/back pin the block to
-	// an end; fwd/back1 swap it one slot with its nearest neighbour on that side
-	// (insertion index derived in rest-space so non-contiguous picks stay sane).
-	// Returns false when the move is a no-op (already at the edge) — zOrder uses
-	// that to skip the undo snapshot, the B11 class of bug.
-	function moveZBlock(arr, inSet, mode) {
+	// v0.9.1: ONE global paint order over nodes AND links (tikzGen.drawOrderTokens).
+	// The old per-array moves could never put a shape behind its links, because
+	// links lived in a layer below every node — exactly the user's "links not
+	// visible when I sent the rectangle back" report. The move now reorders the
+	// merged token list and writes dense `z` values back onto the items; the
+	// canvas render and the TikZ export both read that order, so the two surfaces
+	// can never disagree about what covers what.
+	function zOrder(mode) {
+		var z = zSetForSelection();
+		if (!z) return;
+		var toks = tikzGen.drawOrderTokens(model.nodes, model.edges);
+		function itemOf(t) { return t.kind === 'edge' ? model.edges[t.index] : model.nodes[t.index]; }
+		function inSet(t) {
+			var it = itemOf(t);
+			return t.kind === 'edge' ? (!!z.set[it.from] || !!z.set[it.to]) : !!z.set[it.id];
+		}
+		// front/back pin the block to an end; fwd/back1 swap it one slot with its
+		// nearest neighbour on that side (insertion index derived in rest-space so
+		// non-contiguous picks stay sane).
 		var picked = [], rest = [], i;
-		for (i = 0; i < arr.length; i++) (inSet(arr[i]) ? picked : rest).push(arr[i]);
-		if (!picked.length) return false;
+		for (i = 0; i < toks.length; i++) (inSet(toks[i]) ? picked : rest).push(toks[i]);
+		if (!picked.length) return;
 		var a = -1, cnt = 0;
-		for (i = 0; i < arr.length; i++) {
-			if (!inSet(arr[i])) { cnt++; continue; }
+		for (i = 0; i < toks.length; i++) {
+			if (!inSet(toks[i])) { cnt++; continue; }
 			if (a < 0) a = cnt;
 		}
 		var idx;
 		if (mode === 'front') idx = rest.length;
 		else if (mode === 'back') idx = 0;
-		else if (mode === 'fwd') { if (a + 1 > rest.length) return false; idx = a + 1; }
-		else { if (a <= 0) return false; idx = a - 1; }
-		var out = [];
-		for (i = 0; i < idx; i++) out.push(rest[i]);
-		for (i = 0; i < picked.length; i++) out.push(picked[i]);
-		for (i = idx; i < rest.length; i++) out.push(rest[i]);
-		arr.length = 0;
-		for (i = 0; i < out.length; i++) arr.push(out[i]);
-		return true;
-	}
-	function zOrder(mode) {
-		var z = zSetForSelection();
-		if (!z) return;
+		else if (mode === 'fwd') { if (a + 1 > rest.length) return; idx = a + 1; }
+		else { if (a <= 0) return; idx = a - 1; }
+		var out = rest.slice(0, idx).concat(picked, rest.slice(idx));
 		// Record only when something can actually move — a no-op at the edge must
 		// not consume the next Ctrl+Z (B11 class, found in cycle-8 hunt).
-		var movedNodes = false, movedEdges = false;
-		var canN = zCanMove(model.nodes, function (n) { return !!z.set[n.id]; }, mode);
-		var canE = zCanMove(model.edges, function (e) { return !!z.set[e.from] || !!z.set[e.to]; }, mode);
-		if (canN || canE) recordStep();
-		movedNodes = moveZBlock(model.nodes, function (n) { return !!z.set[n.id]; }, mode);
-		movedEdges = moveZBlock(model.edges, function (e) { return !!z.set[e.from] || !!z.set[e.to]; }, mode);
-		if (!movedNodes && !movedEdges) return;
+		var noop = out.length === toks.length;
+		for (i = 0; noop && i < out.length; i++) noop = out[i].kind === toks[i].kind && out[i].index === toks[i].index;
+		if (noop) return;
+		recordStep();
+		for (i = 0; i < out.length; i++) itemOf(out[i]).z = i;
 		setStatus(true, 'Z-order: ' + ({ front: 'front', back: 'back', fwd: 'forward', back1: 'backward' })[mode]);
 		render();
-	}
-	// Pure feasibility twin of moveZBlock: same index maths, no mutation.
-	function zCanMove(arr, inSet, mode) {
-		var picked = 0, restLen = 0, a = -1, cnt = 0, i;
-		for (i = 0; i < arr.length; i++) {
-			if (inSet(arr[i])) { picked++; if (a < 0) a = cnt; }
-			else { restLen++; cnt++; }
-		}
-		if (!picked) return false;
-		if (mode === 'fwd') return a + 1 <= restLen;
-		if (mode === 'back1') return a > 0;
-		return true; // front/back always move when something is picked
 	}
 
 	function cloneSelectionAsGroup() {
@@ -3711,8 +3784,13 @@
 					card.draggable = true;
 					card.title = item.label + ' — imported SVG';
 					// v0.8.9: shimmer placeholder until the lazy byte batch lands.
+					// v0.9.1: a rebuild (rename / import / removal) must not blank cards
+					// whose bytes already landed — paint from the cache too, or the
+					// shimmer sticks forever (cached ids are skipped by the fetch queue,
+					// so nothing would ever swap them back in).
+					var prevSrc = item.src || libSrcCache[item.id];
 					card.innerHTML = '<div class="lib-head"><span class="lib-name">' + escapeHtml(item.label) + '</span></div>' +
-						'<div class="lib-preview">' + (item.src ? '<img src="' + svgDataUri(item.src) + '" alt="">' : '<div class="lib-imgpending"></div>') + '</div>' +
+						'<div class="lib-preview">' + (prevSrc ? '<img src="' + svgDataUri(prevSrc) + '" alt="">' : '<div class="lib-imgpending"></div>') + '</div>' +
 						'<div class="lib-sub">IMPORTED</div>';
 					card.addEventListener('click', function () {
 						if (tool !== 'select') setTool('select');
@@ -4140,7 +4218,11 @@
 	var sendBwd = document.getElementById('sendBwdBtn');
 	if (sendBwd) sendBwd.addEventListener('click', function () { orderSelected(-1); });
 	if (labelFontDd) labelFontDd.addEventListener('change', function () { applyRowFont('fontFamily', labelFontDd.value); });
-	if (labelSizeDd) labelSizeDd.addEventListener('change', function () { applyRowFont('fontSize', labelSizeDd.value); });
+	if (labelSizeDd) labelSizeDd.addEventListener('change', function () {
+		// v0.9.1: numeric pt in, numeric pt onto the model; empty clears to base.
+		var v = parseFloat(labelSizeDd.value);
+		applyRowFont('fontSize', isNaN(v) ? '' : v);
+	});
 
 	// ---- style overrides: fill / stroke / line width / canvas background ----
 	var fillColorInput = document.getElementById('fillColorInput');
@@ -4398,7 +4480,7 @@
 		// v0.8.5: the swatch mirrors named colours AND custom hexes.
 		if (textColorSwatch) textColorSwatch.style.background = (n && n.textColor && (SWATCH_CSS[n.textColor] || (/^#[0-9a-fA-F]{6}$/.test(n.textColor) ? n.textColor : ''))) || '#e8eaed';
 		if (labelFontDd) labelFontDd.value = (n && n.fontFamily) || '';
-		if (labelSizeDd) labelSizeDd.value = (n && n.fontSize) || '';
+		if (labelSizeDd) labelSizeDd.value = (n && typeof n.fontSize === 'number') ? String(n.fontSize) : '';
 		if (fillColorInput) fillColorInput.value = (n && n.fillColor) || '#2f6fed';
 		var eSel = selectedEdge();
 		if (strokeColorInput) strokeColorInput.value = (n && n.strokeColor) || (eSel && eSel.color) || '#f0b429';
@@ -4893,7 +4975,7 @@
 		var l = el('path', { id: 'connectPreview', d: egp.d, 'class': 'edge-line connect-preview', fill: 'none' });
 		var dash = connectDrag.ls === 'dashed' ? '6 4' : connectDrag.ls === 'dashdot' ? '9 3 2 3' : '';
 		if (dash) l.setAttribute('stroke-dasharray', dash);
-		edgeLayer.appendChild(l);
+		previewLayer.appendChild(l);
 	}
 
 	// ---------- drawing tools (phase 8b) ----------
@@ -4998,7 +5080,7 @@
 			var live = (Math.hypot(c.x - ep.sx, c.y - ep.sy) < 0.5 || Math.hypot(c.x - ep.ex, c.y - ep.ey) < 0.5);
 			g.appendChild(el('circle', { cx: c.x, cy: c.y, r: rad, 'class': 'snap-dot' + (live ? ' snap-dot-active' : '') }));
 		}
-		edgeLayer.appendChild(g);
+		previewLayer.appendChild(g);
 	}
 
 	function r2(v) { return Math.round(v * 100) / 100; } // export precision: model must match what nodeSnippet emits
@@ -5045,7 +5127,7 @@
 	function drawPenPreview() {
 		removeDrawPreview();
 		if (!penDrag || penDrag.pts.length < 2) return;
-		// edgeLayer lives INSIDE the pan/zoom-transformed viewport group, so the
+		// previewLayer lives INSIDE the pan/zoom-transformed viewport group, so the
 		// samples go in as raw world px — pre-transforming here double-applies
 		// pan/zoom and throws the preview far from the cursor.
 		var d = '';
@@ -5053,7 +5135,7 @@
 			var p = penDrag.pts[i];
 			d += (i === 0 ? 'M' : ' L') + Math.round(p[0]) + ',' + Math.round(p[1]);
 		}
-		edgeLayer.appendChild(el('path', { d: d, 'class': 'edge-line connect-preview', fill: 'none' }));
+		previewLayer.appendChild(el('path', { d: d, 'class': 'edge-line connect-preview', fill: 'none' }));
 	}
 
 	// Perpendicular distance from p to the segment a→b (RDP core).
@@ -6438,6 +6520,9 @@
 		if (libImgScheduled || !libImgQueue.length) return;
 		libImgScheduled = true;
 		setTimeout(function () {
+			// Re-check the channel at fire time: a queued batch must not throw if
+			// the webview (or its API) went away between queueing and draining.
+			if (!window.webviewApi || typeof window.webviewApi.postMessage !== 'function') { libImgScheduled = false; return; }
 			var batch = libImgQueue.splice(0, 24);
 			libImgScheduled = false;
 			for (var b = 0; b < batch.length; b++) libImgPending[batch[b]] = true;
@@ -6458,6 +6543,13 @@
 					trace('lib-images: ' + got + ' item(s) cached');
 					refreshLibImageCards();
 					if (viewRepaint) viewRepaint(); // render() is scoped to start()
+				}
+				// v0.9.1: budgeted responses — the plugin caps bytes per hop, so a
+				// library bigger than the cap answers partial; keep draining the
+				// remainder instead of leaving shimmer cards behind forever.
+				if (res && res.ok) {
+					var missing = batch.filter(function (bid) { return !libSrcCache[bid]; });
+					if (missing.length) setTimeout(function () { requestLibImages(missing); }, 0);
 				}
 			}, function () {
 				for (var c = 0; c < batch.length; c++) delete libImgPending[batch[c]];

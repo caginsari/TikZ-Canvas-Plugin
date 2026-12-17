@@ -81,7 +81,8 @@ describe('imported SVG library (phase 9)', () => {
 		expect(exportedModel().nodes.map((n: El) => n.imageId)).toContain('item-b');
 
 		// The image node renders a glyph with a nested <image> (scriptless data URI)
-		const nodeLayer = svgEl.children[1].children[1]; // viewport > nodes
+		// v0.9.1: merged content layer (nodes + links) — look it up by id, not slot.
+		const nodeLayer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const imageGs = nodeLayer.children.filter((c: El) => c._classes && c._classes.has('node') && c.dataset.id).map((c: El) => c.dataset.id);
 		expect(imageGs.length).toBeGreaterThan(0);
 		const imageNodeG = nodeLayer.children.find((c: El) => c._classes && c._classes.has('node') && c.dataset.id === exportedModel().nodes[0].id);

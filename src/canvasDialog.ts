@@ -639,7 +639,7 @@ export function buildHtml(initJson: string, embedInit: boolean): string {
     <button id="styleToggleBtn" class="tbtn ghost icon-only" title="Show the style panel — switches the right panel to the Inspector tab" aria-label="Show the style panel"><span class="tbtn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg></span></button>
     <span class="sep"></span>
     <span class="dd" title="Label font family — applies to the selected element"><select id="labelFontDd" style="max-width:130px"><option value="">Default font</option><option value="sffamily">Sans (sffamily)</option><option value="rmfamily">Serif (rmfamily)</option><option value="ttfamily">Mono (ttfamily)</option></select></span>
-    <span class="dd" title="Label size — applies to the selected element"><select id="labelSizeDd" style="max-width:64px"><option value="">Default</option><option value="normalsize">Normal</option><option value="large">Large</option><option value="Large">Larger</option><option value="LARGE">Larger+</option><option value="huge">Huge</option><option value="Huge">Huge+</option></select></span>
+    <span class="dd" title="Label size in points — the one owner of label size (node scale never touches it)"><input id="labelSizeDd" type="number" min="4" max="96" step="0.5" style="max-width:64px"></span>
     <button id="boldBtn" class="tbtn icon-only" title="Bold — applies to the selected element (same as Inspector → Font weight)"><b style="font-size:13px">B</b></button>
     <button id="italicBtn" class="tbtn icon-only" title="Italic — applies to the selected element (same as Inspector → Font weight)"><i>I</i></button>
     <button id="underlineBtn" class="tbtn icon-only" title="Underline — applies to the selected element (same as Inspector → Underline)"><u>U</u></button>
@@ -1124,7 +1124,18 @@ async function openTikzCanvasInner(
 		if (!Array.isArray(ids) || ids.length === 0) return out;
 		const want = new Set(ids.map(String));
 		const lib = await loadSvgsLibrary(await joplin.plugins.dataDir());
-		for (const l of lib.libraries) for (const it of l.items) if (want.has(it.id)) out[it.id] = it.src;
+		// v0.9.1: byte budget per hop — a photo-heavy library used to answer in one
+		// multi-megabyte message (the "imported previews never appear" report).
+		// The view re-requests whatever is missing, so a capped response simply
+		// drains over more hops instead of failing whole.
+		let budget = 1500 * 1024;
+		for (const l of lib.libraries) for (const it of l.items) {
+			if (!want.has(it.id)) continue;
+			const size = typeof it.src === 'string' ? it.src.length : 0;
+			if (size > budget && Object.keys(out).length > 0) continue; // leave for the next hop
+			budget -= size;
+			out[it.id] = it.src;
+		}
 		return out;
 	};
 	// v0.8.9: one IPC hop for N previews instead of N round-trips that used to

@@ -19,8 +19,9 @@ const NODES = [
 function edgeGroups(): El[] {
 	const svg = registry['canvas'] as El;
 	const viewport = svg.children.find((c: El) => c._attrs && c._attrs.id === 'viewport');
-	const edges = viewport.children.find((c: El) => c._attrs && c._attrs.id === 'edges');
-	return edges.children.slice();
+	// v0.9.1: merged content layer — links are the .edge-class <g>s in it.
+	const layer = viewport.children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
+	return layer.children.filter((c: El) => c._classes.has('edge'));
 }
 
 function nodeEl(id: string): El {

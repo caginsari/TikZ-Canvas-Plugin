@@ -11,3 +11,4 @@ probe*.js
 
 # generated boot-smoke bundle (esbuild tests/canvasHarness.ts)
 smoke-harness.cjs
+.mv/

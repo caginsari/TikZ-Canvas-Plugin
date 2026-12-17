@@ -24,7 +24,7 @@ type El = any;
 describe('icon/image label counter-transform', () => {
 	it('labels carry the inverse transform and never scale/rotate', async () => {
 		await bootView();
-		const nodeLayer = svgEl.children[1].children[1];
+		const nodeLayer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 
 		const routerG = nodeLayer.children.find((c: El) => c.dataset.id === 'n0');
 		const routerLabel = (function find(n: El): El | null {

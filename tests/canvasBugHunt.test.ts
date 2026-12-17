@@ -31,8 +31,10 @@ function flush(): Promise<void> { return new Promise((r) => setTimeout(r, 0)); }
 function edgeGroups(): El[] {
 	const svg = registry['canvas'] as El;
 	const viewport = svg.children.find((c: El) => c._attrs && c._attrs.id === 'viewport');
-	const edges = viewport.children.find((c: El) => c._attrs && c._attrs.id === 'edges');
-	return edges.children.filter((c: El) => c._classes.has('edge'));
+	// v0.9.1: nodes and links share ONE merged layer (global paint order); the
+	// link <g>s are exactly the ones carrying the .edge class.
+	const layer = viewport.children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
+	return layer.children.filter((c: El) => c._classes.has('edge'));
 }
 
 function toolBtn(name: string): El { return toolbarBtns.find((b) => b.dataset.tool === name); }
@@ -120,7 +122,7 @@ describe('bug-hunt cycle 3 regressions', () => {
 		const svg = registry['canvas'] as El;
 		const vp = svg.children.find((c: El) => c._attrs && c._attrs.id === 'viewport');
 		const nodesLayer = () => vp.children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
-		const edgeLayer = () => vp.children.find((c: El) => c._attrs && c._attrs.id === 'edges');
+		const edgeLayer = () => vp.children.find((c: El) => c._attrs && c._attrs.id === 'nodes'); // v0.9.1 merged layer
 		// Draw + style a fresh inter-member link FIRST so the test does not depend
 		// on whatever earlier tests in this file left in the shared model.
 		fire(toolBtn('edge'), 'click', {});

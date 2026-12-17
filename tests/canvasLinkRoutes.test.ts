@@ -224,5 +224,6 @@ function nodeEl(id: string): El {
 function edgeLayer(): El {
 	const svg = registry['canvas'] as El;
 	const viewport = svg.children.find((c: El) => c._attrs && c._attrs.id === 'viewport');
-	return viewport.children.find((c: El) => c._attrs && c._attrs.id === 'edges');
+	// v0.9.1: merged content layer (nodes + links interleaved by global z).
+	return viewport.children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 }

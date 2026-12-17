@@ -25,7 +25,7 @@ describe('ctrl+click multi-selection', () => {
 		fire(registry['canvasWrap'] as El, 'drop', { clientX: 600, clientY: 500, dataTransfer: { getData: () => 'firewall' } });
 		const m = exportedModel();
 		expect(m.nodes).toHaveLength(3);
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g0 = layer.children.find((c: El) => c.dataset.id === m.nodes[0].id);
 		const g1 = layer.children.find((c: El) => c.dataset.id === m.nodes[1].id);
 		const g2 = layer.children.find((c: El) => c.dataset.id === m.nodes[2].id);
@@ -98,7 +98,7 @@ describe('ctrl+click multi-selection', () => {
 		const m = exportedModel();
 		fire(registry['zoomIn'] as El, 'click', {});
 
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g0 = layer.children.find((c: El) => c.dataset.id === m.nodes[0].id);
 		const g1 = layer.children.find((c: El) => c.dataset.id === m.nodes[1].id);
 		fire(g0 as El, 'pointerdown', { button: 0, pointerId: 30, clientX: 300, clientY: 300 });

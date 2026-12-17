@@ -17,7 +17,7 @@ describe('B/I/U label formatting', () => {
 		await bootView();
 		fire(registry['canvasWrap'] as El, 'drop', { clientX: 300, clientY: 300, dataTransfer: { getData: () => 'rect' } });
 		const id = exportedModel().nodes[0].id;
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const gOf = () => layer.children.find((c: El) => c.dataset.id === id);
 		const labelOf = () => gOf().children.find((c: El) => c.tagName === 'TEXT');
 
@@ -59,7 +59,7 @@ describe('B/I/U label formatting', () => {
 		fire(registry['canvasWrap'] as El, 'drop', { clientX: 300, clientY: 300, dataTransfer: { getData: () => 'rect' } });
 		const m = exportedModel();
 		const id = m.nodes[m.nodes.length - 1].id; // test 1's node may still exist (cached module)
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g = layer.children.find((c: El) => c.dataset.id === id);
 		fire(g as El, 'pointerdown', { button: 0, pointerId: 51, clientX: 300, clientY: 300 });
 		fire(registry['canvas'] as El, 'pointerup', {});
@@ -87,7 +87,7 @@ describe('B/I/U label formatting', () => {
 		const m2 = exportedModel();
 		const tn2 = m2.nodes[m2.nodes.length - 1];
 		expect(tn2.fontWeight).toBe('bold');
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g = layer.children.find((c: El) => c.dataset.id === tn2.id);
 		const tEl = g.children.find((c: El) => c.tagName === 'TEXT');
 		expect(tEl.getAttribute('font-weight')).toBe('bold');

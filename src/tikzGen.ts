@@ -46,8 +46,16 @@ export interface CanvasNode {
 	imgSrc?: string;
 	/** Label font family as a LaTeX family command ('rmfamily'|'sffamily'|'ttfamily'). Absent = document default. */
 	fontFamily?: string;
-	/** Label size as a LaTeX size command ('small'|'large'|'Large'|'huge'). Absent = the element's base size. */
-	fontSize?: string;
+	/** v0.9.1: label size in POINTS (number) — the canvas renders it at pt×96/72 px
+	 *  and the export emits \fontsize{N}{1.2N}\selectfont, so both surfaces agree.
+	 *  Legacy documents may still carry a LaTeX size NAME ('large', 'Huge'…); those
+	 *  are mapped through FONT_PT_LEGACY everywhere they are read. Absent = base. */
+	fontSize?: number | string;
+	/** v0.9.1: global paint order — written by the canvas z-order operations.
+	 *  Nodes AND links interleave by it on canvas and export alike, so sending a
+	 *  shape to the back really puts it behind its links. Absent = legacy layering
+	 *  (links under the shapes). */
+	z?: number;
 	/** v0.9.0: explicit label placement relative to the body — 'above'|'below'|'left'|'right'.
 	 *  Absent = the type default (shapes/text inside, icons below, strokes above). */
 	labelPos?: 'above' | 'below' | 'left' | 'right';
@@ -141,6 +149,8 @@ export interface CanvasEdge {
 	 * adds the `from` one. Absent = none (the historical link look).
 	 */
 	arrow?: 'none' | 'end' | 'both';
+	/** v0.9.1: global paint order — see CanvasNode.z. Links interleave with nodes. */
+	z?: number;
 	/** Stroke colour (CSS hex) — the link's \draw option. */
 	color?: string;
 	/** Stroke width in pt — overrides `link/.style={thick}`. */
@@ -634,10 +644,11 @@ function nodeTransform(node: CanvasNode): { sx: number; sy: number; rot: number 
  * The scope options wrapping one element: shift (always) plus
  * scale/xscale+yscale and rotate (only when non-identity). `transform shape`
  * is deliberately NOT set on the scope — it would stretch/rotate label text
- * along with the element. Nodes that need it (the invisible icon carrier so
- * edges clip to the scaled glyph, the image placeholder box) carry it as a
- * per-node option instead. Text nodes whose body IS the text (equations)
- * transform with the node, like the basic shapes.
+ * along with the element. v0.9.1 removed the last per-family exception: a
+ * label's size is now owned by its font size alone (a point number), never by
+ * the node's scale, so NO family transforms its text anymore. Nodes that need
+ * the transform for geometry (the invisible icon carrier so edges clip to the
+ * scaled glyph, the image placeholder box) carry it as a per-node option.
  */
 function scopeOptions(node: CanvasNode): string {
 	const { sx, sy, rot } = nodeTransform(node);
@@ -649,17 +660,69 @@ function scopeOptions(node: CanvasNode): string {
 	if (rot !== 0) {
 		opts.push(`rotate={${round2(rot)}}`);
 	}
-	// Basic shapes carry their label INSIDE the shape body — the shape and its
-	// text transform together, so the scope keeps `transform shape`. The same
-	// applies to text nodes whose body IS the text (equations resize/rotate
-	// with the node). Every other family transforms its glyph through
-	// coordinates (pics, the image placeholder) and keeps label text upright
-	// via per-node transform shape.
-	if ((sx !== 1 || sy !== 1 || rot !== 0) &&
-		(node.type === 'rect' || node.type === 'circle' || node.type === 'diamond' || node.type === 'text')) {
-		opts.push('transform shape');
-	}
 	return opts.join(', ');
+}
+
+/**
+ * v0.9.1: legacy LaTeX size NAME → points. The old four/seven-tier table was a
+ * canvas-pixel map; these are the same tiers converted to pt (px × 0.75) so an
+ * untouched document keeps its exact rendered size on both surfaces while every
+ * new write stores a plain number.
+ */
+export const FONT_PT_LEGACY: Record<string, number> = {
+	small: 7.5, normalsize: 8.25, large: 9.75, Large: 11.25, LARGE: 12.75, huge: 13.5, Huge: 15.75,
+};
+
+/** The point size of a node's label, legacy names mapped; null = element base. */
+export function fontPtOf(node: { fontSize?: number | string }): number | null {
+	if (typeof node.fontSize === 'number' && isFinite(node.fontSize)) return node.fontSize;
+	if (typeof node.fontSize === 'string' && FONT_PT_LEGACY[node.fontSize]) return FONT_PT_LEGACY[node.fontSize];
+	return null;
+}
+
+/**
+ * The size switch inside a `font=…` option: a numeric point size becomes the
+ * explicit \fontsize sequence (canvas and PDF then agree to the decimal), a
+ * legacy name is mapped through FONT_PT_LEGACY first, and absence falls back to
+ * the element's base switch.
+ */
+function fontSizeSwitch(node: CanvasNode, base: string): string {
+	const pt = fontPtOf(node);
+	if (!pt) return '\\' + base;
+	return `\\fontsize{${round2(pt)}}{${round2(pt * 1.2)}}\\selectfont`;
+}
+
+/** One entry of the global paint order: which item, from which array. */
+export interface DrawToken { kind: 'node' | 'edge'; index: number; }
+
+/**
+ * v0.9.1: THE draw order, shared by the canvas renderer and the TikZ export so
+ * the two surfaces can never disagree about what covers what (the user's
+ * "rendered image is much more different than the canvas" report was exactly
+ * this gap: links painted over shapes in the compile, under them on canvas).
+ *
+ * Once any item carries an explicit `z` (written by the canvas z-order moves),
+ * nodes and links interleave by it — send-to-back really puts a shape behind
+ * its links. Items without `z` paint last (newest on top). With no `z` anywhere
+ * the historical order is kept: shapes first, links painted over them — the
+ * sequence the TikZ export has always emitted, so an untouched document
+ * compiles byte-identically and a container-like shape never swallows its
+ * links on either surface.
+ */
+export function drawOrderTokens(nodes: CanvasNode[], edges: CanvasEdge[]): DrawToken[] {
+	const hasZ = nodes.some((n) => typeof n.z === 'number') || edges.some((e) => typeof e.z === 'number');
+	if (!hasZ) {
+		const toks: DrawToken[] = [];
+		nodes.forEach((_, i) => toks.push({ kind: 'node', index: i }));
+		edges.forEach((_, i) => toks.push({ kind: 'edge', index: i }));
+		return toks;
+	}
+	const TOP = Number.MAX_SAFE_INTEGER;
+	const scored: Array<DrawToken & { z: number; tie: number }> = [];
+	nodes.forEach((n, i) => scored.push({ kind: 'node', index: i, z: typeof n.z === 'number' ? n.z : TOP, tie: i }));
+	edges.forEach((e, i) => scored.push({ kind: 'edge', index: i, z: typeof e.z === 'number' ? e.z : TOP, tie: nodes.length + i }));
+	scored.sort((a, b) => (a.z - b.z) || (a.tie - b.tie));
+	return scored.map((t) => ({ kind: t.kind, index: t.index }));
 }
 
 /**
@@ -705,7 +768,7 @@ function fontOption(node: CanvasNode, base: 'small' | 'scriptsize' = 'small'): s
 	if (fw === 'bold' || fw === 'bolditalic') parts.push('\\bfseries');
 	if (fw === 'italic' || fw === 'bolditalic') parts.push('\\itshape');
 	if (node.fontFamily) parts.push('\\' + node.fontFamily);
-	parts.push(node.fontSize ? '\\' + node.fontSize : '\\' + base);
+	parts.push(fontSizeSwitch(node, base));
 	return 'font=' + parts.join('');
 }
 
@@ -856,7 +919,7 @@ function outsideLabelOption(node: CanvasNode, base: 'small' | 'scriptsize' = 'sm
 	const fw = node.fontWeight || '';
 	if (fw === 'bold' || fw === 'italic' || fw === 'bolditalic') sw.push(fw === 'bold' ? '\\bfseries' : fw === 'italic' ? '\\itshape' : '\\bfseries\\itshape');
 	if (node.fontFamily) sw.push('\\' + node.fontFamily);
-	sw.push(node.fontSize ? '\\' + node.fontSize : '\\' + base);
+	sw.push(fontSizeSwitch(node, base));
 	const tc = textColorOption(node);
 	if (tc) sw.push(`\\color{${tc.slice('text='.length)}}`);
 	// The separator space is load-bearing: LaTeX control words swallow letters,
@@ -871,8 +934,10 @@ function labelFromOpt(opts: string): string | null {
 	if (!m) return null;
 	let t = m[1].replace(/\\color\{[\w]+\}/g, '');
 	// Switch sequence + its separator space come off together; without the \s*
-	// a hand-written `\smallCore` (no space) would strip to nothing.
-	t = t.replace(/^((?:\\[a-zA-Z]+)+)\s*/, '');
+	// a hand-written `\smallCore` (no space) would strip to nothing. v0.9.1:
+	// brace groups ride along so a numeric `\fontsize{N}{M}\selectfont` strips
+	// back to the plain label text.
+	t = t.replace(/^((?:\\[a-zA-Z]+(?:\{[^{}]*\})*)+)\s*/, '');
 	return unescapeLatex(t);
 }
 
@@ -1294,7 +1359,7 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 	const bgColor = HEX_RE.test(model.background || '') ? customColorName(model.background!) : 'white';
 	lines.push(`  \\fill[${bgColor}] (${round2(minX)},${round2(minY)}) rectangle (${round2(maxX)},${round2(maxY)});`);
 
-	for (const node of model.nodes) {
+	const emitNode = (node: CanvasNode) => {
 		// Image nodes whose PNG could not be staged fall back to the dashed box
 		// instead of referencing a missing file (which would fail the compile).
 		const snippet = node.type === 'image' && !node.snippet && unresolvedImageNodeIds?.includes(node.id)
@@ -1306,9 +1371,9 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 		if (node.group) lines.push(`  % tikz-group:${node.group}`);
 		for (const l of snippet.split('\n')) lines.push(`    ${l}`);
 		lines.push('  \\end{scope}');
-	}
+	};
 
-	for (const edge of model.edges) {
+	const emitEdge = (edge: CanvasEdge) => {
 		let style = 'link';
 		// Stroke pattern: TikZ's own dash patterns mirror the canvas preview
 		// (stroke-dasharray 6 4 ↔ dashed, 9 3 2 3 ↔ dash dot).
@@ -1361,6 +1426,12 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 			}
 		}
 		lines.push(`  \\draw[${style}] ${pathPart}${labelPart};`);
+	};
+
+	// v0.9.1: ONE global paint order for both surfaces (see drawOrderTokens).
+	for (const tok of drawOrderTokens(model.nodes, model.edges)) {
+		if (tok.kind === 'node') emitNode(model.nodes[tok.index]);
+		else emitEdge(model.edges[tok.index]);
 	}
 
 	lines.push(`  ${CANVAS_MODEL_PREFIX}${JSON.stringify(model)}`);
@@ -1520,7 +1591,7 @@ export interface ParsedStyle {
 	underline?: boolean;
 	textColor?: string;
 	fontFamily?: string;
-	fontSize?: string;
+	fontSize?: number | string;
 	/** v0.8.5: recovered from `rounded corners=…mm` (rect/text bodies). */
 	cornerRadius?: number;
 	/** v0.9.0: outside-label placement — recovered from a `label=pos:{…}` option
@@ -1572,7 +1643,9 @@ function parseStyleOptions(opts: string, colorMap?: Record<string, string>): Par
 	if (al && al[1] !== 'center') style.align = al[1] as 'left' | 'right';
 	// The font value is a LaTeX switch sequence, e.g. `\sffamily\Large\bfseries`
 	// (older exports are just `\small` / `\bfseries\small`) — decompose it.
-	const fv = /font=((?:\\[a-zA-Z]+)+)/.exec(opts);
+	// v0.9.1: the capture tolerates brace groups so `\fontsize{N}{M}` survives
+	// (the old control-word-only capture stopped at the first `{`).
+	const fv = /font=((?:\\[a-zA-Z]+(?:\{[^{}]*\})*)+)/.exec(opts);
 	if (fv) {
 		const v = fv[1];
 		// v0.8.5: B and I are independent — a sequence carrying both switches
@@ -1588,12 +1661,22 @@ function parseStyleOptions(opts: string, colorMap?: Record<string, string>): Par
 		// size is one of the larger commands. The v0.8.5 tiers (normalsize/
 		// LARGE/Huge) recover too; \LARGE and \Large are case-distinct so the
 		// tests cannot collide.
-		if (/\\normalsize/.test(v)) style.fontSize = 'normalsize';
-		else if (/\\LARGE/.test(v)) style.fontSize = 'LARGE';
-		else if (/\\Huge/.test(v)) style.fontSize = 'Huge';
-		else if (/\\Large/.test(v)) style.fontSize = 'Large';
-		else if (/\\huge/.test(v)) style.fontSize = 'huge';
-		else if (/\\large/.test(v)) style.fontSize = 'large';
+		// v0.9.1: sizes are points now — `\fontsize{N}{M}` reads back as N, and a
+		// legacy size command is mapped to the same point value so a round-trip
+		// through the parser upgrades an old document instead of freezing it.
+		const fszM = /\\fontsize\{([\d.]+)\}\{[\d.]+\}/.exec(v);
+		if (fszM) style.fontSize = parseFloat(fszM[1]);
+		else {
+			// The base switch (\small) is what every generated label already
+			// carries — mapping it would stamp a fontSize onto every parsed node.
+			// Only an EXPLICIT larger tier upgrades one. (Trade-off: a hand-written
+			// `font=\small` on a stroke, whose base is \scriptsize, reads back as
+			// the base — visually one step, and canvas can still set 7.5 numerically.)
+			for (const legacy of Object.keys(FONT_PT_LEGACY)) {
+				if (legacy === 'small') continue;
+				if (v.includes('\\' + legacy)) { style.fontSize = FONT_PT_LEGACY[legacy]; break; }
+			}
+		}
 	}
 	// v0.8.5: `[\w]+` so generated hex colour names (tk…) survive the capture;
 	// a name the document \definecolor'd maps back to its hex via colorMap —

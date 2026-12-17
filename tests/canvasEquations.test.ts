@@ -36,7 +36,7 @@ describe('round 11 (equations, typography, align/order)', () => {
 		expect(exportedModel().nodes[exportedModel().nodes.length - 1].label).toBe('$$\\frac{a}{b}$$');
 
 		// the canvas shows the TeX source, styled as math (the note renders real math)
-		const eqG = svgEl.children[1].children[1].children.find((c: El) => c.dataset.id === eq1.id);
+		const eqG = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes').children.find((c: El) => c.dataset.id === eq1.id);
 		const labelEl = (function find(n: El): El | null {
 			for (const c of n.children) { if (c.tagName === 'TEXT') return c; const r = find(c); if (r) return r; }
 			return null;
@@ -49,7 +49,7 @@ describe('round 11 (equations, typography, align/order)', () => {
 		// pressing the equation again selects it instead of placing another —
 		// and the equation is DRAGGABLE (press → move → release moves it).
 		const countAfterPlace = exportedModel().nodes.length;
-		const eqG0 = svgEl.children[1].children[1].children.find((c: any) => c.dataset.id === eq1.id);
+		const eqG0 = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes').children.find((c: any) => c.dataset.id === eq1.id);
 		fire(eqG0, 'pointerdown', { button: 0, pointerId: 9, clientX: 480, clientY: 260 });
 		fire(registry['canvas'] as any, 'pointerup', {});
 		expect(exportedModel().nodes.length).toBe(countAfterPlace); // no new node
@@ -84,11 +84,11 @@ describe('round 11 (equations, typography, align/order)', () => {
 		fontDd.value = 'sffamily';
 		fire(fontDd, 'change', {});
 		const sizeDd = registry['labelSizeDd'] as El;
-		sizeDd.value = 'large';
+		sizeDd.value = '13'; // v0.9.1: numeric pt in the format row
 		fire(sizeDd, 'change', {});
 		const styled = exportedModel().nodes.find((n: any) => n.id === eq2.id);
 		expect(styled.fontFamily).toBe('sffamily');
-		expect(styled.fontSize).toBe('large');
+		expect(styled.fontSize).toBe(13);
 		expect((registry['inspFamily'] as El).value).toBe('sffamily'); // Inspector mirrors
 
 		// --- 4) drop two icons, select the first, align + reorder ---
@@ -96,8 +96,8 @@ describe('round 11 (equations, typography, align/order)', () => {
 		fire(registry['canvasWrap'] as El, 'drop', { clientX: 900, clientY: 300, dataTransfer: { getData: () => 'switch' } });
 		const routerId = exportedModel().nodes[before].id; // the router is the 3rd node
 		const routerIdx = before;
-		const routerG = svgEl.children[1].children[1].children.find((c: El) => c.dataset.id === routerId);
-		if (!routerG) throw new Error('router g missing: ids=' + svgEl.children[1].children[1].children.map((c: El) => c.dataset.id).join(',') + ' modelIds=' + exportedModel().nodes.map((n: any) => n.id).join(','));
+		const routerG = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes').children.find((c: El) => c.dataset.id === routerId);
+		if (!routerG) throw new Error('router g missing: ids=' + svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes').children.map((c: El) => c.dataset.id).join(',') + ' modelIds=' + exportedModel().nodes.map((n: any) => n.id).join(','));
 		fire(routerG, 'pointerdown', { button: 0, pointerId: 6, clientX: 300, clientY: 300 });
 
 		fire(registry['alignCenterHBtn'] as El, 'click', {});

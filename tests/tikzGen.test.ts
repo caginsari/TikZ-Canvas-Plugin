@@ -74,9 +74,11 @@ describe('generateTikz', () => {
 			edges: [],
 		};
 		const out = generateTikz(m);
-		// A text node's body IS the text: the scope must carry transform shape
-		// so the exported equation scales with the node (like the canvas).
-		expect(out).toContain('\\begin{scope}[shift={(0,0)}, scale={2}, transform shape]');
+		// v0.9.1: a label's size belongs to its font size ALONE — the scope scales
+		// the body but never `transform shape`s the text (the canvas counter-scales
+		// its labels for exactly this reason, so both surfaces agree).
+		expect(out).toContain('\\begin{scope}[shift={(0,0)}, scale={2}]');
+		expect(out).not.toContain('transform shape');
 		expect(out).toContain('\\node[font=\\small] (t0) at (0,0) {$$\\frac{a}{b}$$};');
 		// upright text stays upright: an unscaled text node has no transform shape
 		const plain = generateTikz({ nodes: [{ id: 't1', type: 'text', x: 0, y: 0, label: 'hi' }], edges: [] });
@@ -242,12 +244,15 @@ describe('inspector v2 style options (phase 8a)', () => {
 	});
 
 	it('composes font family/size/weight into one font switch and round-trips it', () => {
-		const node: CanvasNode = { id: 'n0', type: 'text', x: 0, y: 0, label: 'hi', fontFamily: 'sffamily', fontSize: 'Large', fontWeight: 'bold' };
+		const node: CanvasNode = { id: 'n0', type: 'text', x: 0, y: 0, label: 'hi', fontFamily: 'sffamily', fontSize: 11.25, fontWeight: 'bold' };
 		const snippet = nodeSnippet(node);
-		expect(snippet).toContain('font=\\bfseries\\sffamily\\Large'); // weight, family, size
+		expect(snippet).toContain('font=\\bfseries\\sffamily\\fontsize{11.25}{13.5}\\selectfont'); // weight, family, size
+		// a legacy tier NAME maps to the same numeric emission (old docs upgrade)
+		const legacy = nodeSnippet({ ...node, fontSize: 'Large' as any });
+		expect(legacy).toContain('font=\\bfseries\\sffamily\\fontsize{11.25}{13.5}\\selectfont');
 		const back = parseCanvasSource(generateTikz({ nodes: [node], edges: [] }))!;
 		expect(back!.nodes[0].fontFamily).toBe('sffamily');
-		expect(back!.nodes[0].fontSize).toBe('Large');
+		expect(back!.nodes[0].fontSize).toBe(11.25);
 		expect(back!.nodes[0].fontWeight).toBe('bold');
 	});
 

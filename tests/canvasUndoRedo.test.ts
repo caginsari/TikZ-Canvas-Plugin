@@ -25,7 +25,7 @@ describe('canvas undo/redo (phase 7 acceptance)', () => {
 		const emptyState = registry['emptyState']!;
 		const undoBtn = registry['undoBtn']!;
 		const redoBtn = registry['redoBtn']!;
-		const nodeLayer = svgEl.children[1].children[1]; // viewport > nodes
+		const nodeLayer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes'); // viewport > nodes
 		const edgeLayer = svgEl.children[1].children[0]; // viewport > edges
 
 		function state(): any { return exportedModel(); }

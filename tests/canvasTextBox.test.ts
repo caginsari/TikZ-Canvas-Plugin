@@ -41,7 +41,7 @@ describe('text box: multi-line editing', () => {
 		await bootView();
 		fire(registry['canvasWrap'] as El, 'drop', { clientX: 300, clientY: 300, dataTransfer: { getData: () => 'router' } });
 		const id = lastNode().id;
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g = layer.children.find((c: El) => c.dataset.id === id);
 		fire(g as El, 'dblclick', {});
 		const ed = openEditor();
@@ -76,7 +76,7 @@ describe('text box: wrapping inside the box width', () => {
 
 		// select the box and set a 20 mm wrapping width via the Inspector
 		const id = lastNode().id;
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		let g = layer.children.find((c: El) => c.dataset.id === id);
 		fire(g as El, 'pointerdown', { button: 0, pointerId: 73, clientX: 400, clientY: 400 });
 		fire(registry['canvas'] as El, 'pointerup', {});
@@ -108,7 +108,7 @@ describe('text box: wrapping inside the box width', () => {
 		fire(ed, 'keydown', { key: 'Enter', ctrlKey: true });
 
 		const id = lastNode().id;
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g = layer.children.find((c: El) => c.dataset.id === id);
 		const tEl = g.children.find((c: El) => c.tagName === 'TEXT');
 		const tspans = tEl.children.filter((c: El) => c.tagName === 'TSPAN');
@@ -135,7 +135,7 @@ describe('text boxes: drag-resize and live preview (phase 2)', () => {
 	}
 
 	function selectNode(id: string, pointerId: number): void {
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g = layer.children.find((c: El) => c.dataset.id === id);
 		fire(g as El, 'pointerdown', { button: 0, pointerId, clientX: 400, clientY: 400 });
 		fire(registry['canvas'] as El, 'pointerup', {});
@@ -194,7 +194,7 @@ describe('text boxes: drag-resize and live preview (phase 2)', () => {
 		const minW = registry['inspMinW'] as El;
 		minW.value = '12';
 		fire(minW, 'input', {}); // ONLY input — lightRender must repaint the node
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g = layer.children.find((c: El) => c.dataset.id === id);
 		const tEl = g.children.find((c: El) => c.tagName === 'TEXT');
 		const tspans = tEl.children.filter((c: El) => c.tagName === 'TSPAN');
@@ -209,7 +209,7 @@ describe('text boxes: drag-resize and live preview (phase 2)', () => {
 		minH.value = '40';
 		fire(minH, 'input', {});
 		fire(minH, 'change', {});
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g = layer.children.find((c: El) => c.dataset.id === id);
 		const hit = g.children.find((c: El) => c._classes.has('glyph-hitbox'));
 		expect(hit).toBeTruthy();
@@ -240,7 +240,7 @@ describe('text boxes: drag-resize and live preview (phase 2)', () => {
 
 describe('text boxes: inline in-place editing (phase 2.3)', () => {
 	function textElOf(id: string): El {
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g = layer.children.find((c: El) => c.dataset.id === id);
 		return g.children.find((c: El) => String(c.tagName).toUpperCase() === 'TEXT');
 	}
@@ -264,7 +264,7 @@ describe('text boxes: inline in-place editing (phase 2.3)', () => {
 		expect(ed._classes.has('inline-edit')).toBe(false); // placement stays a popup — the box remains grabbable
 		ed.value = 'in place notes';
 		fire(ed, 'keydown', { key: 'Enter', ctrlKey: true });
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g = layer.children.find((c: El) => c.dataset.id === id);
 		fire(g as El, 'dblclick', {});
 		const ed2 = openEd() as El;
@@ -280,7 +280,7 @@ describe('text boxes: inline in-place editing (phase 2.3)', () => {
 		ed.value = 'hello world';
 		fire(ed, 'keydown', { key: 'Enter', ctrlKey: true });
 		expect(textElOf(id).getAttribute('visibility')).not.toBe('hidden');
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g = layer.children.find((c: El) => c.dataset.id === id);
 		fire(g as El, 'dblclick', {});
 		expect(textElOf(id).getAttribute('visibility')).toBe('hidden');
@@ -302,7 +302,7 @@ describe('text boxes: inline in-place editing (phase 2.3)', () => {
 		ed.value = '$$x$$';
 		fire(ed, 'keydown', { key: 'Enter' });
 		const id = exportedModel().nodes[exportedModel().nodes.length - 1].id;
-		const layer = svgEl.children[1].children[1];
+		const layer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes');
 		const g = layer.children.find((c: El) => c.dataset.id === id);
 		fire(g as El, 'dblclick', {});
 		const ed2 = openEd() as El;
@@ -341,7 +341,7 @@ describe('text boxes: alignment + move regressions', () => {
 		return exportedModel().nodes[exportedModel().nodes.length - 1].id;
 	}
 	function nodeG(id: string): El {
-		return svgEl.children[1].children[1].children.find((c: El) => c.dataset.id === id);
+		return svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes').children.find((c: El) => c.dataset.id === id);
 	}
 
 	it('the in-place editor matches the box exactly (width, centred label)', async () => {
@@ -430,7 +430,7 @@ describe('text boxes: 4:3 default placement box', () => {
 		ed.value = 'one\ntwo\nthree four five six seven eight nine ten eleven twelve';
 		fire(ed, 'keydown', { key: 'Enter', ctrlKey: true });
 		expect(nodeOf(id).minW).toBe(40); // the default width survives pasting
-		const g = svgEl.children[1].children[1].children.find((c: El) => c.dataset.id === id);
+		const g = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes').children.find((c: El) => c.dataset.id === id);
 		const tEl = g.children.find((c: El) => String(c.tagName).toUpperCase() === 'TEXT');
 		expect(tEl.children.filter((c: El) => c.tagName === 'TSPAN').length).toBeGreaterThanOrEqual(3);
 		const hit = g.children.find((c: El) => c._classes.has('glyph-hitbox'));

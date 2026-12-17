@@ -194,3 +194,22 @@ the library header are untouched by the feature.
 **Bug-hunt campaign for the v0.9.0 feature package complete: cycles 6–10, six
 bugs logged (B19–B24), all fixed; B19/B20 were user-visible round-trip losses
 caught before ship.**
+
+## Cycle 11 — 2026-12-17 (user reports: label scale, numeric pt, imported previews, z-order vs links)
+
+Four user-reported defects, all traced to code and fixed; the last two share one root
+cause (canvas and export disagreeing about draw order).
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B25 | H | labels × node scale | Resizing a shape with the handles scaled its LABEL too — the user's screenshot showed a giant "RECT1". Shapes/text painted their label inside the scaled `<g>` with no counter-transform, and the export put `transform shape` on every scaled scope (rect/circle/diamond/text), so both surfaces inflated the text. | FIXED — labels counter-scale inside the node transform for every family (anchor offset still rides the body edge, rotation stays coupled); the export drops `transform shape` from scopes entirely; the KaTeX overlay no longer multiplies by `scaleX`. A label's size is now owned by its font size alone. |
+| B26 | M | font size domain | Size was a LaTeX NAME ('large', 'Huge') — canvas px table and compiled pt disagreed, and the user asked for a numeric control. | FIXED — model `fontSize` is a point NUMBER; canvas paints pt×96/72 px (reproduces the old tier table exactly via `FONT_PT_LEGACY`), export emits `\fontsize{N}{1.2N}\selectfont`, parser reads `\fontsize{N}{M}` back as N and upgrades legacy names to points. Inspector + format row are numeric inputs; empty clears to base. |
+| B27 | H | imported library previews | Imported cards stayed shimmer-forever: a panel rebuild (rename/import/removal) re-created cards from metadata-only items, and the fetch queue skips cached ids — so nothing ever swapped bytes back in; a too-large single-hop answer could also fail whole. | FIXED — rebuilt cards paint straight from `libSrcCache`; `getLibraryImages` answers under a 1.5 MB byte budget and the view re-requests whatever is missing until drained; the drain timer re-checks the webview channel at fire time (a queued batch must not throw when the API went away). |
+| B28 | H | z-order × links × export parity | Two symptoms, one root: canvas drew ALL edges in a layer below every node while the TikZ export emitted nodes first and links after — so a sent-to-back rectangle still swallowed its links on canvas, and the compiled (white-background) figure covered shapes with links instead. The two surfaces could never agree about what covers what. | FIXED — ONE global paint order (`tikzGen.drawOrderTokens`) shared by renderer and export: nodes and links interleave by an explicit `z` once any z-order move writes dense values; legacy documents keep the historical shapes-first order (byte-identical compiles). Canvas renders into a single merged content layer; `lightRender` swaps affected edge `<g>`s in place at their own DOM slot so drag frames keep the interleaved order. |
+
+Cycle-11 probes that came back clean: legacy tier names keep their exact rendered
+size on both surfaces (px = pt × 96/72 reproduces the old table); `\fontsize` brace
+groups survive the `font=` capture and strip back off inside `label=pos:{…}` braces;
+the base switch (`\small`) is excluded from legacy parsing so untouched documents
+don't get a fontSize stamped on every node; the merged layer keeps the historical
+'nodes' id so hit-test helpers and tests keep finding it.

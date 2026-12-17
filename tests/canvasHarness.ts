@@ -74,6 +74,16 @@ function makeEl(tag: string): El {
 		return c;
 	};
 	el.removeChild = (c: El) => { const i = el.children.indexOf(c); if (i >= 0) el.children.splice(i, 1); c.parent = null; return c; };
+	// v0.9.1: the merged content layer swaps single <g>s in place (lightRender for
+	// dragged nodes and their links) — the fake DOM needs replaceChild too.
+	el.replaceChild = (nu: El, old: El) => {
+		const i = el.children.indexOf(old);
+		if (i < 0) return old;
+		el.children[i] = nu;
+		nu.parent = el;
+		old.parent = null;
+		return old;
+	};
 	Object.defineProperty(el, 'firstChild', { get: () => el.children[0] || null });
 	Object.defineProperty(el, 'parentNode', { get: () => el.parent });
 	Object.defineProperty(el, 'nextSibling', {

@@ -4,7 +4,7 @@ type El = any;
 (globalThis as any).window.__TIKZ_INIT__ = { isNew: true, hadModel: false, model: { nodes: [], edges: [] } };
 
 function nodeG(id: string): El {
-	return svgEl.children[1].children[1].children.find((c: El) => c.dataset.id === id);
+	return svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes').children.find((c: El) => c.dataset.id === id);
 }
 function bodyOf(g: El): El {
 	return g.children.find((c: El) => String(c.getAttribute('class') || '').indexOf('glyph-body') !== -1);

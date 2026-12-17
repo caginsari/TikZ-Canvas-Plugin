@@ -121,13 +121,13 @@ describe('v0.8.5 inspector editing freedom', () => {
 		// The toggle shows the hex itself (no name to capitalise).
 		expect((registry['inspColorBtn'] as El).textContent).toBe('#abcdef');
 
-		// --- 6) Font-size tiers: LARGE emits \LARGE and round-trips ---
+		// --- 6) Font size is numeric pt now: 17 emits \fontsize{17}{20.4} ---
 		const sizeSel = registry['inspSize'] as El;
-		sizeSel.value = 'LARGE';
+		sizeSel.value = '17';
 		fire(sizeSel, 'change', {});
 		await flush();
-		expect(exportedModel().nodes[0].fontSize).toBe('LARGE');
-		expect(sourceText()).toContain('\\LARGE'); // B+I still active: the switches precede the size command
+		expect(exportedModel().nodes[0].fontSize).toBe(17);
+		expect(sourceText()).toContain('\\fontsize{17}{20.4}\\selectfont'); // B+I still active: the switches precede the size
 	});
 });
 
@@ -157,7 +157,9 @@ describe('v0.8.5 generator freedom', () => {
 	});
 
 	it('the new font tiers emit and recover through the source round-trip', () => {
-		for (const pair of [['normalsize', '\\normalsize'], ['LARGE', '\\LARGE'], ['Huge', '\\Huge']] as const) {
+		// v0.9.1: numeric pt passes through; a legacy tier NAME maps to the same
+		// \fontsize emission so old documents upgrade instead of freezing.
+		for (const pair of [[8.25, '\\fontsize{8.25}{9.9}\\selectfont'], ['normalsize', '\\fontsize{8.25}{9.9}\\selectfont'], [12.75, '\\fontsize{12.75}{15.3}\\selectfont']] as Array<[number | string, string]>) {
 			const n = nodeSnippet({ id: 'n0', type: 'rect', x: 0, y: 0, label: 'R', fontSize: pair[0] } as CanvasModel['nodes'][number]);
 			expect(n).toContain('font=' + pair[1]);
 		}

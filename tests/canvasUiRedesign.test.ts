@@ -78,7 +78,7 @@ describe('UI re-design (mockup)', () => {
 		// Label contrast: rect label renders INSIDE a light paper body → on-paper
 		// (dark text); an icon label sits BELOW the glyph on the dark canvas →
 		// plain node-label (light text).
-		const nodeLayer = svgEl.children[1].children[1]; // viewport > nodes
+		const nodeLayer = svgEl.children[1].children.find((c: El) => c._attrs && c._attrs.id === 'nodes'); // viewport > nodes
 		const rectG = nodeLayer.children.find((c: El) => c.dataset.id === exportedModel().nodes[0].id);
 		const rectText = rectG.children.find((c: El) => c.tagName === 'TEXT');
 		expect(rectText._classes.has('node-label')).toBe(true);
