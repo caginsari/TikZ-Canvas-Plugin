@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="tileE" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fcfaf4"/>
+      <stop offset="1" stop-color="#ece5d6"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#tileE)" stroke="#c9c1ae" stroke-width="1.5"/>
+  <circle cx="12" cy="12" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="22" cy="12" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="32" cy="12" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="42" cy="12" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="52" cy="12" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="12" cy="22" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="22" cy="22" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="32" cy="22" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="42" cy="22" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="52" cy="22" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="12" cy="32" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="22" cy="32" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="32" cy="32" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="42" cy="32" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="52" cy="32" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="12" cy="42" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="22" cy="42" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="32" cy="42" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="42" cy="42" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="52" cy="42" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="12" cy="52" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="22" cy="52" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="32" cy="52" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="42" cy="52" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <circle cx="52" cy="52" r="0.9" fill="#232a35" fill-opacity="0.30"/>
+  <path d="M17 21 H 30 M 44 21 L 20 45 H 40" fill="none" stroke="#232a35" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="30" y1="21" x2="36" y2="21" stroke="#232a35" stroke-width="5"/>
+  <polygon points="41.8,21 35.4,24.4 35.4,17.6" fill="#c8102e"/>
+  <rect x="12.5" y="16.5" width="9" height="9" rx="2" fill="#c8102e"/>
+  <rect x="42" y="17" width="10" height="8" rx="1.8" fill="#232a35"/>
+  <line x1="43.6" y1="19.6" x2="49.6" y2="19.6" stroke="#f4efe4" stroke-width="1.1"/>
+  <polygon points="51,19.6 48.6,20.7 48.6,18.5" fill="#f4efe4"/>
+  <line x1="50.4" y1="22.4" x2="44.4" y2="22.4" stroke="#f4efe4" stroke-width="1.1"/>
+  <polygon points="43,22.4 45.4,23.5 45.4,21.3" fill="#f4efe4"/>
+  <path d="M56 667C56 659 62 651 66 644L277 339C286 325 295 311 305 298L69 32C64 26 57 19 57 12C57 2 68 0 77 0H638L666 237H640C616 55 551 42 359 42H120L362 315C374 328 379 335 379 342C379 348 374 355 365 368L169 652H379C558 652 617 632 640 458H666L638 683H78C67 683 56 681 56 667Z" transform="translate(26.772,16.000) scale(0.01171,-0.01171)" fill="#232a35"/>
+  <circle cx="45.5" cy="45" r="4.8" fill="#8b93a1"/>
+</svg>
