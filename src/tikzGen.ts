@@ -738,7 +738,10 @@ export function isMathLabel(label: string): boolean {
  */
 function styleOverrideOpts(node: CanvasNode): string[] {
 	const parts: string[] = [];
-	if (HEX_RE.test(node.fillColor || '')) parts.push(`fill=${customColorName(node.fillColor!)}`);
+	// v0.8.10: the 'none' sentinel exports as an explicit fill=none so a
+	// no-fill shape round-trips instead of silently regaining its default body.
+	if (node.fillColor === 'none') parts.push('fill=none');
+	else if (HEX_RE.test(node.fillColor || '')) parts.push(`fill=${customColorName(node.fillColor!)}`);
 	if (HEX_RE.test(node.strokeColor || '')) parts.push(`draw=${customColorName(node.strokeColor!)}`);
 	if (node.lineWidth !== undefined) parts.push(`line width=${round2(node.lineWidth)}pt`);
 	// Graphic Styles (v0.8.4): cap/join + transparency — verified against the
@@ -1538,9 +1541,11 @@ function parseStyleOptions(opts: string, colorMap?: Record<string, string>): Par
 	// Bug-hunt cycle 4 (B10): fill/stroke/line-width overrides. Only colours the
 	// document itself \definecolor'd are translated back — a hand-written
 	// `fill=red` is left alone rather than mis-mapped.
+	// v0.8.10: explicit no-fill round-trips as the 'none' sentinel.
+	if (/(^|,)\s*fill=none\b/.exec(opts)) style.fillColor = 'none';
 	if (colorMap) {
 		const fc = /(^|,)\s*fill=([\w]+)/.exec(opts);
-		if (fc && colorMap[fc[2]]) style.fillColor = colorMap[fc[2]];
+		if (fc && colorMap[fc[2]] && fc[2] !== 'none') style.fillColor = colorMap[fc[2]];
 		const dc = /(^|,)\s*draw=([\w]+)/.exec(opts);
 		if (dc && colorMap[dc[2]]) style.strokeColor = colorMap[dc[2]];
 	}

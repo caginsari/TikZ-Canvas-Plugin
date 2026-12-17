@@ -981,7 +981,10 @@
 					|| (textFrame && bCls.indexOf('glyph-textbox') !== -1)
 					|| (strokeEl && (bCls.indexOf('glyph-fg') !== -1 || bCls.indexOf('glyph-arrowhead') !== -1));
 				if (!hit) continue;
-				if (allowFill && n.fillColor) bEl.style.fill = n.fillColor;
+				// v0.8.10: 'none' sentinel = no fill; transparent (not none) keeps
+				// the body clickable as a hit target.
+				if (allowFill && n.fillColor === 'none') bEl.style.fill = 'transparent';
+				else if (allowFill && n.fillColor) bEl.style.fill = n.fillColor;
 				if (n.strokeColor) bEl.style.stroke = n.strokeColor;
 				if (n.lineWidth !== undefined) bEl.style.strokeWidth = String(n.lineWidth);
 			}
@@ -2413,7 +2416,8 @@
 			'<div class="insp-form">' +
 				'<label for="gsFillColor" title="Body fill colour — any colour; the export defines it via \\definecolor (icons recolour through their variant pics)">Fill color</label>' +
 				'<input type="color" id="gsFillColor" class="swatch-input" value="' + cur + '">' +
-				'<span></span><button type="button" id="inspFillDefault" title="Remove the fill override — back to the element default">Default</button>' +
+				'<span></span><button type="button" id="inspFillNone" title="No fill — body stays transparent (the shape stays clickable)">None</button>' +
+				'<button type="button" id="inspFillDefault" title="Remove the fill override — back to the element default">Default</button>' +
 			'</div>';
 	}
 
@@ -2584,6 +2588,8 @@
 		// v0.8.5: the Fill section — swatch writes fillColor, Default clears it.
 		var fcol = document.getElementById('gsFillColor');
 		if (fcol) fcol.addEventListener('change', function () { gsNode(function () { n.fillColor = fcol.value; }); });
+		var fnone = document.getElementById('inspFillNone');
+		if (fnone) fnone.addEventListener('click', function () { gsNode(function () { n.fillColor = 'none'; }); });
 		var fdef = document.getElementById('inspFillDefault');
 		if (fdef) fdef.addEventListener('click', function () { gsNode(function () { delete n.fillColor; }); });
 		var sync = document.getElementById('gsSync');
@@ -2893,6 +2899,50 @@
 		stHint.textContent = 'Ungrouped ' + targets.length + ' element(s).';
 		render();
 	}
+	// v0.8.10: z-order — bring/send the selection AND the links attached to it
+	// forward/backward within their draw layer. TikZ paints in array order, so
+	// reordering the model IS the z-order change: canvas and export agree.
+	function zSetForSelection() {
+		var ids = selectionNodeIds();
+		if (!ids.length) return null;
+		var set = {};
+		for (var i = 0; i < ids.length; i++) set[ids[i]] = true;
+		return { set: set };
+	}
+	// Moves the picked block within `arr` by mode. front/back pin the block to
+	// an end; fwd/back1 swap it one slot with its nearest neighbour on that side
+	// (insertion index derived in rest-space so non-contiguous picks stay sane).
+	function moveZBlock(arr, inSet, mode) {
+		var picked = [], rest = [], i;
+		for (i = 0; i < arr.length; i++) (inSet(arr[i]) ? picked : rest).push(arr[i]);
+		if (!picked.length) return;
+		var a = -1, cnt = 0;
+		for (i = 0; i < arr.length; i++) {
+			if (!inSet(arr[i])) { cnt++; continue; }
+			if (a < 0) a = cnt;
+		}
+		var idx;
+		if (mode === 'front') idx = rest.length;
+		else if (mode === 'back') idx = 0;
+		else if (mode === 'fwd') { if (a + 1 > rest.length) return; idx = a + 1; }
+		else { if (a <= 0) return; idx = a - 1; }
+		var out = [];
+		for (i = 0; i < idx; i++) out.push(rest[i]);
+		for (i = 0; i < picked.length; i++) out.push(picked[i]);
+		for (i = idx; i < rest.length; i++) out.push(rest[i]);
+		arr.length = 0;
+		for (i = 0; i < out.length; i++) arr.push(out[i]);
+	}
+	function zOrder(mode) {
+		var z = zSetForSelection();
+		if (!z) return;
+		recordStep();
+		moveZBlock(model.nodes, function (n) { return !!z.set[n.id]; }, mode);
+		moveZBlock(model.edges, function (e) { return !!z.set[e.from] || !!z.set[e.to]; }, mode);
+		setStatus(true, 'Z-order: ' + ({ front: 'front', back: 'back', fwd: 'forward', back1: 'backward' })[mode]);
+		render();
+	}
+
 	function cloneSelectionAsGroup() {
 		var ids = selectionNodeIds();
 		if (!ids.length) return;
@@ -5251,6 +5301,12 @@
 		if (ids.length) {
 			items.push({ label: 'Clone', act: cloneSelectionAsGroup });
 			items.push({ label: 'Export…', act: exportSelectionGroup });
+		}
+		if (selectionNodeIds().length) {
+			items.push({ label: 'Bring to front', act: function () { zOrder('front'); } });
+			items.push({ label: 'Bring forward', act: function () { zOrder('fwd'); } });
+			items.push({ label: 'Send backward', act: function () { zOrder('back1'); } });
+			items.push({ label: 'Send to back', act: function () { zOrder('back'); } });
 		}
 		for (var k = 0; k < items.length; k++) {
 			(function (it) {
