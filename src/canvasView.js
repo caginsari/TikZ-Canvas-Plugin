@@ -2001,11 +2001,17 @@
 		ta.addEventListener('keyup', updateLnCol);
 		ta.addEventListener('click', updateLnCol);
 		ta.addEventListener('input', updateLnCol);
-		ta.addEventListener('blur', function () { commitSourceEdit(); });
+		ta._orig = ta.value;
+		ta._onBlur = function () { commitSourceEdit(); };
+		ta.addEventListener('blur', ta._onBlur);
 	}
 
 	function endSourceEdit() {
 		if (!sourceEditor) return;
+		// v0.8.10: detach the blur-commits handler BEFORE removing — some engines
+		// fire blur on removal, which used to turn Esc (cancel) into a silent
+		// commit and rescale imported icons through a lossy re-parse.
+		if (sourceEditor._onBlur) sourceEditor.removeEventListener('blur', sourceEditor._onBlur);
 		sourceEditor.remove();
 		sourceEditor = null;
 		sourceView.style.display = '';
@@ -2020,6 +2026,10 @@
 
 	function commitSourceEdit() {
 		if (!sourceEditor) return;
+		// v0.8.10: untouched source never re-parses — Esc and click-away stay no-ops
+		// instead of round-tripping the model through the parser (which used to
+		// rescale imported-SVG icons that carry no size in the markup).
+		if (sourceEditor.value === sourceEditor._orig) { endSourceEdit(); setStatus(true, 'OK'); return; }
 		var parsed = tikzGen.parseCanvasSource(sourceEditor.value);
 		trace('source commit: ' + (parsed ? 'ok (' + parsed.nodes.length + ' nodes, ' + parsed.edges.length + ' edges)' : 'parse failed'));
 		if (parsed) {
@@ -5528,9 +5538,66 @@
 			selectedMulti = [];
 		}
 		selected = { kind: 'node', id: id };
-		dragOp = { kind: 'move', id: id, pushed: false };
+		dragOp = { kind: 'move', id: id, pushed: false, start: snapshotPositions() };
 		capturePointer(ev);
 		render();
+	}
+
+	// v0.8.10: Esc-cancel for drags — a move-drag carries the pre-drag positions
+	// so Escape reverts instead of leaving the node where the pointer left it.
+	function snapshotPositions() {
+		var out = [];
+		for (var i = 0; i < model.nodes.length; i++) out.push({ id: model.nodes[i].id, x: model.nodes[i].x, y: model.nodes[i].y });
+		return out;
+	}
+	function restoreDragStart(op) {
+		if (!op || !op.start) return;
+		for (var i = 0; i < op.start.length; i++) {
+			var n = nodeById(op.start[i].id);
+			if (n) { n.x = op.start[i].x; n.y = op.start[i].y; }
+		}
+	}
+
+	// v0.8.10: Ctrl+C / Ctrl+V — clipboard buffer of cloned selection (nodes plus
+	// the links between them); paste offsets and re-selects.
+	var clipBuffer = null;
+	function copySelection() {
+		var ids = selectionNodeIds();
+		if (!ids.length) return false;
+		var set = {};
+		for (var i = 0; i < ids.length; i++) set[ids[i]] = true;
+		var nodes = [], edges = [];
+		for (var j = 0; j < model.nodes.length; j++) if (set[model.nodes[j].id]) nodes.push(JSON.parse(JSON.stringify(model.nodes[j])));
+		for (var k = 0; k < model.edges.length; k++) {
+			var e = model.edges[k];
+			if (set[e.from] && set[e.to]) edges.push(JSON.parse(JSON.stringify(e)));
+		}
+		clipBuffer = { nodes: nodes, edges: edges };
+		setStatus(true, 'Copied ' + nodes.length + ' node(s)' + (edges.length ? ' + ' + edges.length + ' link(s)' : ''));
+		return true;
+	}
+	function pasteClipboard() {
+		if (!clipBuffer || !clipBuffer.nodes.length) return false;
+		recordStep();
+		var idMap = {}, copies = [];
+		for (var i = 0; i < clipBuffer.nodes.length; i++) {
+			var c = JSON.parse(JSON.stringify(clipBuffer.nodes[i]));
+			idMap[c.id] = nextId();
+			c.id = idMap[c.id];
+			c.x += 0.75; c.y += 0.75;
+			model.nodes.push(c); copies.push(c);
+		}
+		for (var k = 0; k < clipBuffer.edges.length; k++) {
+			var e = JSON.parse(JSON.stringify(clipBuffer.edges[k]));
+			if (!idMap[e.from] || !idMap[e.to]) continue;
+			e.from = idMap[e.from]; e.to = idMap[e.to];
+			model.edges.push(e);
+		}
+		selectedMulti = copies.length > 1 ? copies.map(function (c) { return c.id; }) : [];
+		selected = copies.length === 1 ? copies[0].id : null;
+		render();
+		setStatus(true, 'Pasted ' + copies.length + ' node(s)');
+		return true;
 	}
 
 	function clampScale(s) {
@@ -5801,6 +5868,12 @@
 
 	document.addEventListener('keydown', function (ev) {
 		if (ev.key === 'Escape') {
+			// In-progress gestures own the pointer too (v0.8.10): Esc releases a
+			// node drag / connect drag / pan instead of leaving it stuck, and a
+			// move-drag reverts to where it started.
+			if (dragOp) { restoreDragStart(dragOp); dragOp = null; render(); return; }
+			if (connectDrag) { connectDrag = null; render(); return; }
+			if (panning) { panning = false; render(); return; }
 			// An in-progress marquee band is cancelled first — it owns the pointer,
 			// and Esc must never leave a half-drawn band stuck on the canvas.
 			if (marquee) { marquee = null; render(); return; }
@@ -5815,7 +5888,7 @@
 			if (closeColorPop()) return;
 			if (linkStylePop && !linkStylePop.hidden) { closeLinkStylePop(); return; }
 			closeLabelEdit(false);
-			if (selectedMulti.length) { selectedMulti = []; render(); return; }
+			if (selectedMulti.length || selected) { selectedMulti = []; selected = null; render(); return; }
 			if (tool !== 'select') setTool('select');
 			else if (selected) { selected = null; render(); }
 			return;
@@ -5844,6 +5917,16 @@
 		if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && menuLayer.hidden) {
 			var tk = TOOL_KEYS[String(ev.key || '').toLowerCase()];
 			if (tk) { ev.preventDefault(); setTool(tk); return; }
+		}
+
+		// Ctrl/Cmd+C / V: copy & paste the selection (v0.8.10).
+		if ((ev.ctrlKey || ev.metaKey) && !typing && (ev.key === 'c' || ev.key === 'C')) {
+			if (copySelection()) ev.preventDefault();
+			return;
+		}
+		if ((ev.ctrlKey || ev.metaKey) && !typing && (ev.key === 'v' || ev.key === 'V')) {
+			if (pasteClipboard()) ev.preventDefault();
+			return;
 		}
 
 		// Ctrl/Cmd+D: duplicate the selected node with a small offset.
@@ -5967,7 +6050,7 @@
 				var n2 = nodeById(ref);
 				if (!n2) return;
 				selected = { kind: 'node', id: ref };
-				dragOp = { kind: 'move', id: ref, pushed: false };
+				dragOp = { kind: 'move', id: ref, pushed: false, start: snapshotPositions() };
 				capturePointer(ev);
 				ev.preventDefault();
 				ev.stopPropagation();
@@ -6180,7 +6263,7 @@
 		for (var i = 0; i < cards.length; i++) {
 			var card = cards[i];
 			var id = card.getAttribute ? card.getAttribute('data-lib') : null;
-			if (!id || id.indexOf('img:') === 0) continue; // imported items ride the image batch
+			if (!id) continue; // v0.8.10: imported cards join the same preview hop (dialog falls back to their SVG bytes)
 			var prevBox = classWithin(card, 'lib-preview');
 			if (prevBox && !classWithin(prevBox, 'lib-noprev') && !classWithin(prevBox, 'lib-pending')) continue;
 			pendingCards.push({ card: card, id: id });

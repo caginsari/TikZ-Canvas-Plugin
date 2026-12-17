@@ -1106,8 +1106,14 @@ async function openTikzCanvasInner(
 	// stream also WARMS the disk cache for the next open.
 	const getPreviewDep = async (id: string): Promise<string | null> => {
 		const item = CANVAS_LIBRARY.find((i) => i.id === id);
-		if (!item || !renderPreview) return null;
-		return await renderPreview(item);
+		if (item && renderPreview) return await renderPreview(item);
+		// v0.8.10: imported-library cards ask through the same batch hop; their
+		// "preview" is the SVG bytes themselves.
+		if (typeof id === 'string' && id.indexOf('img:') === 0) {
+			const lib = await loadSvgsLibrary(await joplin.plugins.dataDir());
+			for (const l of lib.libraries) for (const it of l.items) if (it.id === id.slice(4)) return it.src;
+		}
+		return null;
 	};
 
 	// v0.8.9 startup fix: lazy library bytes. Init carries metadata only (see

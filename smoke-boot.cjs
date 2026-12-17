@@ -58,5 +58,13 @@ win.webviewApi = {
 	if (!imgReq || !Array.isArray(imgReq.ids) || imgReq.ids.indexOf('imgX') < 0) { console.error('SMOKE FAIL: getLibraryImages for imgX missing'); process.exit(1); }
 	const iCached = logs.findIndex((l) => /^lib-images: \d+ item\(s\) cached$/.test(l));
 	if (iCached < 0) { console.error('SMOKE FAIL: lib-images cached trace missing'); process.exit(1); }
-	console.log('SMOKE PASS — boot order, early bar-hide and lazy library bytes all verified');
+	// v0.8.10 check 6: the Escape / Ctrl+C / Ctrl+V keydown paths run without
+	// scope errors (handlers vs. new helpers) and leave the model untouched.
+	h.docKeyDown({ key: 'Escape' });
+	h.docKeyDown({ key: 'c', ctrlKey: true });
+	h.docKeyDown({ key: 'v', ctrlKey: true });
+	const modelAfterKeys = h.exportedModel();
+	if (modelAfterKeys.nodes.length !== model.nodes.length) { console.error('SMOKE FAIL: key paths mutated the model'); process.exit(1); }
+	console.log('v0.8.10 key paths OK — Escape/Ctrl+C/Ctrl+V ran clean');
+	console.log('SMOKE PASS — boot order, early bar-hide, lazy library bytes and v0.8.10 key paths all verified');
 })().catch((e) => { console.error('SMOKE ERROR', e); process.exit(1); });
