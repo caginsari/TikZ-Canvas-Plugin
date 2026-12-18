@@ -65,6 +65,7 @@
 	var libSrcCache = {};
 	var libImgPending = {};
 	var libImgQueue = [];
+	var libImgRetry = {}; // v0.9.3: per-id retry counter so a deleted item can't loop forever
 	var libImgScheduled = false;
 	// v0.8.9: render() lives INSIDE start(), so the top-level lazy-image helpers
 	// repaint through this hook (start() assigns it right after boot).
@@ -3790,7 +3791,7 @@
 					// so nothing would ever swap them back in).
 					var prevSrc = item.src || libSrcCache[item.id];
 					card.innerHTML = '<div class="lib-head"><span class="lib-name">' + escapeHtml(item.label) + '</span></div>' +
-						'<div class="lib-preview">' + (prevSrc ? '<img src="' + svgDataUri(prevSrc) + '" alt="">' : '<div class="lib-imgpending"></div>') + '</div>' +
+						'<div class="lib-preview">' + (prevSrc ? importedPreviewInline(prevSrc) : '<span class="lib-pending lib-imgpending" aria-hidden="true"></span>') + '</div>' +
 						'<div class="lib-sub">IMPORTED</div>';
 					card.addEventListener('click', function () {
 						if (tool !== 'select') setTool('select');
@@ -4859,6 +4860,11 @@
 	}
 
 	document.querySelectorAll('.lib-card').forEach(function (card) {
+		// v0.9.3: imported cards are bound by renderImportedLibraries itself — the
+		// boot-time pass used to bind them AGAIN (renderImportedLibraries runs
+		// earlier in start, so they are already in the DOM), which made one click
+		// place TWO image nodes (bug-hunt cycle 13).
+		if (card.dataset && card.dataset.imported) return;
 		var id = card.dataset.lib;
 		var kind = card.dataset.kind;
 		card.addEventListener('click', function () {
@@ -6446,6 +6452,24 @@
 		});
 	}
 
+	// v0.9.3: imported previews render as INLINE SVG — the same leg the built-in
+	// cards already prove works in the real dialog — instead of an
+	// <img src="data:image/svg+xml,…"> that kept coming back blank for
+	// third-party icons (user report 2026-12-18). User SVGs go straight into the
+	// live DOM, so scripts / event handlers / foreignObject are stripped first;
+	// innerHTML never executes <script>, but inline on* handlers WOULD fire.
+	function sanitizePreviewSvg(src) {
+		var s = String(src || '');
+		s = s.replace(/<script[\s\S]*?<\/script\s*>/gi, '');
+		s = s.replace(/<foreignObject[\s\S]*?<\/foreignObject\s*>/gi, '');
+		s = s.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+		s = s.replace(/javascript:/gi, '');
+		return s;
+	}
+	function importedPreviewInline(src) {
+		return centerPreviewInline(sanitizePreviewSvg(src));
+	}
+
 	var previewsRequested = false;
 	// After first paint, every built-in library card still showing the
 	// placeholder asks the plugin for its preview (compile-on-miss, disk-cached
@@ -6466,7 +6490,11 @@
 			var id = card.getAttribute ? card.getAttribute('data-lib') : null;
 			if (!id) continue; // v0.8.10: imported cards join the same preview hop (dialog falls back to their SVG bytes)
 			var prevBox = classWithin(card, 'lib-preview');
-			if (prevBox && !classWithin(prevBox, 'lib-noprev') && !classWithin(prevBox, 'lib-pending')) continue;
+			// v0.9.3: imported cards (lib-imgpending) join this hop as an
+			// INDEPENDENT leg — even if the lazy byte fetch stalls, the preview
+			// still lands through getPreviews (dialog answers img: ids with the
+			// raw SVG bytes).
+			if (prevBox && !classWithin(prevBox, 'lib-noprev') && !classWithin(prevBox, 'lib-pending') && !classWithin(prevBox, 'lib-imgpending')) continue;
 			pendingCards.push({ card: card, id: id });
 		}
 		trace('previews: ' + pendingCards.length + ' card(s) requested after boot');
@@ -6474,7 +6502,9 @@
 		var swap = function (entry, svg) {
 			if (!svg) return; // failure keeps the placeholder
 			var box = classWithin(entry.card, 'lib-preview');
-			if (box) box.innerHTML = centerPreviewInline(svg);
+			// v0.9.3: imported cards arrive through this hop too (their "preview"
+			// is the raw SVG bytes) — sanitize before inlining user markup.
+			if (box) box.innerHTML = entry.id.indexOf('img:') === 0 ? importedPreviewInline(svg) : centerPreviewInline(svg);
 		};
 		// v0.8.9: ONE hop for all missing previews — the per-id storm used to
 		// compete with boot messages and delayed the hide-bar round-trip.
@@ -6495,7 +6525,7 @@
 		window.webviewApi.postMessage({ type: 'tikzCanvas:getPreview', id: entry.id }).then(function (res) {
 			if (!res || !res.ok || !res.svg) return;
 			var box = classWithin(entry.card, 'lib-preview');
-			if (box) box.innerHTML = centerPreviewInline(res.svg);
+			if (box) box.innerHTML = entry.id.indexOf('img:') === 0 ? importedPreviewInline(res.svg) : centerPreviewInline(res.svg);
 		}, function () { /* channel error — keep the placeholder */ });
 	}
 
@@ -6529,15 +6559,20 @@
 			trace('lib-images: requesting ' + batch.length + ' item(s)');
 			window.webviewApi.postMessage({ type: 'tikzCanvas:getLibraryImages', ids: batch }).then(function (res) {
 				var got = 0;
+				// v0.9.3: clear the pending flag for EVERY id in the batch FIRST.
+				// Budget-capped responses leave ids out of res.images; their stale
+				// pending flag made the retry below a silent no-op (requestLibImages
+				// dedupes on libImgPending) — the exact reason the remainder of a
+				// library stayed shimmer-forever.
+				for (var pb = 0; pb < batch.length; pb++) delete libImgPending[batch[pb]];
 				if (res && res.ok && res.images) {
 					for (var k in res.images) {
 						if (!Object.prototype.hasOwnProperty.call(res.images, k)) continue;
-						libSrcCache[k] = res.images[k];
-						delete libImgPending[k];
+						var val = res.images[k];
+						if (typeof val !== 'string' || !val) continue; // never cache undefined/null
+						libSrcCache[k] = val;
 						got++;
 					}
-				} else {
-					for (var c = 0; c < batch.length; c++) delete libImgPending[batch[c]];
 				}
 				if (got) {
 					trace('lib-images: ' + got + ' item(s) cached');
@@ -6549,7 +6584,18 @@
 				// remainder instead of leaving shimmer cards behind forever.
 				if (res && res.ok) {
 					var missing = batch.filter(function (bid) { return !libSrcCache[bid]; });
-					if (missing.length) setTimeout(function () { requestLibImages(missing); }, 0);
+					// v0.9.3: PROGRESS-AWARE drain — a budget-capped hop that delivered
+					// something resets the stall counters (a library bigger than 3 hops
+					// simply needs more hops); only a hop with zero progress counts
+					// toward the cap, so a deleted/undeliverable id stops after 3 stalls
+					// instead of looping forever.
+					var retry = [];
+					for (var mi = 0; mi < missing.length; mi++) {
+						var mid = missing[mi];
+						libImgRetry[mid] = got > 0 ? 0 : (libImgRetry[mid] || 0) + 1;
+						if (libImgRetry[mid] <= 3) retry.push(mid);
+					}
+					if (retry.length) setTimeout(function () { requestLibImages(retry); }, 0);
 				}
 			}, function () {
 				for (var c = 0; c < batch.length; c++) delete libImgPending[batch[c]];
@@ -6564,14 +6610,18 @@
 		for (var i = 0; i < cards.length; i++) {
 			var card = cards[i];
 			var id = card.getAttribute ? card.getAttribute('data-lib') : null;
-			if (!id || id.indexOf('img:') !== 4) continue;
+			// v0.9.3: indexOf('img:') returns 0 for a prefix match — the old
+			// `!== 4` check (confused with the prefix LENGTH) skipped EVERY imported
+			// card, so this swap never ran once since v0.8.9 (the real reason the
+			// imported previews stayed shimmer-forever).
+			if (!id || id.indexOf('img:') !== 0) continue;
 			var src = libSrcCache[id.slice(4)];
 			if (!src) continue;
 			var box = classWithin(card, 'lib-preview');
 			if (!box || !classWithin(box, 'lib-imgpending')) continue;
-			// svgDataUri() is scoped to start(); the formula is duplicated here on
-			// purpose so this top-level helper never depends on it.
-			box.innerHTML = '<img src="data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src) + '" alt="">';
+			// v0.9.3: inline sanitized SVG (not <img src="data:…">) — see
+			// importedPreviewInline. Same rendering leg as the built-in previews.
+			box.innerHTML = importedPreviewInline(src);
 		}
 	}
 

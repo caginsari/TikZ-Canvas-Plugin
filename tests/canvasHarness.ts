@@ -51,7 +51,26 @@ function makeEl(tag: string): El {
 	});
 	Object.defineProperty(el, 'innerHTML', {
 		get: () => el._innerHTML,
-		set: (v: string) => { el._innerHTML = String(v); onInnerHTML(el); },
+		// v0.9.3: library cards / preview boxes get REAL child materialization —
+		// the view queries them with classWithin (lib-preview → lib-pending /
+		// lib-imgpending) and swaps their innerHTML, so a string-only stub could
+		// never exercise the imported-preview path (bug-hunt cycle 13).
+		set: (v: string) => {
+			el._innerHTML = String(v);
+			if (el._classes && (el._classes.has('lib-card') || el._classes.has('lib-preview'))) {
+				el.children.slice().forEach((c: El) => el.removeChild(c));
+				if (el._classes.has('lib-card')) {
+					const mk = (cls: string): El => { const d = makeEl('div'); d.setAttribute('class', cls); return d; };
+					if (/class="lib-head"/.test(el._innerHTML)) el.appendChild(mk('lib-head'));
+					const prev = mk('lib-preview');
+					const ph = /<span class="([^"]*lib-(?:pending|imgpending)[^"]*)"/.exec(el._innerHTML);
+					if (ph) { const s = makeEl('span'); s.setAttribute('class', ph[1]); prev.appendChild(s); }
+					el.appendChild(prev);
+					if (/class="lib-sub"/.test(el._innerHTML)) el.appendChild(mk('lib-sub'));
+				}
+			}
+			onInnerHTML(el);
+		},
 	});
 	el.click = () => {
 		const e: any = { target: el, button: 0, stopPropagation: () => { }, preventDefault: () => { } };
@@ -63,6 +82,19 @@ function makeEl(tag: string): El {
 		if (k === 'class') el._classes = new Set(String(v).split(/\s+/).filter(Boolean)); // keep classList in sync
 	};
 	el.getAttribute = (k: string) => (k in el._attrs ? el._attrs[k] : null);
+	// v0.9.3: dataset ↔ attribute sync (real DOM parity). The view sets
+	// card.dataset.lib = 'img:…' and the preview helpers look it up with
+	// getAttribute('data-lib') — a plain object stub made every imported card
+	// invisible to refreshLibImageCards/fetchMissingPreviews (cycle-13 hunt).
+	const _ds: Record<string, string> = {};
+	el.dataset = new Proxy(_ds, {
+		set: (t, k: string, v) => {
+			const s = String(v);
+			t[k] = s;
+			el._attrs['data-' + String(k).replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())] = s;
+			return true;
+		},
+	});
 	// Real DOM parity (Graphic Styles v0.8.4): the view clears presentation
 	// attributes with removeAttribute when a style field goes back to default.
 	el.removeAttribute = (k: string) => { delete el._attrs[k]; };
@@ -295,6 +327,10 @@ for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode
 	'fillColorInput', 'strokeColorInput', 'strokeWidthDd', 'bgColorInput', 'bgDefaultBtn']) {
 	registerId(id, makeEl('div'));
 }
+// v0.9.3: libraryWrap must be IN the document tree — the view queries
+// document.querySelectorAll('.lib-card') for the preview stream (fetchMissingPreviews
+// + refreshLibImageCards), which walks bodyEl.
+bodyEl.appendChild(registry['libraryWrap']);
 // The template ships these overlays hidden; mirror that in the fixture.
 registry['tabConfirm'].hidden = true;
 registry['canvasSettings'].hidden = true;

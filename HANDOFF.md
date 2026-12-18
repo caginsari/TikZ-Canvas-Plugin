@@ -302,3 +302,22 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     place (data-sig signature; harness gained replaceChild). Gates: tsc clean; shim
     runner (.mv/, gitignored) 330/330 incl. new tests/canvasV091.test.ts; undock suite
     19/19. Released v0.9.1 (tag pushed); CI release workflow publishes the .jpl assets.
+
+21. [x] **v0.9.3 — imported previews root-caused (B30–B34) + cycle 13** (user report
+    2026-12-18: "still 3rd party imported icon preview is not available ... many bugs").
+    THE root cause of previews never showing: `refreshLibImageCards` gated on
+    `id.indexOf('img:') !== 4` — indexOf returns 0, so every imported card was skipped
+    since v0.8.9; the harness masked it (cards were string stubs, libraryWrap not in
+    the harness body). Also: pending-flag never cleared for budget-capped ids (retry
+    was a no-op) → cleared for whole batch + progress-aware stall cap (3 zero-progress
+    hops stop an undeliverable id); imported previews now render as inline sanitized
+    SVG (importedPreviewInline: strips script/foreignObject/on*/javascript:) + join the
+    getPreviews hop as fallback leg + shimmer placeholder class; boot-time .lib-card
+    binder double-bound imported cards (one click placed TWO image nodes) → skip
+    data-imported; getPreviewDep img: ids consult in-memory libraries first.
+    Harness parity: dataset↔data-* sync, lib-card/lib-preview innerHTML child
+    materialization, libraryWrap appended to bodyEl. Tests: new tests/canvasBugHunt13.test.ts
+    (real routeCanvasMessage router, partial drain, fallback, sanitizer, z DOM, drag swap);
+    full sweep green (tsc + all suites). Version metadata fixed (0.9.2 tag shipped 0.9.1
+    strings) → 0.9.3. Released v0.9.3. cm-dimension shape sizing (width/height cm replacing
+    scale) still queued as the next feature.

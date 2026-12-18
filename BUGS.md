@@ -228,3 +228,24 @@ amsmath + amssymb). Three local suites initially "failed" in the sweep only
 because the rebuilt bundles omitted `--alias:api=tests/apiStub.ts`; with it
 all green. The cm-dimension shape sizing (width/height in cm replacing scale,
 so stroke width stops growing with size) is designed and lands next as v0.9.3.
+
+## Cycle 13 — 2026-12-18 (imported-icon previews end-to-end through the REAL IPC router)
+
+Probes: new `tests/canvasBugHunt13.test.ts` boots the view with a fake `window.webviewApi`
+wired to the REAL `routeCanvasMessage` router (as the dialog does) — metadata-only init,
+budget-capped `getLibraryImages`, previews fallback leg, sanitizer, z-order DOM order,
+drag-time node swap. Harness parity added on the way: `dataset` ↔ `data-*` attribute sync,
+`lib-card`/`lib-preview` innerHTML child materialization, `libraryWrap` attached to the
+document tree (the preview stream walks `document.querySelectorAll('.lib-card')`).
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B30 | H | imported previews — the real root cause | `refreshLibImageCards` gated on `id.indexOf('img:') !== 4` — `indexOf` returns **0** for a prefix match, so EVERY imported card was skipped and the thumbnail swap never ran once since v0.8.9. The harness masked it: cards were string-only stubs and the library panel was not in the harness document tree, so `querySelectorAll('.lib-card')` found nothing. | FIXED — `!== 0`; the cycle-13 probe exercises the full router path so this class cannot regress silently again |
+| B31 | H | budget drain | A budget-capped `getLibraryImages` response left `libImgPending[id]` set for the unreturned ids, and `requestLibImages` dedupes on that flag — the v0.9.1 "drain the remainder" retry was a silent no-op. | FIXED — pending flags cleared for the whole batch before computing the remainder; progress-aware stall cap (a hop with progress resets; 3 zero-progress stalls stop an undeliverable id) |
+| B32 | M | preview rendering leg | Imported cards rendered thumbnails only as `<img src="data:image/svg+xml,…">`; the path the built-in previews prove in the real dialog is inline SVG. | FIXED — imported previews render as inline sanitized SVG (`importedPreviewInline`: strips script/foreignObject/on*/javascript:) both on card build and on the lazy swap; imported cards also join the `getPreviews` batch hop as an independent fallback leg; placeholder uses the shimmer class |
+| B33 | H | imported card click | The boot-time `.lib-card` binder ran after `renderImportedLibraries()` and bound imported cards a SECOND time (they already have per-card listeners) — one click on an imported icon placed TWO overlapping image nodes. | FIXED — the boot pass skips `data-imported` cards |
+| B34 | L | previews hop cost | `getPreviewDep` for `img:` ids re-read the whole svgs registry from disk per card (the batch hop calls it once per id). | FIXED — consult the in-memory `libraries` first, disk only as fallback |
+
+Cycle-13 probes that came back clean: z-order then a NEW node (no `z`) paints on top (last
+in the content layer); dragging a node swaps its `<g>` in place without duplicating or
+losing it; sanitizer removes script + onload but keeps the artwork; retry cap terminates.

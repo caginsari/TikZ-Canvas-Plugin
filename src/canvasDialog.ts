@@ -1108,10 +1108,14 @@ async function openTikzCanvasInner(
 		const item = CANVAS_LIBRARY.find((i) => i.id === id);
 		if (item && renderPreview) return await renderPreview(item);
 		// v0.8.10: imported-library cards ask through the same batch hop; their
-		// "preview" is the SVG bytes themselves.
+		// "preview" is the SVG bytes themselves. v0.9.3: consult the in-memory
+		// library FIRST (the batch hop calls this once per card — a disk read of
+		// the whole registry per id made a 50-icon library 50 JSON parses).
 		if (typeof id === 'string' && id.indexOf('img:') === 0) {
+			const want = id.slice(4);
+			for (const l of (libraries || [])) for (const it of l.items) if (it.id === want && typeof it.src === 'string') return it.src;
 			const lib = await loadSvgsLibrary(await joplin.plugins.dataDir());
-			for (const l of lib.libraries) for (const it of l.items) if (it.id === id.slice(4)) return it.src;
+			for (const l of lib.libraries) for (const it of l.items) if (it.id === want) return it.src;
 		}
 		return null;
 	};
