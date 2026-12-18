@@ -78,7 +78,7 @@ describe('v0.9.0 label placement — generator + round-trip', () => {
 		const m: CanvasModel = { nodes: [{ id: 'n1', type: 'rect', x: 0, y: 0, label: '$$\\frac{a}{b}$$', labelPos: 'above' }], edges: [] };
 		const snip = nodeSnippet(m.nodes[0]);
 		expect(snip).not.toContain('label=above:');
-		expect(snip).toContain('{$$\\frac{a}{b}$$};'); // stays inside the body
+		expect(snip).toContain('{$\\frac{a}{b}$};'); // stays inside the body, inline math
 	});
 
 	it('font + colour switches travel inside the label braces and strip back off', () => {

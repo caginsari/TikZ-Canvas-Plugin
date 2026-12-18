@@ -79,7 +79,7 @@ describe('generateTikz', () => {
 		// its labels for exactly this reason, so both surfaces agree).
 		expect(out).toContain('\\begin{scope}[shift={(0,0)}, scale={2}]');
 		expect(out).not.toContain('transform shape');
-		expect(out).toContain('\\node[font=\\small] (t0) at (0,0) {$$\\frac{a}{b}$$};');
+		expect(out).toContain('\\node[font=\\small] (t0) at (0,0) {$\\frac{a}{b}$};');
 		// upright text stays upright: an unscaled text node has no transform shape
 		const plain = generateTikz({ nodes: [{ id: 't1', type: 'text', x: 0, y: 0, label: 'hi' }], edges: [] });
 		expect(plain).not.toContain('transform shape');
@@ -238,7 +238,7 @@ describe('inspector v2 style options (phase 8a)', () => {
 	it('emits math labels verbatim and round-trips them', () => {
 		const m: CanvasModel = { nodes: [{ id: 'n0', type: 'text', x: 0, y: 0, label: '$$\\frac{a}{b}$$' }], edges: [] };
 		const out = generateTikz(m);
-		expect(out).toContain('{$$\\frac{a}{b}$$}'); // verbatim, not escaped
+		expect(out).toContain('{$\\frac{a}{b}$}'); // inline math (display $$ dies under standalone), not escaped
 		const back = parseCanvasSource(out);
 		expect(back!.nodes[0].label).toBe('$$\\frac{a}{b}$$');
 	});
@@ -397,7 +397,7 @@ describe('underline formatting', () => {
 
 	it('never wraps math labels — they stay verbatim', () => {
 		const out = nodeSnippet({ id: 't0', type: 'text', x: 0, y: 0, label: '$$\\frac{a}{b}$$', underline: true });
-		expect(out).toContain('{$$\\frac{a}{b}$$}');
+		expect(out).toContain('{$\\frac{a}{b}$}');
 		expect(out).not.toContain('\\underline{');
 	});
 

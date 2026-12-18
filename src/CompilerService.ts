@@ -106,6 +106,17 @@ export function buildWrapper(source: string, settings: RenderSettings): { tex: s
 	if (source.includes(CANVAS_MODEL_PREFIX) && settings.iconRenderMode !== 'bw') {
 		header.push('\\usepackage{lmodern}', '\\renewcommand{\\familydefault}{\\sfdefault}');
 	}
+	// amsmath/amssymb: equation labels are emitted verbatim as $$...$$ and
+	// routinely contain \frac/\dfrac/\sqrt etc. Without amsmath the kernel has
+	// no working \frac and the WHOLE figure dies with "Missing $ inserted"
+	// (user report 2026-12-18: "the rectangle didn't even get rendered" — one
+	// bad math node killed every other element). amssymb covers \mathbb etc.
+	// Loading twice is harmless, so this also forgives hand-written blocks that
+	// list amsmath in extraPackages. Gated on the canvas model comment so
+	// hand-written TikZ keeps its exact old preamble unless it asks for more.
+	if (source.includes(CANVAS_MODEL_PREFIX)) {
+		header.push('\\usepackage{amsmath}', '\\usepackage{amssymb}');
+	}
 	for (const pkg of settings.extraPackages) {
 		const trimmed = pkg.trim();
 		if (trimmed) header.push(trimmed.startsWith('\\') ? trimmed : `\\usepackage{${trimmed}}`);

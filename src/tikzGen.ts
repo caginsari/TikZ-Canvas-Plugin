@@ -781,7 +781,7 @@ function fontOption(node: CanvasNode, base: 'small' | 'scriptsize' = 'small'): s
 function labelText(node: CanvasNode): string {
 	// Math stays verbatim — never wrapped: `\underline{$$\frac{a}{b}$$}` would
 	// nest braces the snippet parser's one-level BRACED capture cannot read back.
-	if (isMathLabel(node.label)) return node.label;
+	if (isMathLabel(node.label)) return inlineMath(node.label);
 	// Hard line breaks (`\n` in the model) become LaTeX `\\`: a literal newline
 	// inside a TikZ node body is just a space, so multi-line text boxes would
 	// silently collapse to one line in the compiled note.
@@ -793,6 +793,25 @@ function labelText(node: CanvasNode): string {
 export function isMathLabel(label: string): boolean {
 	const t = label.trim();
 	return /^\$\$[\s\S]+\$\$$/.test(t) && t.length > 4;
+}
+
+/**
+ * Display math (`$$…$$`) inside a TikZ NODE body is display math inside an
+ * LR box: under the standalone class (the wrapper CompilerService emits)
+ * TeX interrupts the display and dies with "Missing $ inserted" — which
+ * kills the WHOLE figure, so one equation node made every other element
+ * vanish (user report 2026-12-18). Node text is horizontal mode anyway,
+ * so the compile-correct form of a node label is inline `$…$`: same glyphs,
+ * same size inside the node, and it compiles under standalone AND article.
+ * The MODEL keeps `$$…$$` (the canvas/KaTeX contract); only the export
+ * converts. Labels whose interior still contains `$$` (nested/odd input)
+ * stay verbatim rather than risk mangling.
+ */
+function inlineMath(label: string): string {
+	const t = label.trim();
+	const inner = t.slice(2, t.length - 2).trim();
+	if (!inner || /\$\$/.test(inner)) return t;
+	return `$${inner}$`;
 }
 
 /**
@@ -912,9 +931,11 @@ function strokeLabelPart(node: CanvasNode): string {
  *  on the node so the colour round-trips through the document palette. */
 function outsideLabelOption(node: CanvasNode, base: 'small' | 'scriptsize' = 'small'): string | null {
 	const lbl = labelText(node);
-	// Math labels stay inside the body: `$$…$$` carries nested braces the
-	// label= option's one-level capture cannot read back faithfully.
-	if (!node.labelPos || !lbl || isMathLabel(lbl)) return null;
+	// Math labels stay inside the body: their nested braces cannot be read back
+	// through the label= option's one-level capture. Test the RAW label —
+	// labelText() has already folded `$$…$$` to inline `$…$`, which the strict
+	// math test would no longer recognise (v0.9.2 regression guard).
+	if (!node.labelPos || !lbl || isMathLabel(node.label)) return null;
 	const sw: string[] = [];
 	const fw = node.fontWeight || '';
 	if (fw === 'bold' || fw === 'italic' || fw === 'bolditalic') sw.push(fw === 'bold' ? '\\bfseries' : fw === 'italic' ? '\\itshape' : '\\bfseries\\itshape');
@@ -1761,7 +1782,14 @@ function parseBodyLabel(raw: string | undefined, style: ParsedStyle): string {
 		style.underline = true;
 		return unescapeLatex(m[1]);
 	}
-	return unescapeLatex(raw);
+	const out = unescapeLatex(raw);
+	// v0.9.2 round-trip: the exporter folds display math to inline `$…$`
+	// (display `$$` dies under the standalone wrapper), so restore the model's
+	// `$$…$$` contract here — otherwise a re-imported equation would lose its
+	// math identity and render as escaped literal text on the canvas.
+	const t = out.trim();
+	if (/^\$(?!\$)[^$]+\$$/.test(t)) return `$$${t.slice(1, -1)}$$`;
+	return out;
 }
 
 /**
