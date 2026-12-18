@@ -25,6 +25,11 @@ export interface CanvasNode {
 	scaleX?: number;
 	/** Vertical scale factor (default 1). */
 	scaleY?: number;
+	/** v0.9.6: shape dimensions in cm (rect/circle/diamond) — they REPLACE scale
+	 *  for shapes so the stroke width never grows with the body (TikZ scale=
+	 *  multiplies line width). Absent = the type's default size. */
+	widthCm?: number;
+	heightCm?: number;
 	/** Rotation in degrees, TikZ convention (counterclockwise, y up; default 0). */
 	rotation?: number;
 	/**
@@ -672,6 +677,23 @@ function nodeTransform(node: CanvasNode): { sx: number; sy: number; rot: number 
 	return { sx: node.scaleX ?? 1, sy: node.scaleY ?? 1, rot: node.rotation ?? 0 };
 }
 
+/** v0.9.6: resolved shape dimensions in cm (defaults = the type's base size).
+ *  Circle keeps its roundness: one dimension mirrors the other. */
+export function shapeDimsCm(node: CanvasNode): { w: number; h: number } {
+	const def = canvasType(node.type);
+	const bw = def ? (def.rx * 2) / 4.5 : 1.2; // CANVAS px per cm = 45 → 2·rx/45
+	const bh = def ? (def.ry * 2) / 4.5 : 0.8;
+	if (node.type === 'circle') {
+		const w = node.widthCm !== undefined ? node.widthCm : (node.heightCm !== undefined ? node.heightCm : bw);
+		const h = node.heightCm !== undefined ? node.heightCm : w;
+		return { w, h };
+	}
+	return {
+		w: node.widthCm !== undefined ? node.widthCm : bw,
+		h: node.heightCm !== undefined ? node.heightCm : bh,
+	};
+}
+
 /**
  * The scope options wrapping one element: shift (always) plus
  * scale/xscale+yscale and rotate (only when non-identity). `transform shape`
@@ -685,7 +707,11 @@ function nodeTransform(node: CanvasNode): { sx: number; sy: number; rot: number 
 function scopeOptions(node: CanvasNode): string {
 	const { sx, sy, rot } = nodeTransform(node);
 	const opts = [`shift={(${round2(node.x)},${round2(node.y)})}`];
-	if (sx !== 1 || sy !== 1) {
+	// v0.9.6: a shape with explicit cm dimensions must NOT also carry scale=
+	// (the dimensions already size the body; scale would multiply the stroke).
+	const hasDims = (node.type === 'rect' || node.type === 'circle' || node.type === 'diamond') &&
+		(node.widthCm !== undefined || node.heightCm !== undefined);
+	if (!hasDims && (sx !== 1 || sy !== 1)) {
 		if (sx === sy) opts.push(`scale={${round2(sx)}}`);
 		else opts.push(`xscale={${round2(sx)}}`, `yscale={${round2(sy)}}`);
 	}
@@ -1077,6 +1103,12 @@ export function nodeSnippet(node: CanvasNode): string {
 			if (baBody) opts.push(baBody);
 			const mathBody = isMathLabel(node.label);
 			if (node.fontWeight || node.fontFamily || node.fontSize || mathBody) opts.push(fontOption(node, mathBody ? 'math' : 'small'));
+			// v0.9.6: explicit shape dimensions in cm replace the scope scale — the
+			// body is sized by minimum width/height so the stroke width stays fixed.
+			if (node.widthCm !== undefined || node.heightCm !== undefined) {
+				const dims = shapeDimsCm(node);
+				opts.push(`minimum width=${round2(dims.w)}cm`, `minimum height=${round2(dims.h)}cm`);
+			}
 			const tcBody = textColorOption(node);
 			if (tcBody) opts.push(tcBody);
 			// Style overrides — node options come after the brect/bcirc/bdiamond
@@ -1683,6 +1715,9 @@ export interface ParsedStyle {
 	innerSep?: number;
 	minW?: number;
 	minH?: number;
+	/** v0.9.6: shape dimensions in cm (minimum width/height=Ncm on shapes). */
+	widthCm?: number;
+	heightCm?: number;
 	align?: 'center' | 'left' | 'right';
 	fontWeight?: 'normal' | 'bold' | 'italic' | 'bolditalic';
 	underline?: boolean;
@@ -1712,7 +1747,7 @@ export interface ParsedStyle {
 }
 
 // The style keys, in model order — consumed by canvasView.js (bundled together) to walk inspector style options.
-export const STYLE_KEYS: Array<keyof ParsedStyle> = ['innerSep', 'minW', 'minH', 'cornerRadius', 'align', 'fontWeight', 'underline', 'textColor', 'fontFamily', 'fontSize',
+export const STYLE_KEYS: Array<keyof ParsedStyle> = ['innerSep', 'minW', 'minH', 'widthCm', 'heightCm', 'cornerRadius', 'align', 'fontWeight', 'underline', 'textColor', 'fontFamily', 'fontSize',
 	// Cycle-4 style overrides + Graphic Styles (v0.8.4): a snippet edit applies
 	// or clears these too, so the textarea stays the source of truth for them.
 	'fillColor', 'strokeColor', 'lineWidth', 'lineStyle', 'lineCap', 'lineJoin', 'opacity',
@@ -1736,6 +1771,12 @@ function parseStyleOptions(opts: string, colorMap?: Record<string, string>): Par
 	if (tw) style.minW = parseFloat(tw[1]);
 	const mh = /minimum height=([\d.]+)mm/.exec(opts);
 	if (mh) style.minH = parseFloat(mh[1]);
+	// v0.9.6: shape dimensions in cm — the export writes minimum width/height=Ncm
+	// for rect/circle/diamond instead of a scope scale (stroke width stays fixed).
+	const wcm = /minimum width=([\d.]+)cm/.exec(opts);
+	if (wcm) style.widthCm = parseFloat(wcm[1]);
+	const hcm = /minimum height=([\d.]+)cm/.exec(opts);
+	if (hcm) style.heightCm = parseFloat(hcm[1]);
 	const al = /align=(center|left|right)/.exec(opts);
 	if (al && al[1] !== 'center') style.align = al[1] as 'left' | 'right';
 	// The font value is a LaTeX switch sequence, e.g. `\sffamily\Large\bfseries`

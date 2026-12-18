@@ -290,3 +290,19 @@ PDF content-stream/MediaBox inspection), not guessed.
 - **Region** (per figure): Content fit (default bbox + 1.2 cm margin) · Custom area in cm (X/Y/W/H) · page presets A4/A4L/Letter/LetterL/16:9/4:3 (diagram centred; page fixed with `\useasboundingbox` even if content overflows).
 - UI: File ▸ Canvas settings… ▸ "Render output — background & region (this figure)"; values ride the model (canvasState + TikZ model comment) and undo.
 - Verified with tectonic: dark 64×24 mm, transparent+custom 60×40 mm, A4 210×297 mm, 16:9 320×180 mm — all compile.
+
+## Cycle 16 — 2026-12-18 (shape dimensions in cm replace scale — the queued fix)
+
+User report (2026-12-18): "when I scale the square the stroke width also increases and it
+shouldn't — it should be set using the stroke thickness. Instead we can put x dimension and
+y dimension in cm." TikZ `scale=` multiplies line width (and the canvas SVG transform did
+the same), so shapes now size by explicit **Width/Height in cm** instead of scale.
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B41 | M | shape resize × stroke | Resize handles wrote `scaleX/scaleY` for rect/circle/diamond → the stroke grew with the body on both surfaces (TikZ `scale=` scales line width). | FIXED — `widthCm`/`heightCm` model fields; handles write dimensions (corner proportional; circle stays round); Inspector shows Width/Height (cm) instead of Scale X/Y for shapes; export emits `minimum width=Ncm, minimum height=Ncm` and the scope carries NO scale; stroke stays `line width=1.05pt` at any size (verified with tectonic: 2.4×1.6 → 24.0×16.0 mm, circle 2 → 20 mm, diamond 3×1.5 → 30×15 mm) |
+| B42 | M | legacy migration | Existing documents carried scale on shapes; loading them had to convert without changing the look. | FIXED — mapNode migrates scaled shapes to cm dims on load (scale → 1); uses the shared CANVAS_TYPES registry because NODE_DEFS is not populated yet when the first figures load (and PX_PER_CM is still unassigned → constant fallback) |
+| B43 | L | live repaint | The lightRender g-swap signature (`sigOf`) did not include the new dimension fields — typing a Width in the Inspector updated the model but the canvas body did not repaint until a full render. | FIXED — sigOf includes widthCm/heightCm; the body swaps in place on the first input event |
+
+Round-trip: the parser reads `minimum width/height=Ncm` into widthCm/heightCm (not the mm
+text-box minW/minH fields) and STYLE_KEYS carries both so snippet edits and reopen keep them.

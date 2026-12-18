@@ -349,3 +349,18 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     File ▸ Canvas settings ▸ "Render output — background & region (this figure)"; harness
     registered the 8 new ids. Tests: tests/canvasRenderOutput.test.ts (emission + wrapper
     hoist + dialog wiring + undo). Full sweep green; tsc clean. Released v0.9.5.
+
+24. [x] **v0.9.6 — shape dimensions in cm replace scale (queued fix from 2026-12-18)**.
+    Model: CanvasNode/ParsedStyle widthCm/heightCm (+ STYLE_KEYS); export emits
+    `minimum width=Ncm, minimum height=Ncm` on rect/circle/diamond and scopeOptions
+    skips scale when dims are set; parser reads cm dims (not mm minW/minH);
+    shapeDimsCm(node) in tikzGen mirrored in canvasView. Canvas: nodeExtents returns
+    dim half-extents; drawGlyph rect/circle(ellipse if W≠H)/diamond use nodeExtents;
+    applyResize shape branch writes widthCm/heightCm (corner proportional, circle
+    round, deletes scaleX/Y); Inspector shows inspWidth/inspHeight (cm) for shapes
+    instead of inspSX/inspSY; mapNode migrates legacy scaled shapes (uses
+    tikzGen.CANVAS_TYPES + PX_PER_CM||45 because NODE_DEFS isn't populated and
+    PX_PER_CM unassigned when the first figures load); sigOf includes dims so
+    lightRender swaps the g on Width typing. Tests: canvasRenderOutput (dims export/
+    parse/migration), canvasV091 + canvasBugHunt14 updated to dims semantics. Full
+    sweep green, tsc clean, tectonic-verified sizes. Released v0.9.6.

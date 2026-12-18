@@ -59,17 +59,24 @@ describe('v0.9.1 — label size, numeric pt, global z-order', () => {
 		expect(fontPxOf(labelOf('rc'))).toBe('11px');
 		expect(fontPxOf(labelOf('lg'))).toBe('13px');
 
-		// Select the rect and scale it 2× through the Inspector.
+		// Select the rect and resize it through the Inspector — v0.9.6: shapes edit
+		// Width/Height in cm (dimensions replace scale so the stroke width stays fixed).
 		await sel('rc');
-		const sx = registry['inspSX'] as El;
-		expect(sx, 'Scale X input').toBeTruthy();
-		sx.value = '2';
-		fire(sx, 'input', {});
+		expect(registry['inspSX']).toBeFalsy(); // no scale inputs for shapes anymore
+		const wIn = registry['inspWidth'] as El;
+		expect(wIn, 'Width input').toBeTruthy();
+		wIn.value = '2.4';
+		fire(wIn, 'input', {});
 		await flush();
-		expect(exportedModel().nodes[0].scaleX).toBe(2);
+		expect(exportedModel().nodes[0].widthCm).toBe(2.4);
+		// the export sizes the body by dimensions, not by a scope scale
+		expect(generateTikz(exportedModel())).toContain('minimum width=2.4cm');
 		const lbl = labelOf('rc');
-		expect(fontPxOf(lbl)).toBe('11px'); // size untouched by the scale
-		expect(String(lbl.getAttribute('transform') || '')).toContain('scale(0.5,1)'); // counter-scaled on X
+		expect(fontPxOf(lbl)).toBe('11px'); // label size untouched by the body size
+		expect(String(lbl.getAttribute('transform') || '')).not.toContain('scale('); // no counter-scale needed
+		// the body is drawn at 2.4 cm → 2.4 × 45 = 108 px wide
+		const body = nodeG('rc').children.find((c: El) => c._classes && c._classes.has('glyph-body'));
+		expect(Number(body.getAttribute('width'))).toBe(108);
 
 		// Numeric pt: 17 → model number, 22.67px on canvas, \fontsize in TikZ.
 		const size = registry['inspSize'] as El;

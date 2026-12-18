@@ -1,7 +1,7 @@
 // v0.9.5 — render output freedom (background + region) and canvas↔render parity
 // pins: library hoisting, base font sizes, stroke widths, diamond size.
 import { describe, it, expect } from 'vitest';
-import { generateTikz } from '../src/tikzGen';
+import { generateTikz, parseElementSnippet, shapeDimsCm } from '../src/tikzGen';
 import { buildWrapper } from '../src/CompilerService';
 
 type El = any;
@@ -16,6 +16,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 			nodes: [
 				{ id: 'rt', type: 'router', x: 2, y: 2, label: 'R1' },
 				{ id: 'rc', type: 'rect', x: 6, y: 2, label: 'BOX' },
+				{ id: 'rs', type: 'rect', x: 2, y: 6, label: 'S', scaleX: 2, scaleY: 2 }, // legacy scaled shape → migrates
 			],
 			edges: [{ from: 'rt', to: 'rc', label: 'e1' }],
 		},
@@ -55,6 +56,17 @@ describe('render output freedom (v0.9.5)', () => {
 		// 16:9 slide
 		const s = generateTikz({ ...base, renderRegion: '16:9' });
 		expect(s).toContain('\\useasboundingbox (-12,-7) rectangle (20,11);');
+		// v0.9.6: shape dimensions in cm replace scale (stroke width stays fixed)
+		const dimsOut = generateTikz({ nodes: [{ id: 'd1', type: 'rect', x: 0, y: 0, label: 'R', widthCm: 2.4, heightCm: 1.6 }], edges: [] } as any);
+		expect(dimsOut).toContain('minimum width=2.4cm, minimum height=1.6cm');
+		expect(dimsOut).not.toContain('scale={');
+		const cOut = generateTikz({ nodes: [{ id: 'c1', type: 'circle', x: 0, y: 0, label: 'C', widthCm: 2 }], edges: [] } as any);
+		expect(cOut).toContain('minimum width=2cm, minimum height=2cm'); // circle mirrors one dimension
+		expect(shapeDimsCm({ id: 'x', type: 'circle', x: 0, y: 0, label: '', widthCm: 2 } as any)).toEqual({ w: 2, h: 2 });
+		const back = parseElementSnippet('\\node[brect, minimum width=2.4cm, minimum height=1.6cm] (n0) at (0,0) {R};');
+		expect(back && back.style && back.style.widthCm).toBe(2.4);
+		expect(back && back.style && back.style.heightCm).toBe(1.6);
+		expect(back && back.style && back.style.minW).toBeUndefined(); // cm dims don't pollute the mm text-box fields
 	});
 
 	it('parity pins: library hoist, base fonts, stroke widths, diamond size', () => {
@@ -75,6 +87,11 @@ describe('render output freedom (v0.9.5)', () => {
 	it('settings dialog drives renderBg / renderRegion on the active model', async () => {
 		await bootView();
 		await sleep(20);
+		// v0.9.6 migration: a legacy scaled shape loads as cm dimensions (scale 1)
+		const rs = exportedModel().nodes.find((n: any) => n.id === 'rs');
+		expect(rs.widthCm).toBe(2.4);
+		expect(rs.heightCm).toBe(1.6);
+		expect(rs.scaleX).toBe(1);
 		// open File ▸ Canvas settings…
 		fire(registry['menuFile'] as El, 'click', {});
 		const entries = (registry['menuLayer'] as El).children.filter((c: El) => c._classes.has('menu-entry'));

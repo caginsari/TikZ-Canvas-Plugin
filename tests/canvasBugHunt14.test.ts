@@ -53,9 +53,10 @@ describe('bug-hunt cycle 14', () => {
 		await bootView();
 		await sleep(20);
 
-		// --- 1) resize-handle drag on the rect → scale 2× ---------------------
-		// The first visit fits the content (zoom ≠ 1), so derive the screen
-		// geometry from the selection box instead of assuming zoom 1.
+		// --- 1) resize-handle drag on the rect → DIMENSIONS in cm (v0.9.6) ----
+		// Shapes no longer scale (TikZ scale= multiplies line width): the drag
+		// writes widthCm/heightCm. The first visit fits the content (zoom ≠ 1),
+		// so derive the screen geometry from the selection box.
 		await sel('rc');
 		const zoom = parseInt(String((registry['zoomPct'] as El).textContent), 10) / 100 || 1;
 		const boxPts = (): number[][] => String(overlay().children.find((c: El) => c._classes && c._classes.has('sel-box')).getAttribute('points'))
@@ -71,16 +72,18 @@ describe('bug-hunt cycle 14', () => {
 		const ctr0 = boxCentre();
 		const cx = ctr0[0], cy = ctr0[1];
 		fire(nw, 'pointerdown', {});
-		// double the corner's distance from the centre → scale 2×
+		// double the corner's distance from the centre → 2× the dimensions (2.4 × 1.6 cm)
 		fire(svgEl, 'pointermove', { clientX: 2 * nwPos[0] - cx, clientY: 2 * nwPos[1] - cy });
 		fire(svgEl, 'pointerup', {});
 		await sleep(10);
-		expect(nodeById('rc').scaleX).toBe(2);
-		expect(nodeById('rc').scaleY).toBe(2);
-		// the g-swap must leave exactly ONE node g, with a counter-scaled label
+		expect(nodeById('rc').widthCm).toBe(2.4);
+		expect(nodeById('rc').heightCm).toBe(1.6);
+		expect(nodeById('rc').scaleX).toBeUndefined(); // dimensions replace scale — stroke width stays fixed
+		expect(nodeById('rc').scaleY).toBeUndefined();
+		// the g-swap must leave exactly ONE node g; the label keeps its font size
 		expect(nodeGs('rc').length).toBe(1);
 		expect(fontPxOf(labelOf('rc'))).toBe('11px');
-		expect(String(labelOf('rc').getAttribute('transform') || '')).toContain('scale(0.5,0.5)');
+		expect(String(labelOf('rc').getAttribute('transform') || '')).not.toContain('scale(');
 
 		// --- 2) the swapped g still selects and drags --------------------------
 		lastDown = { id: '', t: 0 };
@@ -97,7 +100,8 @@ describe('bug-hunt cycle 14', () => {
 		expect(nodeById('rc').x).toBe(2);
 		docKeyDown({ key: 'z', ctrlKey: true });
 		await sleep(10);
-		expect(nodeById('rc').scaleX).toBe(1);
+		expect(nodeById('rc').widthCm).toBeUndefined(); // undo restores the default size
+		expect(nodeById('rc').heightCm).toBeUndefined();
 
 		// --- 3) z-order → undo → redo ------------------------------------------
 		await sleep(520); // clear of the double-press label-edit window

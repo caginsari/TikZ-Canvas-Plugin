@@ -108,6 +108,25 @@
 		// Content hash of the placed artwork (v0.3.11): lets the resolver find the
 		// item again after a library re-import assigned it a fresh id elsewhere.
 		if (n.imageHash) m.imageHash = n.imageHash;
+		// v0.9.6: legacy scaled shapes migrate to cm dimensions on load (scale
+		// would otherwise multiply the stroke width — see shapeDimsCm). NODE_DEFS
+		// is not populated yet when the first figures load, so look the base
+		// extents up in the shared CANVAS_TYPES registry.
+		if (isShapeType(n.type)) {
+			var ct0 = null;
+			for (var ti0 = 0; ti0 < tikzGen.CANVAS_TYPES.length; ti0++) {
+				if (tikzGen.CANVAS_TYPES[ti0].type === n.type) { ct0 = tikzGen.CANVAS_TYPES[ti0]; break; }
+			}
+			if (ct0) {
+				// PX_PER_CM is declared later in start() — the first figures load
+				// before it is assigned, so fall back to its constant value (45).
+				var pxc0 = PX_PER_CM || 45;
+				var sx0 = n.scaleX || 1, sy0 = n.scaleY || 1;
+				if (m.widthCm === undefined && sx0 !== 1) m.widthCm = r2((ct0.rx * 2 * sx0) / pxc0);
+				if (m.heightCm === undefined && sy0 !== 1) m.heightCm = r2((ct0.ry * 2 * sy0) / pxc0);
+				if (m.widthCm !== undefined || m.heightCm !== undefined) { m.scaleX = 1; m.scaleY = 1; }
+			}
+		}
 		return m;
 	}
 
@@ -347,6 +366,24 @@
 	var AUTO_LABEL_PREFIX = {};
 	tikzGen.CANVAS_TYPES.forEach(function (t) { AUTO_LABEL_PREFIX[t.type] = t.autoPrefix; });
 
+	// v0.9.6: basic shapes (rect/circle/diamond) size by explicit cm DIMENSIONS,
+	// not by scale — TikZ `scale=` multiplies the stroke width too, which the
+	// user reported as a bug. The canvas mirrors tikzGen.shapeDimsCm exactly.
+	function isShapeType(t) { return t === 'rect' || t === 'circle' || t === 'diamond'; }
+	function shapeDimsCm(n) {
+		var d = NODE_DEFS[n.type] || NODE_DEFS.rect;
+		var bw = (d.rx * 2) / PX_PER_CM, bh = (d.ry * 2) / PX_PER_CM;
+		if (n.type === 'circle') {
+			var w = n.widthCm !== undefined ? n.widthCm : (n.heightCm !== undefined ? n.heightCm : bw);
+			var h = n.heightCm !== undefined ? n.heightCm : w;
+			return { w: w, h: h };
+		}
+		return {
+			w: n.widthCm !== undefined ? n.widthCm : bw,
+			h: n.heightCm !== undefined ? n.heightCm : bh,
+		};
+	}
+
 	// ---------- coordinate helpers ----------
 	function toWorld(x, y) { return [x * PX_PER_CM, -y * PX_PER_CM]; }
 	function toScreen(x, y) {
@@ -581,6 +618,12 @@
 			return { rx: rx, ry: ry };
 		}
 		var d = NODE_DEFS[n.type] || NODE_DEFS.box;
+		// v0.9.6: shapes with explicit cm dimensions report those half-extents
+		// (scale stays 1 — the dimensions own the size).
+		if (isShapeType(n.type) && (n.widthCm !== undefined || n.heightCm !== undefined)) {
+			var sdim = shapeDimsCm(n);
+			return { rx: sdim.w * PX_PER_CM / 2, ry: sdim.h * PX_PER_CM / 2 };
+		}
 		if (!n.pts) return d;
 		var s = strokeSamplesWorld(n);
 		var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -887,15 +930,21 @@
 			g.appendChild(el('polygon', { points: '-9.9,12.6 9.9,12.6 6.3,9 -6.3,9', 'class': 'glyph-silhouette' })); // base
 			g.appendChild(el('rect', { x: -14.4, y: -12.15, width: 28.8, height: 10.8, 'class': 'glyph-fg-w' })); // screen
 		} else if (type === 'rect') {
-			var rectAttrs = { x: -d.rx, y: -d.ry, width: 2 * d.rx, height: 2 * d.ry, 'class': 'glyph-body fill-basic' };
+			// v0.9.6: dims-aware half-extents (nodeExtents honours widthCm/heightCm;
+			// with no dims set it equals the old NODE_DEFS d.rx/d.ry exactly).
+			var rhx = nodeExtents(n).rx, rhy = nodeExtents(n).ry;
+			var rectAttrs = { x: -rhx, y: -rhy, width: 2 * rhx, height: 2 * rhy, 'class': 'glyph-body fill-basic' };
 			// v0.8.5: corner radius (mm → px at PX_PER_CM/10) rounds the body —
 			// mirrors TikZ `rounded corners=` on the brect frame.
 			if (n.cornerRadius !== undefined && n.cornerRadius > 0) rectAttrs.rx = Math.max(0, round2(n.cornerRadius * (PX_PER_CM / 10)));
 			g.appendChild(el('rect', rectAttrs));
 		} else if (type === 'circle') {
-			g.appendChild(el('circle', { cx: 0, cy: 0, r: d.rx, 'class': 'glyph-body fill-basic' }));
+			var chx = nodeExtents(n).rx, chy = nodeExtents(n).ry;
+			if (Math.abs(chx - chy) < 0.01) g.appendChild(el('circle', { cx: 0, cy: 0, r: chx, 'class': 'glyph-body fill-basic' }));
+			else g.appendChild(el('ellipse', { cx: 0, cy: 0, rx: chx, ry: chy, 'class': 'glyph-body fill-basic' }));
 		} else if (type === 'diamond') {
-			g.appendChild(el('polygon', { points: '0,' + (-d.ry) + ' ' + d.rx + ',0 0,' + d.ry + ' ' + (-d.rx) + ',0', 'class': 'glyph-body fill-basic' }));
+			var dhx = nodeExtents(n).rx, dhy = nodeExtents(n).ry;
+			g.appendChild(el('polygon', { points: '0,' + (-dhy) + ' ' + dhx + ',0 0,' + dhy + ' ' + (-dhx) + ',0', 'class': 'glyph-body fill-basic' }));
 		} else if (type === 'arrow') {
 			if (n.pts) { // drawn arrow (phase 8b): free endpoints from pts
 				var ep = strokePtsLocalPx(n);
@@ -1622,7 +1671,10 @@
 	// the <g>'s data-sig and swaps in a fresh one when it moves.
 	function sigOf(n) {
 		return String(n.scaleX || 1) + ',' + String(n.scaleY || 1) + ',' +
-			String(n.rotation || 0) + ',' + (n.fontSize === undefined ? '' : String(n.fontSize));
+			String(n.rotation || 0) + ',' + (n.fontSize === undefined ? '' : String(n.fontSize)) +
+			// v0.9.6: shape dimensions repaint the body too
+			',' + (n.widthCm === undefined ? '' : String(n.widthCm)) +
+			',' + (n.heightCm === undefined ? '' : String(n.heightCm));
 	}
 
 	function buildNodeG(n) {
@@ -2594,8 +2646,11 @@
 			'<div class="insp-form">' +
 				'<label for="inspX">X (cm)</label><input id="inspX" type="number" step="0.25" value="' + round2(n.x) + '">' +
 				'<label for="inspY">Y (cm)</label><input id="inspY" type="number" step="0.25" value="' + round2(n.y) + '">' +
-				'<label for="inspSX">Scale X</label><input id="inspSX" type="number" step="0.1" min="0.2" value="' + round2(n.scaleX || 1) + '">' +
-				'<label for="inspSY">Scale Y</label><input id="inspSY" type="number" step="0.1" min="0.2" value="' + round2(n.scaleY || 1) + '">' +
+				(isShapeType(n.type)
+					? '<label for="inspWidth">Width (cm)</label><input id="inspWidth" type="number" step="0.1" min="0.4" value="' + round2(shapeDimsCm(n).w) + '">' +
+					  '<label for="inspHeight">Height (cm)</label><input id="inspHeight" type="number" step="0.1" min="0.4" value="' + round2(shapeDimsCm(n).h) + '">'
+					: '<label for="inspSX">Scale X</label><input id="inspSX" type="number" step="0.1" min="0.2" value="' + round2(n.scaleX || 1) + '">' +
+					  '<label for="inspSY">Scale Y</label><input id="inspSY" type="number" step="0.1" min="0.2" value="' + round2(n.scaleY || 1) + '">') +
 				'<label for="inspRot">Rotate (°)</label><input id="inspRot" type="number" step="5" value="' + round2(n.rotation || 0) + '">' +
 			'</div>' +
 			// v0.8.5: the Label field — edit an element's text from the inspector
@@ -2781,8 +2836,14 @@
 		}
 		applyNum('inspX', function (v) { n.x = v; });
 		applyNum('inspY', function (v) { n.y = v; });
-		applyNum('inspSX', function (v) { n.scaleX = v; }, SCALE_MIN);
-		applyNum('inspSY', function (v) { n.scaleY = v; }, SCALE_MIN);
+		// v0.9.6: shapes edit Width/Height (cm) instead of Scale X/Y.
+		if (isShapeType(n.type)) {
+			applyNum('inspWidth', function (v) { n.widthCm = v; if (n.type === 'circle') n.heightCm = v; }, 0.4);
+			applyNum('inspHeight', function (v) { n.heightCm = v; if (n.type === 'circle') n.widthCm = v; }, 0.4);
+		} else {
+			applyNum('inspSX', function (v) { n.scaleX = v; }, SCALE_MIN);
+			applyNum('inspSY', function (v) { n.scaleY = v; }, SCALE_MIN);
+		}
 		applyNum('inspRot', function (v) { n.rotation = ((v + 180) % 360 + 360) % 360 - 180; });
 		// Graphic Styles (v0.8.4) — the same control set as the link panel, on
 		// the element's own fields (null-guarded inside; icons render no controls).
@@ -5923,6 +5984,30 @@
 		// Equation labels ($$…, including the $$$$ placeholder) keep the classic
 		// proportional scale — resizing an equation scales it in the note (the
 		// export's scope xscale/yscale), which is what its tikzGen test pins.
+		// v0.9.6: shapes resize by DIMENSIONS in cm, not by scale — the stroke width
+		// stays fixed (TikZ scale= multiplies line width, the user's report). The
+		// dragged edge follows the pointer; the other axis keeps its size.
+		if (isShapeType(n.type)) {
+			var extS = nodeExtents(n);
+			var wcm = function (px) { return Math.max(0.4, Math.min(80, Math.round((px * 2 / PX_PER_CM) * 100) / 100)); };
+			if (n.type === 'circle') {
+				// circle stays round: both dimensions follow the drag factor
+				var sc = Math.max(Math.abs(l[0]) / Math.max(1, extS.rx), Math.abs(l[1]) / Math.max(1, extS.ry));
+				n.widthCm = wcm(extS.rx * sc);
+				n.heightCm = n.widthCm;
+			} else if (hd.ax === 'xy') {
+				var s2 = Math.max(Math.abs(l[0]) / Math.max(1, extS.rx), Math.abs(l[1]) / Math.max(1, extS.ry));
+				n.widthCm = wcm(extS.rx * s2);
+				n.heightCm = wcm(extS.ry * s2);
+			} else if (hd.ax === 'x') {
+				n.widthCm = wcm(Math.abs(l[0]));
+			} else {
+				n.heightCm = wcm(Math.abs(l[1]));
+			}
+			if (n.scaleX !== undefined) delete n.scaleX;
+			if (n.scaleY !== undefined) delete n.scaleY;
+			return;
+		}
 		if (n.type === 'text' && !/^\$\$/.test(String(n.label || '').trim())) {
 			// Text boxes resize by BOX DIMENSIONS, not font stretch: the dragged
 			// edge follows the pointer and minW/minH (mm) drive the wrap — so the
