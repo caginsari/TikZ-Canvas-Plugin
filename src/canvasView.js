@@ -480,6 +480,13 @@
 			? n.fontSize : (tikzGen.FONT_PT_LEGACY[n.fontSize] || 8.25);
 		return Math.round(pt * (96 / 72) * 100) / 100;
 	}
+	// v0.9.4: what the numeric size fields show — a legacy tier NAME (old docs)
+	// maps to its point value so the Inspector never shows blank while the label
+	// is actually rendered at 'large'.
+	function fontSizeFieldValue(n) {
+		var pt = tikzGen.fontPtOf(n);
+		return pt === null ? '' : String(pt);
+	}
 	// Default text-box size on placement: 4:3 (40×30 mm = 180×135 px, matching
 	// the popup editor width). Pasted/typed text wraps inside it and grows the
 	// height as needed — the ratio is a starting floor, never a hard lock.
@@ -2483,7 +2490,7 @@
 					selOpt('', 'Default', n.fontFamily || '') + selOpt('sffamily', 'Sans', n.fontFamily || '') + selOpt('rmfamily', 'Serif', n.fontFamily || '') + selOpt('ttfamily', 'Mono', n.fontFamily || '') + '</select>' +
 				// v0.9.1: font size is a NUMERIC point value now — the one owner of
 				// label size (node scale never touches it). Empty = element base.
-				'<label for="inspSize">Font size</label><input id="inspSize" type="number" min="4" max="96" step="0.5" value="' + (typeof n.fontSize === 'number' ? String(n.fontSize) : '') + '" title="Label size in points — the one owner of label size; node scale never touches it">') +
+				'<label for="inspSize">Font size</label><input id="inspSize" type="number" min="4" max="96" step="0.5" value="' + fontSizeFieldValue(n) + '" title="Label size in points — the one owner of label size; node scale never touches it">') +
 				'<label for="inspColor">Text color</label><button type="button" id="inspColorBtn" class="dd-toggle" aria-haspopup="listbox">' + colorLabelFor(n.textColor || '') + '</button>' +
 			'</div>' +
 			// v0.8.5: the Fill section — body fill colour for every styleable
@@ -4481,7 +4488,7 @@
 		// v0.8.5: the swatch mirrors named colours AND custom hexes.
 		if (textColorSwatch) textColorSwatch.style.background = (n && n.textColor && (SWATCH_CSS[n.textColor] || (/^#[0-9a-fA-F]{6}$/.test(n.textColor) ? n.textColor : ''))) || '#e8eaed';
 		if (labelFontDd) labelFontDd.value = (n && n.fontFamily) || '';
-		if (labelSizeDd) labelSizeDd.value = (n && typeof n.fontSize === 'number') ? String(n.fontSize) : '';
+		if (labelSizeDd) labelSizeDd.value = n ? fontSizeFieldValue(n) : '';
 		if (fillColorInput) fillColorInput.value = (n && n.fillColor) || '#2f6fed';
 		var eSel = selectedEdge();
 		if (strokeColorInput) strokeColorInput.value = (n && n.strokeColor) || (eSel && eSel.color) || '#f0b429';

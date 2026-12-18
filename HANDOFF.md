@@ -321,3 +321,13 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     full sweep green (tsc + all suites). Version metadata fixed (0.9.2 tag shipped 0.9.1
     strings) → 0.9.3. Released v0.9.3. cm-dimension shape sizing (width/height cm replacing
     scale) still queued as the next feature.
+
+22. [x] **v0.9.4 — bug-hunt cycle 14** (user: "continue with the bug hunting"). New
+    gesture-level suite tests/canvasBugHunt14.test.ts: resize-handle drag with the
+    g-swap (geometry from sel-box — first visit fits content, zoom≠1), select+drag
+    after swap, undo move/resize, z-order undo/redo, export order vs drawOrderTokens,
+    inspSize input→17pt→22.67px, format-row change→13pt, text minW re-wrap. Found
+    B35: Inspector/format-row font-size fields showed blank for legacy string
+    fontSize — fontSizeFieldValue maps via tikzGen.fontPtOf. Harness lesson: second
+    press on same node <450ms opens label editor whose typing guard eats Ctrl+Z.
+    Full sweep green (tsc + all suites). Released v0.9.4.

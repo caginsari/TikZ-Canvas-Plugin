@@ -249,3 +249,25 @@ document tree (the preview stream walks `document.querySelectorAll('.lib-card')`
 Cycle-13 probes that came back clean: z-order then a NEW node (no `z`) paints on top (last
 in the content layer); dragging a node swaps its `<g>` in place without duplicating or
 losing it; sanitizer removes script + onload but keeps the artwork; retry cap terminates.
+
+## Cycle 14 — 2026-12-18 (gesture-level probes around the v0.9.1 surface)
+
+Probes: new `tests/canvasBugHunt14.test.ts` — resize-handle drag on a shape with the
+g-swap (screen geometry derived from the sel-box because the first visit fits the
+content), selection + drag AFTER the swap, undo of move and resize, z-order → undo →
+redo, export order vs `drawOrderTokens`, Inspector numeric size via `input` event,
+format-row size via `change`, text-box `minW` live re-wrap. Harness lessons: the view
+treats a second press on the same node within 450 ms as a double-click (opens the
+in-place label editor, whose typing guard swallows Ctrl+Z), so probes must space
+same-node presses by >500 ms; the first visit calls fitToContent, so zoom ≠ 1.
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B35 | L | Inspector × legacy font sizes | After the numeric-pt change (B26), a document whose node still carries a legacy tier NAME ('large'…) showed an EMPTY font-size field in the Inspector and format row while the label was rendered at that tier. | FIXED — `fontSizeFieldValue(n)` maps legacy names through `tikzGen.fontPtOf` so both fields show the point value the label actually renders at |
+
+Cycle-14 probes that came back clean: resize drag swaps the node `<g>` exactly once,
+the label counter-scales (scale(0.5,0.5)) and keeps its 11px size; the swapped g still
+selects and drags; Ctrl+Z reverts the move and the resize in order; z-order undo/redo
+restores and re-applies dense `z`; the TikZ export order matches `drawOrderTokens`
+strictly; Inspector `inspSize` input → 17pt → 22.67px live; format-row `change` → 13pt;
+text `minW` 20→8 mm re-wraps the tspans live.
