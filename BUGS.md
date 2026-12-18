@@ -213,3 +213,18 @@ groups survive the `font=` capture and strip back off inside `label=pos:{…}` b
 the base switch (`\small`) is excluded from legacy parsing so untouched documents
 don't get a fontSize stamped on every node; the merged layer keeps the historical
 'nodes' id so hit-test helpers and tests keep finding it.
+
+## Cycle 12 — compile-parity probes with a real compiler (tectonic 0.15, `.mv/tectonic`)
+
+| ID | Sev | Area | Symptom / finding | Status |
+|----|-----|------|-------------------|--------|
+| B29 | H | math labels kill whole figures | User report 2026-12-18: "added rectangular shape without fill and it didn't even get render". Probe matrix with tectonic: `$$\frac{a}{b}$$` compiles under `article` but dies under `standalone` with "Missing $ inserted" — display math inside the standalone wrapper interrupts to horizontal mode; node text is an LR box, so ONE equation node killed every other element in the figure (the no-fill rectangle itself compiles fine). | FIXED — export folds `$$…$$` labels to inline `$…$` (compiles under standalone AND article, same glyphs/size inside a node); `parseBodyLabel` restores the `$$` model contract on round-trip; canvas documents additionally get `amsmath`+`amssymb` in the preamble (gated on the model comment) so `\frac`-family macros resolve; `outsideLabelOption` now tests the RAW label for math-ness. |
+
+Cycle-12 probes that came back clean: no-fill rectangle with outside label +
+numeric font + custom text colour compiles and strokes correctly (`fill=none`
+is valid TikZ); scaled circles compile; inline `$\frac{a}{b}$` inside a node
+compiles under the full canvas preamble (standalone + lmodern + sfdefault +
+amsmath + amssymb). Three local suites initially "failed" in the sweep only
+because the rebuilt bundles omitted `--alias:api=tests/apiStub.ts`; with it
+all green. The cm-dimension shape sizing (width/height in cm replacing scale,
+so stroke width stops growing with size) is designed and lands next as v0.9.3.
