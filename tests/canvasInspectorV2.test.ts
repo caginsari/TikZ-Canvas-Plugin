@@ -89,14 +89,14 @@ describe('inspector v2 style controls (phase 8a)', () => {
 		// The generated snippet carries the options as plain node options, in
 		// canonical order — and the Source panel shows them.
 		expect(nodeSnippet(state().nodes[0])).toBe(
-			'\\node[brect, inner sep=3mm, minimum width=24mm, minimum height=16mm, align=left, font=\\bfseries\\small, text=red] (n0) at (0,0) {RECT1};');
+			'\\node[brect, inner sep=3mm, minimum width=24mm, minimum height=16mm, align=left, font=\\bfseries\\fontsize{8.25}{11.55}\\selectfont, text=red] (n0) at (0,0) {RECT1};');
 		expect(sourceText()).toContain('inner sep=3mm, minimum width=24mm, minimum height=16mm, align=left');
 
 		// --- op 8: shape change rect → circle -----------------------------------
 		setSelect('inspShape', 'circle');
 		expect(state().nodes[0].type).toBe('circle');
 		expect(nodeSnippet(state().nodes[0])).toBe(
-			'\\node[bcirc, inner sep=3mm, minimum width=24mm, minimum height=16mm, align=left, font=\\bfseries\\small, text=red] (n0) at (0,0) {RECT1};');
+			'\\node[bcirc, inner sep=3mm, minimum width=24mm, minimum height=16mm, align=left, font=\\bfseries\\fontsize{8.25}{11.55}\\selectfont, text=red] (n0) at (0,0) {RECT1};');
 		record('n0');
 
 		// --- op 9: source commit (no changes) — parseCanvasSource must recover

@@ -41,9 +41,9 @@ describe('generateTikz', () => {
 		expect(out).toContain('\\begin{scope}[shift={(2,3)}]');
 		expect(out).toContain('\\node[transform shape, minimum width=11mm, minimum height=7mm] (n0) at (0,0) {};');
 		expect(out).toContain('\\pic at (0,0) {router};');
-		expect(out).toContain('\\node[font=\\small] at (0,-6mm) {R1};');
+		expect(out).toContain('\\node[font=\\fontsize{8.25}{11.55}\\selectfont] at (0,-6mm) {R1};');
 		expect(out).toContain('\\pic at (0,0) {switch};');
-		expect(out).toContain('\\draw[link] (n0) -- (n1) node[midway, above, font=\\scriptsize] {eBGP};');
+		expect(out).toContain('\\draw[link] (n0) -- (n1) node[midway, above, font=\\fontsize{6.75}{9.45}\\selectfont] {eBGP};');
 		expect(out).toContain('\\draw[link, dashed] (n1) -- (n2);');
 		expect(out).toContain('\\fill[white]');
 		expect(out).toContain(CANVAS_MODEL_PREFIX);
@@ -79,7 +79,7 @@ describe('generateTikz', () => {
 		// its labels for exactly this reason, so both surfaces agree).
 		expect(out).toContain('\\begin{scope}[shift={(0,0)}, scale={2}]');
 		expect(out).not.toContain('transform shape');
-		expect(out).toContain('\\node[font=\\small] (t0) at (0,0) {$\\frac{a}{b}$};');
+		expect(out).toContain('\\node[font=\\fontsize{10.5}{14.7}\\selectfont] (t0) at (0,0) {$\\frac{a}{b}$};');
 		// upright text stays upright: an unscaled text node has no transform shape
 		const plain = generateTikz({ nodes: [{ id: 't1', type: 'text', x: 0, y: 0, label: 'hi' }], edges: [] });
 		expect(plain).not.toContain('transform shape');
@@ -101,7 +101,7 @@ describe('generateTikz', () => {
 		expect(out).toContain('\\node[brect] (n0) at (0,0) {A};');
 		expect(out).toContain('\\node[bdiamond] (n1) at (0,0) {B};');
 		expect(out).toContain('\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0);');
-		expect(out).toContain('\\node[font=\\small] (n3) at (0,0) {hello};');
+		expect(out).toContain('\\node[font=\\fontsize{8.25}{11.55}\\selectfont] (n3) at (0,0) {hello};');
 		expect(parseCanvasModel(out)).toEqual(m);
 	});
 
@@ -160,7 +160,7 @@ describe('escapeLatex', () => {
 
 describe('parseElementSnippet / snippet override', () => {
 	it('parses known element bodies', () => {
-		expect(parseElementSnippet('\\node[transform shape, minimum width=11mm, minimum height=7mm] (n0) at (0,0) {};\n\\pic at (0,0) {router};\n\\node[font=\\small] at (0,-6mm) {R1};'))
+		expect(parseElementSnippet('\\node[transform shape, minimum width=11mm, minimum height=7mm] (n0) at (0,0) {};\n\\pic at (0,0) {router};\n\\node[font=\\fontsize{8.25}{11.55}\\selectfont] at (0,-6mm) {R1};'))
 			.toEqual({ type: 'router', label: 'R1' });
 		expect(parseElementSnippet('\\node[brect] (n0) at (0,0) {A};')).toEqual({ type: 'rect', label: 'A' });
 		expect(parseElementSnippet('\\coordinate (n0) at (0,0);\n\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0);'))
@@ -214,25 +214,25 @@ describe('inspector v2 style options (phase 8a)', () => {
 
 	it('emits the options as plain node options, in canonical order, per family', () => {
 		expect(nodeSnippet(styledRect)).toBe(
-			'\\node[brect, inner sep=3mm, minimum width=24mm, minimum height=16mm, align=left, font=\\bfseries\\small, text=red] (n0) at (0,0) {A};');
+			'\\node[brect, inner sep=3mm, minimum width=24mm, minimum height=16mm, align=left, font=\\bfseries\\fontsize{8.25}{11.55}\\selectfont, text=red] (n0) at (0,0) {A};');
 		expect(nodeSnippet(styledRouter)).toBe(
 			'\\node[transform shape, minimum width=15mm, minimum height=7mm] (n1) at (0,0) {};\n' +
 			'\\pic at (0,0) {router};\n' +
-			'\\node[font=\\small, text=blue] at (0,-6mm) {R1};');
+			'\\node[font=\\fontsize{8.25}{11.55}\\selectfont, text=blue] at (0,-6mm) {R1};');
 		expect(nodeSnippet(styledArrow)).toBe(
 			'\\coordinate (n2) at (0,0);\n' +
-			'\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0) node[midway, above, font=\\itshape\\scriptsize, align=right] {go};');
+			'\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0) node[midway, above, font=\\itshape\\fontsize{6.75}{9.45}\\selectfont, align=right] {go};');
 		expect(nodeSnippet(styledText)).toBe(
-			'\\node[font=\\bfseries\\small, inner sep=2mm] (n3) at (0,0) {hi};');
+			'\\node[font=\\bfseries\\fontsize{8.25}{11.55}\\selectfont, inner sep=2mm] (n3) at (0,0) {hi};');
 	});
 
 	it('leaves unstyled snippets byte-identical to the historical format', () => {
 		expect(nodeSnippet({ id: 'n0', type: 'rect', x: 0, y: 0, label: 'A' })).toBe('\\node[brect] (n0) at (0,0) {A};');
 		expect(nodeSnippet({ id: 'n1', type: 'router', x: 0, y: 0, label: 'R1' })).toBe(
-			'\\node[transform shape, minimum width=11mm, minimum height=7mm] (n1) at (0,0) {};\n\\pic at (0,0) {router};\n\\node[font=\\small] at (0,-6mm) {R1};');
+			'\\node[transform shape, minimum width=11mm, minimum height=7mm] (n1) at (0,0) {};\n\\pic at (0,0) {router};\n\\node[font=\\fontsize{8.25}{11.55}\\selectfont] at (0,-6mm) {R1};');
 		expect(nodeSnippet({ id: 'n2', type: 'arrow', x: 0, y: 0, label: 'go' })).toBe(
-			'\\coordinate (n2) at (0,0);\n\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0) node[midway, above, font=\\scriptsize] {go};');
-		expect(nodeSnippet({ id: 'n3', type: 'text', x: 0, y: 0, label: 'hi' })).toBe('\\node[font=\\small] (n3) at (0,0) {hi};');
+			'\\coordinate (n2) at (0,0);\n\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0) node[midway, above, font=\\fontsize{6.75}{9.45}\\selectfont] {go};');
+		expect(nodeSnippet({ id: 'n3', type: 'text', x: 0, y: 0, label: 'hi' })).toBe('\\node[font=\\fontsize{8.25}{11.55}\\selectfont] (n3) at (0,0) {hi};');
 	});
 
 	it('emits math labels verbatim and round-trips them', () => {
@@ -246,10 +246,10 @@ describe('inspector v2 style options (phase 8a)', () => {
 	it('composes font family/size/weight into one font switch and round-trips it', () => {
 		const node: CanvasNode = { id: 'n0', type: 'text', x: 0, y: 0, label: 'hi', fontFamily: 'sffamily', fontSize: 11.25, fontWeight: 'bold' };
 		const snippet = nodeSnippet(node);
-		expect(snippet).toContain('font=\\bfseries\\sffamily\\fontsize{11.25}{13.5}\\selectfont'); // weight, family, size
+		expect(snippet).toContain('font=\\bfseries\\sffamily\\fontsize{11.25}{15.75}\\selectfont'); // weight, family, size
 		// a legacy tier NAME maps to the same numeric emission (old docs upgrade)
 		const legacy = nodeSnippet({ ...node, fontSize: 'Large' as any });
-		expect(legacy).toContain('font=\\bfseries\\sffamily\\fontsize{11.25}{13.5}\\selectfont');
+		expect(legacy).toContain('font=\\bfseries\\sffamily\\fontsize{11.25}{15.75}\\selectfont');
 		const back = parseCanvasSource(generateTikz({ nodes: [node], edges: [] }))!;
 		expect(back!.nodes[0].fontFamily).toBe('sffamily');
 		expect(back!.nodes[0].fontSize).toBe(11.25);
@@ -266,7 +266,7 @@ describe('inspector v2 style options (phase 8a)', () => {
 		// Round 19: the label below the icon uses the standard labelTextOptions —
 		// identical to router/icon labels. The old forced `text=gray` + scriptsize
 		// made imported-icon labels look pale next to R1/R2-style labels.
-		expect(out).toContain('\\node[font=\\small] at (0,-10.5mm) {Icon};');
+		expect(out).toContain('\\node[font=\\fontsize{8.25}{11.55}\\selectfont] at (0,-10.5mm) {Icon};');
 		expect(out).not.toContain('text=gray');
 		const back = parseCanvasSource(out)!;
 		expect(back!.nodes[0].type).toBe('image'); // stays an image (not a snippet box)
@@ -276,7 +276,7 @@ describe('inspector v2 style options (phase 8a)', () => {
 		// hand-written source is a real choice and survives the round-trip.
 		// (target the LABEL node — `font=\small` also appears as the global
 		// tikzpicture option, which must not be touched)
-		const graySrc = out.replace('\\node[font=\\small] at (0,-10.5mm)', '\\node[font=\\small, text=gray] at (0,-10.5mm)');
+		const graySrc = out.replace('\\node[font=\\fontsize{8.25}{11.55}\\selectfont] at (0,-10.5mm)', '\\node[font=\\fontsize{8.25}{11.55}\\selectfont, text=gray] at (0,-10.5mm)');
 		expect(parseCanvasSource(graySrc)!.nodes[0].textColor).toBe('gray');
 	});
 
@@ -340,7 +340,7 @@ describe('drawing tools (phase 8b)', () => {
 	it('emits line / drawn-arrow / curve snippets with free endpoints', () => {
 		expect(nodeSnippet(lineNode)).toBe('\\coordinate (n0) at (0,0);\n\\draw[thick] (-1,0) -- (1,0);');
 		expect(nodeSnippet(drawnArrow)).toBe(
-			'\\coordinate (n1) at (0,0);\n\\draw[-latex, thick] (-0.75,0) -- (0.75,0) node[midway, above, font=\\scriptsize] {go};');
+			'\\coordinate (n1) at (0,0);\n\\draw[-latex, thick] (-0.75,0) -- (0.75,0) node[midway, above, font=\\fontsize{6.75}{9.45}\\selectfont] {go};');
 		expect(nodeSnippet(curveNode)).toBe(
 			'\\coordinate (n2) at (0,0);\n\\draw[thick] (-1,0) .. controls (-0.5,1.2) and (0.5,1.2) .. (1,0);');
 	});
@@ -402,13 +402,13 @@ describe('underline formatting', () => {
 	});
 
 	it('parses \\underline{…} back into the style flag (round-trip)', () => {
-		const p = parseElementSnippet('\\node[brect, font=\\bfseries\\small] (n0) at (0,0) {\\underline{Hi}};');
+		const p = parseElementSnippet('\\node[brect, font=\\bfseries\\fontsize{8.25}{11.55}\\selectfont] (n0) at (0,0) {\\underline{Hi}};');
 		expect(p && p.label).toBe('Hi');
 		expect(p && p.style).toMatchObject({ fontWeight: 'bold', underline: true });
 	});
 
 	it('parses an underlined stroke label back with the flag', () => {
-		const p = parseElementSnippet('\\coordinate (n0) at (0,0);\n\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0) node[midway, above, font=\\scriptsize] {\\underline{go}};');
+		const p = parseElementSnippet('\\coordinate (n0) at (0,0);\n\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0) node[midway, above, font=\\fontsize{6.75}{9.45}\\selectfont] {\\underline{go}};');
 		expect(p && p.type).toBe('arrow');
 		expect(p && p.label).toBe('go');
 		expect(p && p.style && p.style.underline).toBe(true);
@@ -425,12 +425,12 @@ describe('underline formatting', () => {
 	it('hard line breaks export as LaTeX \\ and parse back to newlines', () => {
 		const out = nodeSnippet({ id: 't0', type: 'text', x: 0, y: 0, label: 'first\nsecond' });
 		expect(out).toContain('first\\\\second');
-		const p = parseElementSnippet('\\node[font=\\small] (t0) at (0,0) {first\\\\second};');
+		const p = parseElementSnippet('\\node[font=\\fontsize{8.25}{11.55}\\selectfont] (t0) at (0,0) {first\\\\second};');
 		expect(p && p.label).toBe('first\nsecond');
 	});
 
 	it('round-trips text width back into minW', () => {
-		const p = parseElementSnippet('\\node[font=\\small, text width=20mm, align=left] (t0) at (0,0) {Hello world};');
+		const p = parseElementSnippet('\\node[font=\\fontsize{8.25}{11.55}\\selectfont, text width=20mm, align=left] (t0) at (0,0) {Hello world};');
 		expect(p && p.style).toMatchObject({ minW: 20, align: 'left' });
 	});
 
@@ -443,7 +443,7 @@ describe('underline formatting', () => {
 		// Pre-existing limitation: the one-level BRACED capture could not read a
 		// body containing bare `{…}` groups, so `$$\frac{a}{b}$$` text nodes
 		// never parsed back from source. The bare-group alternative fixes both.
-		const p = parseElementSnippet('\\node[font=\\small] (t0) at (0,0) {$$\\frac{a}{b}$$};');
+		const p = parseElementSnippet('\\node[font=\\fontsize{8.25}{11.55}\\selectfont] (t0) at (0,0) {$$\\frac{a}{b}$$};');
 		expect(p && p.type).toBe('text');
 		expect(p && p.label).toBe('$$\\frac{a}{b}$$');
 	});
@@ -577,7 +577,7 @@ describe('downgradeImageNode / upgradeImageNode (format-drift tolerant)', () => 
 		const drifted = [
 			'\\begin{scope}[shift={(0,0)}]',
 			'    \\node[transform shape, inner sep=0, minimum width=30mm, minimum height=18mm] (n2) at (0,0) {\\includegraphics[width=30mm, height=18mm, keepaspectratio]{tikzimg_n2.png}};',
-			'    \\node[font=\\small] at (0,-12mm) {FW};',
+			'    \\node[font=\\fontsize{8.25}{11.55}\\selectfont] at (0,-12mm) {FW};',
 			'  \\end{scope}',
 		].join('\n');
 		const out = downgradeImageNode(drifted, node);

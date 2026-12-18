@@ -898,6 +898,10 @@ export function buildHtml(initJson: string, embedInit: boolean): string {
         <div class="set-group">Export settings — rendering style</div>
         <label class="set-row"><input type="radio" name="renderStyle" id="setRenderColor" /> Colour icons + sans-serif labels (current look)</label>
         <label class="set-row"><input type="radio" name="renderStyle" id="setRenderBw" /> Black &amp; white icons + old Roman font (v0.7 look)</label>
+        <div class="set-group">Render output — background &amp; region (this figure)</div>
+        <label class="set-row">Background <select id="setRenderBg" class="set-select"><option value="">White (default)</option><option value="dark">Dark (canvas-like)</option><option value="transparent">Transparent (SVG/PDF)</option><option value="custom">Custom colour</option></select> <input type="color" id="setRenderBgColor" title="Custom render background colour"></label>
+        <label class="set-row">Region <select id="setRenderRegion" class="set-select"><option value="content">Content fit (default)</option><option value="custom">Custom area (cm)</option><option value="a4">A4 portrait</option><option value="a4l">A4 landscape</option><option value="letter">Letter portrait</option><option value="letterl">Letter landscape</option><option value="16:9">Slide 16:9</option><option value="4:3">Slide 4:3</option></select></label>
+        <span class="set-row" id="setRegionRow">X <input type="number" step="0.5" id="setRegionX" style="width:56px"> Y <input type="number" step="0.5" id="setRegionY" style="width:56px"> W <input type="number" step="0.5" min="0.5" id="setRegionW" style="width:56px"> H <input type="number" step="0.5" min="0.5" id="setRegionH" style="width:56px"> cm</span>
       </div>
       <div class="confirm-sub">Preferences are remembered on this machine.</div>
       <div class="confirm-actions"><button type="button" id="settingsCloseBtn" class="tbtn">Close</button></div>

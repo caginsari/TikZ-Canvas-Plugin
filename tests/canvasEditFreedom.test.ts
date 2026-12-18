@@ -95,7 +95,7 @@ describe('v0.8.5 inspector editing freedom', () => {
 		fire(iCb, 'change', {});
 		await flush();
 		expect(exportedModel().nodes[0].fontWeight).toBe('bolditalic');
-		expect(sourceText()).toContain('font=\\bfseries\\itshape\\small');
+		expect(sourceText()).toContain('font=\\bfseries\\itshape\\fontsize{8.25}{11.55}\\selectfont');
 		expect(labelOf().getAttribute('font-weight')).toBe('bold');
 		expect(labelOf().getAttribute('font-style')).toBe('italic');
 
@@ -127,7 +127,7 @@ describe('v0.8.5 inspector editing freedom', () => {
 		fire(sizeSel, 'change', {});
 		await flush();
 		expect(exportedModel().nodes[0].fontSize).toBe(17);
-		expect(sourceText()).toContain('\\fontsize{17}{20.4}\\selectfont'); // B+I still active: the switches precede the size
+		expect(sourceText()).toContain('\\fontsize{17}{23.8}\\selectfont'); // B+I still active: the switches precede the size
 	});
 });
 
@@ -150,7 +150,7 @@ describe('v0.8.5 generator freedom', () => {
 
 	it('bold+italic emits both switches; a hex label colour defines its name', () => {
 		const n = nodeSnippet({ id: 'n0', type: 'rect', x: 0, y: 0, label: 'R', fontWeight: 'bolditalic', textColor: '#ff0000' } as CanvasModel['nodes'][number]);
-		expect(n).toContain('font=\\bfseries\\itshape\\small');
+		expect(n).toContain('font=\\bfseries\\itshape\\fontsize{8.25}{11.55}\\selectfont');
 		expect(n).toContain('text=tkff0000');
 		const out = generateTikz({ nodes: [{ id: 'n0', type: 'rect', x: 0, y: 0, label: 'R', textColor: '#ff0000' } as CanvasModel['nodes'][number]], edges: [] });
 		expect(out).toContain('\\definecolor{tkff0000}{HTML}{FF0000}');
@@ -159,7 +159,7 @@ describe('v0.8.5 generator freedom', () => {
 	it('the new font tiers emit and recover through the source round-trip', () => {
 		// v0.9.1: numeric pt passes through; a legacy tier NAME maps to the same
 		// \fontsize emission so old documents upgrade instead of freezing.
-		for (const pair of [[8.25, '\\fontsize{8.25}{9.9}\\selectfont'], ['normalsize', '\\fontsize{8.25}{9.9}\\selectfont'], [12.75, '\\fontsize{12.75}{15.3}\\selectfont']] as Array<[number | string, string]>) {
+		for (const pair of [[8.25, '\\fontsize{8.25}{11.55}\\selectfont'], ['normalsize', '\\fontsize{8.25}{11.55}\\selectfont'], [12.75, '\\fontsize{12.75}{17.85}\\selectfont']] as Array<[number | string, string]>) {
 			const n = nodeSnippet({ id: 'n0', type: 'rect', x: 0, y: 0, label: 'R', fontSize: pair[0] } as CanvasModel['nodes'][number]);
 			expect(n).toContain('font=' + pair[1]);
 		}

@@ -238,11 +238,19 @@
 	var history = figures[activeFig].history;
 
 	function snapshot() {
-		return JSON.parse(JSON.stringify({
+		var s = {
 			nodes: model.nodes, edges: model.edges, selected: selected,
 			selectedMulti: selectedMulti.slice(),
-		}));
+		};
+		// v0.9.5: render output settings (background / region) ride the undo history
+		// too — otherwise Ctrl+Z after changing them would silently do nothing.
+		for (var i = 0; i < RENDER_MODEL_KEYS.length; i++) {
+			var k = RENDER_MODEL_KEYS[i];
+			if (model[k] !== undefined) s[k] = model[k];
+		}
+		return JSON.parse(JSON.stringify(s));
 	}
+	var RENDER_MODEL_KEYS = ['renderBg', 'renderRegion', 'regionX', 'regionY', 'regionW', 'regionH'];
 
 	// Record one undo step. `preSnap` is the state captured before the
 	// mutation; when omitted the current (not-yet-mutated) state is used.
@@ -255,6 +263,11 @@
 	function applySnapshot(snap) {
 		model.nodes = snap.nodes || [];
 		model.edges = snap.edges || [];
+		// v0.9.5: restore (or clear) the render output settings with the snapshot.
+		for (var ri = 0; ri < RENDER_MODEL_KEYS.length; ri++) {
+			var rk = RENDER_MODEL_KEYS[ri];
+			if (snap[rk] !== undefined) model[rk] = snap[rk]; else delete model[rk];
+		}
 		selected = null;
 		if (snap.selected && snap.selected.kind === 'node' && nodeById(snap.selected.id)) {
 			selected = { kind: 'node', id: snap.selected.id };
@@ -486,6 +499,12 @@
 	function fontSizeFieldValue(n) {
 		var pt = tikzGen.fontPtOf(n);
 		return pt === null ? '' : String(pt);
+	}
+	// v0.9.5 parity: equations render at 14px (10.5pt) by default — the export
+	// uses the same base now — and follow an explicit font size when set (the
+	// export does too).
+	function mathFontPx(n) {
+		return (n.fontSize !== undefined && n.fontSize !== '') ? labelFontPx(n) : 14;
 	}
 	// Default text-box size on placement: 4:3 (40×30 mm = 180×135 px, matching
 	// the popup editor width). Pasted/typed text wraps inside it and grows the
@@ -1247,7 +1266,7 @@
 				// and rotates with the node, but never with the node's scale handles
 				// (the export dropped `transform shape` on text scopes for this).
 				// A label's size belongs to its font size alone, on both surfaces.
-				div.style.fontSize = Math.round(14 * zoom) + 'px';
+				div.style.fontSize = Math.round(mathFontPx(n) * zoom) + 'px';
 				div.style.transform = 'translate(-50%,-50%) rotate(' + (-(n.rotation || 0)) + 'deg)';
 				mathLayer.appendChild(div);
 				mathAnchor[n.id] = { div: div, dy: dy };
@@ -1983,7 +2002,7 @@
 				if (!qn) continue;
 				ma.div.style.left = Math.round(qn.x * PX_PER_CM * zoom + panX) + 'px';
 				ma.div.style.top = Math.round(-qn.y * PX_PER_CM * zoom + panY + ma.dy * zoom) + 'px';
-				ma.div.style.fontSize = Math.round(14 * zoom) + 'px';
+				ma.div.style.fontSize = Math.round(mathFontPx(qn) * zoom) + 'px';
 				ma.div.style.transform = 'translate(-50%,-50%) rotate(' + (-(qn.rotation || 0)) + 'deg)';
 			}
 		}
@@ -3965,6 +3984,7 @@
 		setSnap(prefGet('tikzCanvasSnap') !== '0', false);
 	}
 	var settingsEl = document.getElementById('canvasSettings');
+	var syncRenderControlsFn = null; // v0.9.5: set by the settings block below; read when the dialog opens
 	function openCanvasSettings() {
 		if (!settingsEl) return;
 		var tb = document.getElementById('toolbar');
@@ -3979,6 +3999,8 @@
 		var rb = document.getElementById('setRenderBw');
 		if (rc) rc.checked = renderStyle !== 'bw';
 		if (rb) rb.checked = renderStyle === 'bw';
+		// v0.9.5: render background / region controls mirror the ACTIVE figure.
+		if (syncRenderControlsFn) syncRenderControlsFn();
 		settingsEl.hidden = false;
 	}
 	function closeCanvasSettings() {
@@ -4010,6 +4032,88 @@
 		}
 		if (rcCb) rcCb.addEventListener('change', onRenderStyleChange);
 		if (rbCb) rbCb.addEventListener('change', onRenderStyleChange);
+		// v0.9.5: render output — background & region. Per-figure: stored on the
+		// active model (rides canvasState + the TikZ model comment), so each tab
+		// keeps its own render setup.
+		var rbgSel = document.getElementById('setRenderBg');
+		var rbgColor = document.getElementById('setRenderBgColor');
+		var rregSel = document.getElementById('setRenderRegion');
+		var rregRow = document.getElementById('setRegionRow');
+		var rInX = document.getElementById('setRegionX');
+		var rInY = document.getElementById('setRegionY');
+		var rInW = document.getElementById('setRegionW');
+		var rInH = document.getElementById('setRegionH');
+		function isHexColor(v) { return /^#[0-9a-fA-F]{6}$/.test(String(v || '')); }
+		function syncRenderControls() {
+			var bg = model.renderBg || '';
+			if (rbgSel) rbgSel.value = (bg === 'dark' || bg === 'transparent') ? bg : (isHexColor(bg) ? 'custom' : '');
+			if (rbgColor) {
+				rbgColor.value = isHexColor(bg) ? bg : (isHexColor(model.background) ? model.background : '#1a1d21');
+				rbgColor.hidden = !(rbgSel && rbgSel.value === 'custom');
+			}
+			var rg = model.renderRegion || 'content';
+			if (rregSel) rregSel.value = rg;
+			if (rregRow) rregRow.hidden = rg !== 'custom';
+			if (rInX) rInX.value = model.regionX !== undefined ? String(model.regionX) : '';
+			if (rInY) rInY.value = model.regionY !== undefined ? String(model.regionY) : '';
+			if (rInW) rInW.value = model.regionW !== undefined ? String(model.regionW) : '';
+			if (rInH) rInH.value = model.regionH !== undefined ? String(model.regionH) : '';
+		}
+		if (rbgSel) rbgSel.addEventListener('change', function () {
+			recordStep();
+			var v = rbgSel.value;
+			if (!v) delete model.renderBg;
+			else if (v === 'custom') model.renderBg = (rbgColor && isHexColor(rbgColor.value)) ? rbgColor.value : '#1a1d21';
+			else model.renderBg = v;
+			render();
+			syncRenderControls();
+			stHint.textContent = 'Render background: ' + (model.renderBg || 'white') + ' — re-render the note to apply.';
+		});
+		if (rbgColor) rbgColor.addEventListener('change', function () {
+			recordStep();
+			model.renderBg = rbgColor.value;
+			render();
+			syncRenderControls();
+			stHint.textContent = 'Render background: ' + model.renderBg + ' — re-render the note to apply.';
+		});
+		if (rregSel) rregSel.addEventListener('change', function () {
+			recordStep();
+			var v = rregSel.value;
+			if (!v || v === 'content') delete model.renderRegion;
+			else {
+				model.renderRegion = v;
+				if (v === 'custom' && (model.regionW === undefined || model.regionH === undefined)) {
+					// default custom area: the current content bbox + 1.2 cm margin
+					var xs = model.nodes.map(function (n) { return n.x; });
+					var ys = model.nodes.map(function (n) { return n.y; });
+					var mnx = xs.length ? Math.min.apply(null, xs) : 0, mxx = xs.length ? Math.max.apply(null, xs) : 10;
+					var mny = ys.length ? Math.min.apply(null, ys) : 0, mxy = ys.length ? Math.max.apply(null, ys) : 6;
+					model.regionX = Math.floor(mnx - 1.2);
+					model.regionY = Math.floor(mny - 1.2);
+					model.regionW = Math.max(4, Math.ceil(mxx - mnx + 2.4));
+					model.regionH = Math.max(4, Math.ceil(mxy - mny + 2.4));
+				}
+			}
+			render();
+			syncRenderControls();
+			stHint.textContent = 'Render region: ' + (model.renderRegion || 'content') + ' — re-render the note to apply.';
+		});
+		function onRegionInput() {
+			var vx = rInX ? parseFloat(rInX.value) : NaN;
+			var vy = rInY ? parseFloat(rInY.value) : NaN;
+			var vw = rInW ? parseFloat(rInW.value) : NaN;
+			var vh = rInH ? parseFloat(rInH.value) : NaN;
+			if (isFinite(vx)) model.regionX = vx;
+			if (isFinite(vy)) model.regionY = vy;
+			if (isFinite(vw) && vw >= 0.5) model.regionW = vw;
+			if (isFinite(vh) && vh >= 0.5) model.regionH = vh;
+			render();
+		}
+		[rInX, rInY, rInW, rInH].forEach(function (el) {
+			if (el) el.addEventListener('change', function () { recordStep(); onRegionInput(); });
+		});
+		syncRenderControlsFn = syncRenderControls;
+		syncRenderControls();
 		var scBtn = document.getElementById('settingsCloseBtn');
 		if (scBtn) scBtn.addEventListener('click', closeCanvasSettings);
 		settingsEl.addEventListener('click', function (ev) { if (ev && ev.target === settingsEl) closeCanvasSettings(); });

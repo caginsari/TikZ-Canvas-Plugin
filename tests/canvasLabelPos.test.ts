@@ -84,7 +84,7 @@ describe('v0.9.0 label placement — generator + round-trip', () => {
 	it('font + colour switches travel inside the label braces and strip back off', () => {
 		const m: CanvasModel = { nodes: [{ id: 'n1', type: 'rect', x: 0, y: 0, label: 'Styled', labelPos: 'above', fontWeight: 'bold', fontSize: 9.75, textColor: '#ff0000' }], edges: [] };
 		const snip = nodeSnippet(m.nodes[0]);
-		expect(snip).toContain('label=above:{\\bfseries\\fontsize{9.75}{11.7}\\selectfont');
+		expect(snip).toContain('label=above:{\\bfseries\\fontsize{9.75}{13.65}\\selectfont');
 		expect(snip).toContain('\\color{tk'); // hex text colour via the document palette
 		const back = roundTrip(m)!;
 		expect(back.nodes[0].label).toBe('Styled'); // switches stripped, plain text back

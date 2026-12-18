@@ -317,6 +317,8 @@ for (const id of ['banner', 'sourceView', 'inspectorBody', 'canvasWrap', 'stMode
 	'libraryWrap', 'libImportBar', 'importHint', 'importNameInput', 'libImportBtn',
 	'importFolderBtn', 'importFilesBtn', 'importCancelBtn',
 	'toolbar', 'canvasSettings', 'setIconOnly', 'setGrid', 'setSnap', 'setRenderColor', 'setRenderBw', 'settingsCloseBtn',
+	// v0.9.5: render output controls (background + region)
+	'setRenderBg', 'setRenderBgColor', 'setRenderRegion', 'setRegionRow', 'setRegionX', 'setRegionY', 'setRegionW', 'setRegionH',
 	'styleToggleBtn', 'boldBtn', 'italicBtn', 'underlineBtn', 'fmtTextColorBtn', 'edgeStyleDd', 'edgeArrowDd', 'edgeRouteDd', 'insertImageInput',
 	'textColorSwatch', 'gridBtn', 'footerZoom', 'lnCol', 'rightPanel',
 	'tabConfirm', 'tabConfirmMsg', 'tabConfirmSub', 'tabConfirmCancel', 'tabConfirmOk', 'leftPanel',

@@ -79,7 +79,7 @@ describe('v0.9.1 — label size, numeric pt, global z-order', () => {
 		await flush();
 		expect(exportedModel().nodes[0].fontSize).toBe(17);
 		expect(fontPxOf(labelOf('rc'))).toBe('22.67px');
-		expect(generateTikz(exportedModel())).toContain('\\fontsize{17}{20.4}\\selectfont');
+		expect(generateTikz(exportedModel())).toContain('\\fontsize{17}{23.8}\\selectfont');
 	});
 
 	it('send-to-back sinks the shape behind its link in the DOM order', async () => {

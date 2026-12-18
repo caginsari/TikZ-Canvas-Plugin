@@ -339,9 +339,41 @@ export interface CanvasModel {
 	edges: CanvasEdge[];
 	/** Figure background — CSS hex; the export fills the diagram rectangle with it. */
 	background?: string;
+	/** v0.9.5: render background — 'white' (default) | 'dark' | 'transparent' | '#rrggbb'.
+	 *  Absent = legacy rule (the figure `background` hex if set, else white). */
+	renderBg?: string;
+	/** v0.9.5: render region — 'content' (default bbox + margin) | 'custom' |
+	 *  page presets ('a4', 'a4l', 'letter', 'letterl', '16:9', '4:3'). */
+	renderRegion?: string;
+	/** v0.9.5: custom render region rectangle in cm (renderRegion === 'custom'). */
+	regionX?: number;
+	regionY?: number;
+	regionW?: number;
+	regionH?: number;
 	/** Optional figure name (canvas tab label) — round-trips through the model
 	 *  comment so renamed tabs keep their names across Apply → note → reopen. */
 	label?: string;
+}
+
+/** v0.9.5: page preset sizes in cm (portrait; the l suffix = landscape). */
+const PAGE_CM: Record<string, [number, number]> = {
+	a4: [21, 29.7], a4l: [29.7, 21],
+	letter: [21.59, 27.94], letterl: [27.94, 21.59],
+	'16:9': [32, 18], '4:3': [28, 21],
+};
+/** v0.9.5: the dark render background and the light ink used on it (the canvas
+ *  text/link colour) — labels sitting on the background and default links flip
+ *  to LIGHT_INK so they stay visible on a dark page. Shapes keep dark text on
+ *  their light paper body. */
+const DARK_BG_HEX = '#1a1d21';
+const LIGHT_INK_HEX = '#e8eaed';
+/** True while generateTikz emits a dark-background render. */
+let DARK_RENDER = false;
+
+function isDarkHex(hex: string): boolean {
+	if (!HEX_RE.test(hex)) return false;
+	const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+	return (0.299 * r + 0.587 * g + 0.114 * b) < 128;
 }
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -400,7 +432,7 @@ function round2(n: number): string {
  * bundled Tectonic); basic shapes are node styles.
  */
 const STYLE_HEADER = String.raw`\begin{tikzpicture}[
-  font=\small,
+  font=\fontsize{8.25}{11.55}\selectfont,
   router/.pic={
     \fill (-5mm,1mm) -- (-5mm,-1mm) arc (180:360:5mm and 2mm) -- (5mm,1mm) arc (0:180:5mm and 2mm) -- cycle;
     \draw[white, ->] (-0.8mm,2.1mm) -- (-3.6mm,2.1mm);
@@ -510,10 +542,10 @@ const STYLE_HEADER = String.raw`\begin{tikzpicture}[
     \draw (0mm,-4mm) arc (270:450:1.6mm and 4mm);
     \draw (-4mm,0mm) arc (180:360:4mm and 1.3mm);
   },
-  brect/.style={rectangle, draw, thick, fill=black!4, minimum width=12mm, minimum height=8mm},
-  bcirc/.style={circle, draw, thick, fill=black!4, minimum size=8mm},
-  bdiamond/.style={diamond, draw, thick, fill=black!4, aspect=2},
-  link/.style={thick}
+  brect/.style={rectangle, draw, line width=1.05pt, fill=black!4, minimum width=12mm, minimum height=8mm},
+  bcirc/.style={circle, draw, line width=1.05pt, fill=black!4, minimum size=8mm},
+  bdiamond/.style={diamond, draw, line width=1.05pt, fill=black!4, aspect=2, minimum width=14mm, minimum height=7mm},
+  link/.style={very thick}
 ]`;
 
 /** Libraries the canvas styles rely on (diamond + cloud node shapes). */
@@ -681,15 +713,21 @@ export function fontPtOf(node: { fontSize?: number | string }): number | null {
 }
 
 /**
+ * v0.9.5 parity: base font sizes are POINTS matching the canvas pixels (px × 0.75):
+ * label text 11px → 8.25pt, edge labels 9px → 6.75pt, equations 14px → 10.5pt.
+ * The leading is 1.4 × size — the canvas line height (textBoxMetrics lineH).
+ */
+const BASE_PT: Record<string, number> = { small: 8.25, scriptsize: 6.75, math: 10.5 };
+
+/**
  * The size switch inside a `font=…` option: a numeric point size becomes the
  * explicit \fontsize sequence (canvas and PDF then agree to the decimal), a
  * legacy name is mapped through FONT_PT_LEGACY first, and absence falls back to
- * the element's base switch.
+ * the element's base size.
  */
 function fontSizeSwitch(node: CanvasNode, base: string): string {
-	const pt = fontPtOf(node);
-	if (!pt) return '\\' + base;
-	return `\\fontsize{${round2(pt)}}{${round2(pt * 1.2)}}\\selectfont`;
+	const pt = fontPtOf(node) ?? BASE_PT[base] ?? BASE_PT.small;
+	return `\\fontsize{${round2(pt)}}{${round2(pt * 1.4)}}\\selectfont`;
 }
 
 /** One entry of the global paint order: which item, from which array. */
@@ -760,7 +798,7 @@ const ICON_PICS: Partial<Record<CanvasNodeType, { pic: string; w: number; h: num
  * element's base size, and weight — a legal LaTeX font switch sequence, e.g.
  * `font=\sffamily\Large\bfseries`.
  */
-function fontOption(node: CanvasNode, base: 'small' | 'scriptsize' = 'small'): string {
+function fontOption(node: CanvasNode, base: 'small' | 'scriptsize' | 'math' = 'small'): string {
 	const parts: string[] = [];
 	// v0.8.5: bold and italic are independent switches — 'bolditalic' emits
 	// both (`\bfseries\itshape`), the way yEd's B/I toggles combine.
@@ -892,10 +930,13 @@ function labelBreakAlign(node: CanvasNode, hasWidth = false): string | null {
 
 /** `text=` option for the label colour: named TikZ colours pass through
  *  verbatim; a CSS hex (v0.8.5) becomes its generated \definecolor name so
- *  ANY colour works for labels, not just the built-in palette. */
-function textColorOption(node: CanvasNode): string | null {
-	if (!node.textColor) return null;
-	return `text=${HEX_RE.test(node.textColor) ? customColorName(node.textColor) : node.textColor}`;
+ *  ANY colour works for labels, not just the built-in palette. v0.9.5: labels
+ *  sitting ON the render background (`onBackground`) flip to light ink when
+ *  the background is dark — the canvas already paints them light. */
+function textColorOption(node: CanvasNode, onBackground = false): string | null {
+	if (node.textColor) return `text=${HEX_RE.test(node.textColor) ? customColorName(node.textColor) : node.textColor}`;
+	if (onBackground && DARK_RENDER) return `text=${customColorName(LIGHT_INK_HEX)}`;
+	return null;
 }
 
 /** Label options in canonical order: font (always), align, text color. */
@@ -905,7 +946,7 @@ function labelTextOptions(node: CanvasNode, base: 'small' | 'scriptsize' = 'smal
 	// v0.8.5: icon labels + stroke midway labels get the same break fix —
 	// `\\` concatenates in plain inline text unless an align option is present.
 	else if (/\n/.test(node.label || '')) parts.push('align=center');
-	const tc = textColorOption(node);
+	const tc = textColorOption(node, true);
 	if (tc) parts.push(tc);
 	return parts;
 }
@@ -941,7 +982,7 @@ function outsideLabelOption(node: CanvasNode, base: 'small' | 'scriptsize' = 'sm
 	if (fw === 'bold' || fw === 'italic' || fw === 'bolditalic') sw.push(fw === 'bold' ? '\\bfseries' : fw === 'italic' ? '\\itshape' : '\\bfseries\\itshape');
 	if (node.fontFamily) sw.push('\\' + node.fontFamily);
 	sw.push(fontSizeSwitch(node, base));
-	const tc = textColorOption(node);
+	const tc = textColorOption(node, true);
 	if (tc) sw.push(`\\color{${tc.slice('text='.length)}}`);
 	// The separator space is load-bearing: LaTeX control words swallow letters,
 	// so `\smallCore` would compile as ONE command named \smallCore.
@@ -1034,9 +1075,8 @@ export function nodeSnippet(node: CanvasNode): string {
 			// v0.8.5: multi-line labels need an align option or `\\` concatenates.
 			const baBody = labelBreakAlign(node);
 			if (baBody) opts.push(baBody);
-			// transform shape lives on the scope in this family: the shape AND
-			// its inline label stretch together (the label is the shape's body).
-			if (node.fontWeight || node.fontFamily || node.fontSize) opts.push(fontOption(node));
+			const mathBody = isMathLabel(node.label);
+			if (node.fontWeight || node.fontFamily || node.fontSize || mathBody) opts.push(fontOption(node, mathBody ? 'math' : 'small'));
 			const tcBody = textColorOption(node);
 			if (tcBody) opts.push(tcBody);
 			// Style overrides — node options come after the brect/bcirc/bdiamond
@@ -1091,13 +1131,13 @@ export function nodeSnippet(node: CanvasNode): string {
 			return `\\coordinate (${node.id}) at (0,0);\n${stroke}${labelPart};`;
 		}
 		case 'text': {
-			const opts = [fontOption(node)];
+			const opts = [fontOption(node, isMathLabel(node.label) ? 'math' : 'small')];
 			opts.push(...bodyStyleOptions(node, true));
 			// v0.8.5: multi-line labels break only inside aligned nodes — a text
 			// width (parbox) already breaks lines on its own, so it suppresses this.
 			const baText = labelBreakAlign(node, node.minW !== undefined);
 			if (baText) opts.push(baText);
-			const tcText = textColorOption(node);
+			const tcText = textColorOption(node, true);
 			if (tcText) opts.push(tcText);
 			// Text-box frame styling: fill = box background, draw = frame colour,
 			// line width = frame thickness — mirrors the canvas dashed-frame paint.
@@ -1347,6 +1387,17 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 	// can never disagree.
 	const customHexes: string[] = [];
 	if (HEX_RE.test(model.background || '')) customHexes.push(model.background!);
+	// v0.9.5: resolve the render background early — its hex needs a \definecolor
+	// and its luminance decides whether background labels/links flip to light ink.
+	const rbRaw = model.renderBg || '';
+	const renderTransparent = rbRaw === 'transparent';
+	let bgHex = '';
+	if (rbRaw === 'dark') bgHex = DARK_BG_HEX;
+	else if (HEX_RE.test(rbRaw)) bgHex = rbRaw;
+	else if (!rbRaw && HEX_RE.test(model.background || '')) bgHex = model.background!;
+	DARK_RENDER = !!bgHex && isDarkHex(bgHex);
+	if (bgHex) customHexes.push(bgHex);
+	if (DARK_RENDER) customHexes.push(LIGHT_INK_HEX);
 	model.nodes.forEach((n) => {
 		if (HEX_RE.test(n.fillColor || '')) customHexes.push(n.fillColor!);
 		if (HEX_RE.test(n.strokeColor || '')) customHexes.push(n.strokeColor!);
@@ -1377,8 +1428,29 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 		minY = Math.min(...model.nodes.map((n) => n.y)) - margin;
 		maxY = Math.max(...model.nodes.map((n) => n.y)) + margin;
 	}
-	const bgColor = HEX_RE.test(model.background || '') ? customColorName(model.background!) : 'white';
-	lines.push(`  \\fill[${bgColor}] (${round2(minX)},${round2(minY)}) rectangle (${round2(maxX)},${round2(maxY)});`);
+	// v0.9.5: render region — a custom rectangle or a page preset overrides the
+	// content bbox; the page preset centres the diagram inside the page.
+	const regionMode = model.renderRegion || 'content';
+	if (regionMode === 'custom' && typeof model.regionW === 'number' && typeof model.regionH === 'number' && model.regionW > 0 && model.regionH > 0) {
+		minX = typeof model.regionX === 'number' ? model.regionX : 0;
+		minY = typeof model.regionY === 'number' ? model.regionY : 0;
+		maxX = minX + model.regionW;
+		maxY = minY + model.regionH;
+	} else if (PAGE_CM[regionMode]) {
+		const [pw, ph] = PAGE_CM[regionMode];
+		const ccx = (minX + maxX) / 2, ccy = (minY + maxY) / 2;
+		minX = ccx - pw / 2; maxX = ccx + pw / 2;
+		minY = ccy - ph / 2; maxY = ccy + ph / 2;
+	}
+	// Custom/page regions FIX the page to the region (\useasboundingbox) even if
+	// content overflows it; a transparent background skips the fill entirely.
+	if (regionMode !== 'content' || renderTransparent) {
+		lines.push(`  \\useasboundingbox (${round2(minX)},${round2(minY)}) rectangle (${round2(maxX)},${round2(maxY)});`);
+	}
+	if (!renderTransparent) {
+		const bgColor = bgHex ? customColorName(bgHex) : 'white';
+		lines.push(`  \\fill[${bgColor}] (${round2(minX)},${round2(minY)}) rectangle (${round2(maxX)},${round2(maxY)});`);
+	}
 
 	const emitNode = (node: CanvasNode) => {
 		// Image nodes whose PNG could not be staged fall back to the dashed box
@@ -1424,8 +1496,11 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 			const a = Math.round((1 - edge.opacity / 100) * 100) / 100;
 			style += `, draw opacity=${a}, fill opacity=${a}`;
 		}
+		// v0.9.5: on a dark render background a default (uncoloured) link draws in
+		// the canvas light ink so it stays visible; an explicit edge colour wins.
+		if (DARK_RENDER && !edge.color) style += `, draw=${customColorName(LIGHT_INK_HEX)}`;
 		const labelPart = edge.label
-			? ` node[midway, above, font=\\scriptsize] {${escapeLatex(edge.label)}}`
+			? ` node[midway, above, font=\\fontsize{6.75}{9.45}\\selectfont${DARK_RENDER ? `, text=${customColorName(LIGHT_INK_HEX)}` : ''}] {${escapeLatex(edge.label)}}`
 			: '';
 		// Routing (v0.8.6): elbow / zigzag / curve replace the plain chord. The
 		// geometry comes from edgeRouteBends() — the same helper the canvas
@@ -1457,6 +1532,7 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 
 	lines.push(`  ${CANVAS_MODEL_PREFIX}${JSON.stringify(model)}`);
 	lines.push('\\end{tikzpicture}');
+	DARK_RENDER = false;
 	return lines.join('\n');
 }
 
@@ -1686,7 +1762,15 @@ function parseStyleOptions(opts: string, colorMap?: Record<string, string>): Par
 		// legacy size command is mapped to the same point value so a round-trip
 		// through the parser upgrades an old document instead of freezing it.
 		const fszM = /\\fontsize\{([\d.]+)\}\{[\d.]+\}/.exec(v);
-		if (fszM) style.fontSize = parseFloat(fszM[1]);
+		if (fszM) {
+			// v0.9.5: base sizes are emitted as explicit \fontsize now (8.25 label /
+			// 6.75 edge / 10.5 math) — a value equal to one of them is the BASE, not a
+			// user choice: stamping it as fontSize would put an explicit size on
+			// every parsed node and break the round-trip of untouched documents.
+			const fpt = parseFloat(fszM[1]);
+			const isBase = Object.keys(BASE_PT).some((k) => Math.abs(BASE_PT[k] - fpt) < 0.01);
+			if (!isBase) style.fontSize = fpt;
+		}
 		else {
 			// The base switch (\small) is what every generated label already
 			// carries — mapping it would stamp a fontSize onto every parsed node.

@@ -38,7 +38,7 @@ describe('drawing tools (phase 8b)', () => {
 		expect(arr).toMatchObject({ id: 'n1', type: 'arrow', x: 2.25, y: 0, label: 'ARR1' });
 		expect(arr.pts).toEqual([[-2.25, 1.25], [2.25, -1.25]]);
 		expect(sourceText()).toContain(
-			'\\draw[-latex, thick] (-2.25,1.25) -- (2.25,-1.25) node[midway, above, font=\\scriptsize] {ARR1};');
+			'\\draw[-latex, thick] (-2.25,1.25) -- (2.25,-1.25) node[midway, above, font=\\fontsize{6.75}{9.45}\\selectfont] {ARR1};');
 
 		// --- curve: drag (450,410)→(720,410), on empty space (the line from
 		// step 1 would otherwise magnet the start point): chord ±3, auto controls

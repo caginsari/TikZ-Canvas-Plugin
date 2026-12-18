@@ -331,3 +331,21 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     fontSize — fontSizeFieldValue maps via tikzGen.fontPtOf. Harness lesson: second
     press on same node <450ms opens label editor whose typing guard eats Ctrl+Z.
     Full sweep green (tsc + all suites). Released v0.9.4.
+
+23. [x] **v0.9.5 — canvas↔render parity (tectonic-measured) + render output freedom**
+    (user report 2026-12-18: "rendered image is different from the canvas ... freedom
+    for background and render region"). Parity bugs: B36 `\usetikzlibrary` in the BODY
+    leaked ~1cm/library into the bbox (page ~2cm wider, content shifted right) → buildWrapper
+    hoists lib lines into the preamble (blank lines kept for log alignment; verified
+    104×64mm = content bounds). B37 diamond had no min size (7×3.7mm empty vs canvas 14×7)
+    → minimum width=14mm height=7mm. B38 stroke widths: brect/bcirc/bdiamond line width=1.05pt
+    (canvas 1.4px), link very thick (canvas 1.6px). B39 base fonts: \fontsize{8.25}{11.55}
+    labels, {6.75}{9.45} edge labels, {10.5}{14.7} math (canvas 11/9/14px, leading 1.4×);
+    parser ignores base-value \fontsize; canvas math overlay follows fontSize. B40 undo
+    snapshot now includes render fields. Feature: model.renderBg (white|dark|transparent|#hex;
+    dark flips default links + background labels to light ink #e8eaed via DARK_RENDER flag)
+    + renderRegion (content|custom|a4|a4l|letter|letterl|16:9|4:3; page fixed with
+    \useasboundingbox; page presets centre the diagram) + regionX/Y/W/H; UI in
+    File ▸ Canvas settings ▸ "Render output — background & region (this figure)"; harness
+    registered the 8 new ids. Tests: tests/canvasRenderOutput.test.ts (emission + wrapper
+    hoist + dialog wiring + undo). Full sweep green; tsc clean. Released v0.9.5.

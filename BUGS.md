@@ -271,3 +271,22 @@ selects and drags; Ctrl+Z reverts the move and the resize in order; z-order undo
 restores and re-applies dense `z`; the TikZ export order matches `drawOrderTokens`
 strictly; Inspector `inspSize` input → 17pt → 22.67px live; format-row `change` → 13pt;
 text `minW` 20→8 mm re-wraps the tspans live.
+
+## Cycle 15 — 2026-12-18 (canvas ↔ render parity measured with tectonic; render output freedom)
+
+Every finding below was measured against a real compile (tectonic 0.15 via buildWrapper +
+PDF content-stream/MediaBox inspection), not guessed.
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B36 | H | page bbox — the big shift | A `\usetikzlibrary{…}` line in the DOCUMENT BODY (where the generated block put it) leaks ~1 cm per library into the picture bounding box: with shapes.geometric+shapes.symbols the standalone page came out ~2 cm wider than the diagram with the content shifted right (a 2.4 cm square → 4.4 cm page). Loaded in the PREAMBLE the same document is exactly 76×76 pt. This alone made the rendered image visibly off-centre vs the canvas. | FIXED — buildWrapper hoists every `\usetikzlibrary` line into the preamble (body keeps blank lines so log line numbers stay aligned); verified: full pipeline page = content bounds (104×64 mm) |
+| B37 | M | diamond size | bdiamond had no minimum size → the diamond sized itself to its label text: empty label 7×3.7 mm, 'D1' 15.6×7.9 mm, vs canvas 14×7 mm. | FIXED — `minimum width=14mm, minimum height=7mm`; measured 14.2×7.2 mm (incl. stroke) with empty label |
+| B38 | M | stroke widths | Canvas shape bodies stroke 1.4 px (1.05 pt), links 1.6 px (1.2 pt); export used `thick` (0.8 pt) for both — shapes and links rendered ~25% thinner than the canvas. | FIXED — `line width=1.05pt` on brect/bcirc/bdiamond, `link/.style={very thick}` (1.2 pt) |
+| B39 | M | base font sizes + leading | Canvas: labels 11 px (8.25 pt), edge labels 9 px (6.75 pt), equations 14 px (10.5 pt), line height 1.4×; export used `\small` (9 pt), `\scriptsize` (7 pt), same base for math, leading 1.2. Compiled text was ~9% bigger than the canvas and equations ~17% smaller. | FIXED — base sizes emitted as `\fontsize{pt}{1.4·pt}\selectfont` (small=8.25, scriptsize=6.75, math=10.5); math nodes use the math base and the canvas overlay follows an explicit fontSize; parser ignores base-value `\fontsize` so round-trips don't stamp a size on every node |
+| B40 | L | undo × render settings | The undo snapshot carried only nodes/edges/selection — after changing the new render background/region, Ctrl+Z did nothing. | FIXED — snapshot()/applySnapshot() include renderBg/renderRegion/regionX/Y/W/H |
+
+### v0.9.5 feature — render output freedom (brainstorm → shipped set)
+- **Background** (per figure): White (default) · Dark (canvas-like #1a1d21) · Transparent (no fill — SVG/PDF) · Custom hex. On dark backgrounds default links and background labels (icons, strokes, text, outside labels, equations) flip to the canvas light ink #e8eaed so they stay visible; shapes keep dark text on their paper body.
+- **Region** (per figure): Content fit (default bbox + 1.2 cm margin) · Custom area in cm (X/Y/W/H) · page presets A4/A4L/Letter/LetterL/16:9/4:3 (diagram centred; page fixed with `\useasboundingbox` even if content overflows).
+- UI: File ▸ Canvas settings… ▸ "Render output — background & region (this figure)"; values ride the model (canvasState + TikZ model comment) and undo.
+- Verified with tectonic: dark 64×24 mm, transparent+custom 60×40 mm, A4 210×297 mm, 16:9 320×180 mm — all compile.

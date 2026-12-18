@@ -125,10 +125,24 @@ export function buildWrapper(source: string, settings: RenderSettings): { tex: s
 		const t = line.trim();
 		if (t) header.push(t);
 	}
+	// v0.9.5 parity (measured with tectonic): a `\usetikzlibrary{…}` line inside
+	// the DOCUMENT BODY leaks ~1 cm per library into the picture's bounding box —
+	// the standalone page got ~2 cm of empty space on the left for
+	// shapes.geometric + shapes.symbols, shifting the rendered image right vs the
+	// canvas. Hoist every \usetikzlibrary line into the PREAMBLE (before
+	// \begin{document}); the body keeps blank lines so line numbers in log
+	// messages stay aligned with the user's source.
+	const libLines: string[] = [];
+	const bodySource = source.replace(/^[ \t]*\\usetikzlibrary\{[^}]*\}[ \t]*$/gm, (line) => {
+		const t = line.trim();
+		if (libLines.indexOf(t) === -1) libLines.push(t);
+		return '';
+	});
+	for (const lib of libLines) header.push(lib);
 	header.push('\\begin{document}');
 	const headerLines = header.length;
 	const footer = ['\\end{document}'];
-	return { tex: [...header, source, ...footer].join('\n'), headerLines };
+	return { tex: [...header, bodySource, ...footer].join('\n'), headerLines };
 }
 
 /**
