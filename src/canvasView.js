@@ -192,6 +192,10 @@
 					// v0.9.8: edge z-order survives a reopen too (zOrder writes dense z on
 					// edges as well; the whitelist used to drop it).
 					if (typeof e.z === 'number') out.z = e.z;
+					// v0.9.11: the pins a link attaches to (B54 — the whitelist used to
+					// drop them, so a reopened note re-picked pins by nearest-centre).
+					if (typeof e.fromPort === 'string' && e.fromPort) out.fromPort = e.fromPort;
+					if (typeof e.toPort === 'string' && e.toPort) out.toPort = e.toPort;
 					return out;
 				}),
 			},
@@ -326,7 +330,7 @@
 		selectedMulti = (snap.selectedMulti || []).filter(function (id) {
 			return nodeById(id);
 		});
-		edgeSource = null; connectDrag = null; dragOp = null;
+		edgeSource = null; edgeSourcePort = null; connectDrag = null; dragOp = null;
 		render();
 	}
 
@@ -760,6 +764,9 @@
 	// picks arrowheads — the phase-7 acceptance contract stays byte-identical.
 	var newEdgeTips = 'none';
 	var edgeSource = null;
+	// v0.9.11: the pin (ICON_PORTS name) the armed link starts from — chosen at
+	// the press point so a link leaves the pin the user actually clicked.
+	var edgeSourcePort = null;
 	var selected = null; // {kind:'node'|'edge', id|index}
 	var labelCounter = 1;
 
@@ -1430,15 +1437,22 @@
 	}
 
 	// Logical connection points (electrical library): wires and stroke ends attach
-	// to the NEAREST port of the icon (the lead end / pin) instead of clipping to
-	// the bounding ellipse — an op-amp lands on in+/in−/out, a resistor on one of
-	// its two lead ends. Nodes without ports keep the historical boundary clip.
-	// The port list lives in tikzGen.ICON_PORTS (glyph-local mm, y up) — the same
+	// to a PORT of the icon (the lead end / pin) instead of clipping to the
+	// bounding ellipse. `portName` pins the attachment to a specific port (the
+	// edge's recorded fromPort/toPort); without it the port nearest to (tx,ty)
+	// wins — an op-amp lands on in+/in−/out, a resistor on the lead end nearest
+	// the pointer. Nodes without ports keep the historical boundary clip. The
+	// port list lives in tikzGen.ICON_PORTS (glyph-local mm, y up) — the same
 	// table the export reads, so canvas and compiled note pick the same pin.
-	function nodeAnchor(node, tx, ty) {
+	function nodeAnchor(node, tx, ty, portName) {
 		var ports = tikzGen.ICON_PORTS[node.type];
 		if (ports && ports.length) {
 			var mm = PX_PER_CM / 10; // glyph-local mm → world px
+			if (portName) {
+				for (var k = 0; k < ports.length; k++) {
+					if (ports[k].name === portName) return nodeLocalToWorld(node, ports[k].x * mm, -ports[k].y * mm);
+				}
+			}
 			var best = null, bestD = Infinity;
 			for (var i = 0; i < ports.length; i++) {
 				var w = nodeLocalToWorld(node, ports[i].x * mm, -ports[i].y * mm);
@@ -1448,6 +1462,28 @@
 			return best;
 		}
 		return clipToBoundary(node, tx, ty);
+	}
+
+	// Name of the pin of `node` nearest to a world point — the pin a link gesture
+	// started/ended on. Same tie-break as nodeAnchor (first port wins).
+	function portNear(node, wx, wy) {
+		var ports = node && tikzGen.ICON_PORTS[node.type];
+		if (!ports || !ports.length) return null;
+		var mm = PX_PER_CM / 10;
+		var best = null, bestD = Infinity;
+		for (var i = 0; i < ports.length; i++) {
+			var w = nodeLocalToWorld(node, ports[i].x * mm, -ports[i].y * mm);
+			var d = (w[0] - wx) * (w[0] - wx) + (w[1] - wy) * (w[1] - wy);
+			if (d < bestD) { best = ports[i]; bestD = d; }
+		}
+		return best ? best.name : null;
+	}
+
+	// World-px position of a pointer event (the same conversion the pointer
+	// handlers use: svgPoint → viewport-local px → world px).
+	function evWorld(ev) {
+		var p = svgPoint(ev);
+		return [(p[0] - panX) / zoom, (p[1] - panY) / zoom];
 	}
 
 	// ---------- grid & rulers (view-dependent) ----------
@@ -1745,8 +1781,10 @@
 		var a = nodeById(e.from), b = nodeById(e.to);
 		if (!a || !b) return null;
 			var pa = toWorld(a.x, a.y), pb = toWorld(b.x, b.y);
-			var c1 = nodeAnchor(a, pb[0], pb[1]);
-			var c2 = nodeAnchor(b, pa[0], pa[1]);
+			// Recorded pins win (the gesture's press/release pin); otherwise the
+			// nearest pin to the other node's centre (the v0.9.10 heuristic).
+			var c1 = nodeAnchor(a, pb[0], pb[1], e.fromPort);
+			var c2 = nodeAnchor(b, pa[0], pa[1], e.toPort);
 			var ls = tikzGen.edgeLineStyle(e);
 			var g = el('g', { 'class': 'edge' + (ls === 'dashed' ? ' edge-dashed' : ls === 'dashdot' ? ' edge-dashdot' : ls === 'dotted' ? ' edge-dotted' : '') + (selIds.length && selIds.indexOf(e.from) !== -1 && selIds.indexOf(e.to) !== -1 ? ' edge-linked' : '') + (selected && selected.kind === 'edge' && selected.index === idx ? ' selected' : '') });
 			// Routing (v0.8.6): elbow / zigzag / curve links draw their real path;
@@ -3374,6 +3412,13 @@
 			delete n.pts;
 		}
 		n.type = t;
+		// v0.9.11: pins are per-type — a link attached to a pin of the old symbol
+		// falls back to the nearest pin of the new one.
+		for (var ei = 0; ei < model.edges.length; ei++) {
+			var ee = model.edges[ei];
+			if (ee.from === n.id) delete ee.fromPort;
+			if (ee.to === n.id) delete ee.toPort;
+		}
 	}
 
 	function deleteSelected() {
@@ -3881,7 +3926,7 @@
 		selected = f.selected || null;
 		if (!f.fitted && model.nodes.length) fitToContent(); // first visit: center the content
 		f.fitted = true;
-		edgeSource = null; connectDrag = null; drawDrag = null; dragOp = null;
+		edgeSource = null; edgeSourcePort = null; connectDrag = null; drawDrag = null; dragOp = null;
 		removeDrawPreview();
 		markActiveTab();
 		updateHistoryButtons();
@@ -3988,6 +4033,7 @@
 		tool = t;
 		trace('setTool ' + t);
 		edgeSource = null;
+		edgeSourcePort = null;
 		selected = null;
 		dragOp = null;
 		connectDrag = null;
@@ -4754,7 +4800,7 @@
 	}
 	// Canonical edge shape for a stroke pattern: solid leaves the legacy fields
 	// untouched, dashed uses the historical flag, dash-dot needs lineStyle.
-	function makeEdge(from, to, ls, route, tips) {
+	function makeEdge(from, to, ls, route, tips, fromPort, toPort) {
 		var e = { from: from, to: to, label: '', dashed: ls === 'dashed' };
 		if (ls === 'dashdot') e.lineStyle = 'dashdot';
 		else if (ls === 'dotted') e.lineStyle = 'dotted';
@@ -4762,6 +4808,9 @@
 		if (route && route !== 'straight') e.route = route;
 		if (tips === 'end') e.arrow = 'end';
 		else if (tips === 'both') e.arrow = 'both';
+		// v0.9.11: the pins the gesture started/ended on (ICON_PORTS names).
+		if (fromPort) e.fromPort = fromPort;
+		if (toPort) e.toPort = toPort;
 		return e;
 	}
 	function applyRowStyle(key, v) {
@@ -5489,14 +5538,21 @@
 		if (!connectDrag || !connectDrag.px) return;
 		var a = nodeById(connectDrag.from);
 		if (!a) return;
-		var c = nodeAnchor(a, connectDrag.px[0], connectDrag.px[1]);
-		// Hovering a target node: the rubber band lands on the pin the finished
-		// link will use (nearest port to the SOURCE CENTRE — the export's rule).
+		// v0.9.11: the rubber band leaves the pin the gesture started on and lands
+		// on the pin under the pointer — exactly what the finished link records.
+		var c = nodeAnchor(a, connectDrag.px[0], connectDrag.px[1], connectDrag.fromPort);
 		var endPt = [connectDrag.px[0], connectDrag.px[1]];
 		var tgt = nodeAtWorld(connectDrag.px[0], connectDrag.px[1]);
 		if (tgt && tgt.id !== connectDrag.from) {
-			var pac = toWorld(a.x, a.y);
-			endPt = nodeAnchor(tgt, pac[0], pac[1]);
+			if (tikzGen.ICON_PORTS[tgt.type]) {
+				// Pin icon: the pin under the pointer (the drop records it).
+				endPt = nodeAnchor(tgt, connectDrag.px[0], connectDrag.px[1]);
+			} else {
+				// Portless target: the same clip the finished edge uses (toward the
+				// source centre).
+				var pac = toWorld(a.x, a.y);
+				endPt = clipToBoundary(tgt, pac[0], pac[1]);
+			}
 		}
 		// v0.8.6: the rubber band previews the routing picked in the gallery, so
 		// what you drag is what gets created.
@@ -5557,7 +5613,15 @@
 		var aSnap = !!dd.anchorId;
 		if (dd.anchorId) {
 			var a = nodeById(dd.anchorId);
-			if (a) { var ca = nodeAnchor(a, cwx, cwy); sx = ca[0]; sy = ca[1]; }
+			if (a) {
+				// v0.9.11: on a pin icon the start pin is the one under the PRESS
+				// point (dd.rx/ry); portless nodes keep the historical rule (clip
+				// toward the moving cursor, i.e. along the chord).
+				var ca = tikzGen.ICON_PORTS[a.type]
+					? nodeAnchor(a, dd.rx !== undefined ? dd.rx : cwx, dd.ry !== undefined ? dd.ry : cwy)
+					: clipToBoundary(a, cwx, cwy);
+				sx = ca[0]; sy = ca[1];
+			}
 		} else {
 			// Start free → may attach to an existing stroke end instead. Test the
 			// RAW down point: dd.cm is grid-snapped and can sit ~11 px off it.
@@ -5574,7 +5638,9 @@
 		var e = nodeAtWorld(cwx, cwy);
 		if (e && (!dd.anchorId || e.id !== dd.anchorId)) {
 			if (e.pts) return { sx: sx, sy: sy, ex: cwx, ey: cwy, aSnap: aSnap, bSnap: false };
-			var cb = nodeAnchor(e, sx, sy);
+			// Pin icons: the end pin is the one under the cursor. Portless nodes
+			// keep the historical rule — clip toward the start point.
+			var cb = tikzGen.ICON_PORTS[e.type] ? nodeAnchor(e, cwx, cwy) : clipToBoundary(e, sx, sy);
 			return { sx: sx, sy: sy, ex: cb[0], ey: cb[1], aSnap: aSnap, bSnap: true };
 		}
 		return { sx: sx, sy: sy, ex: cwx, ey: cwy, aSnap: aSnap, bSnap: false };
@@ -5764,10 +5830,16 @@
 			} else {
 				var target = nodeAtWorld(wx, wy);
 				if (target && target.id !== n.id && !target.pts) {
-					// Snap to the other node's boundary, aimed from the far endpoint.
-					var otherIdx = idx === 0 ? n.pts.length - 1 : 0;
-					var oW = nodeLocalToWorld(n, n.pts[otherIdx][0] * PX_PER_CM, -n.pts[otherIdx][1] * PX_PER_CM);
-					var cbp = nodeAnchor(target, oW[0], oW[1]);
+					// Pin icons: the pin nearest the dragged endpoint. Portless nodes
+					// keep the historical clip toward the other endpoint.
+					var cbp;
+					if (tikzGen.ICON_PORTS[target.type]) {
+						cbp = nodeAnchor(target, wx, wy);
+					} else {
+						var otherIdx = idx === 0 ? n.pts.length - 1 : 0;
+						var oW = nodeLocalToWorld(n, n.pts[otherIdx][0] * PX_PER_CM, -n.pts[otherIdx][1] * PX_PER_CM);
+						cbp = clipToBoundary(target, oW[0], oW[1]);
+					}
 					np = worldToLocalCm(n, cbp[0], cbp[1]);
 				} else {
 					np = [snapCmPt(free[0]), snapCmPt(free[1])];
@@ -6233,20 +6305,29 @@
 		if (tool === 'edge' || tool === 'edgeDashed') {
 			if (!edgeSource) {
 				edgeSource = id;
-				trace('link armed from ' + id + ' (tool=' + tool + ')');
+				// v0.9.11: the pin under the press point is the link's start pin —
+				// pressing the resistor's LEFT lead end starts from that end, even
+				// when the target sits to the right.
+				var pw0 = evWorld(ev);
+				edgeSourcePort = portNear(nodeById(id), pw0[0], pw0[1]);
+				trace('link armed from ' + id + (edgeSourcePort ? ' pin ' + edgeSourcePort : '') + ' (tool=' + tool + ')');
 				stHint.textContent = 'Link armed from ' + id + ' — drag onto a target node, or click it · Esc to cancel';
 				// Arm a potential drag-to-connect; if the pointer comes up
 				// without moving (a click), edgeSource stays armed for the
 				// click-click flow. Real clicks jitter a few px, so 'moved'
 				// is only set past a threshold.
-				connectDrag = { from: id, ls: newEdgeStyle, route: newEdgeRoute, tips: newEdgeTips, moved: false, px: null, sx: ev.clientX, sy: ev.clientY };
+				connectDrag = { from: id, fromPort: edgeSourcePort, ls: newEdgeStyle, route: newEdgeRoute, tips: newEdgeTips, moved: false, px: null, sx: ev.clientX, sy: ev.clientY };
 				capturePointer(ev);
 			} else if (edgeSource !== id) {
 				recordStep();
-				model.edges.push(makeEdge(edgeSource, id, newEdgeStyle, newEdgeRoute, newEdgeTips));
+				// The click-click flow: the second click's pin ends the link.
+				var pw1 = evWorld(ev);
+				var tgt1 = nodeById(id);
+				model.edges.push(makeEdge(edgeSource, id, newEdgeStyle, newEdgeRoute, newEdgeTips, edgeSourcePort, portNear(tgt1, pw1[0], pw1[1])));
 				trace('link created (click): ' + edgeSource + ' -> ' + id);
 				var srcId = edgeSource; // keep the pair for the hint
 				edgeSource = null;
+				edgeSourcePort = null;
 				// Click-click stays armed for the next link (multi-link flow) and
 			// nothing is auto-selected — click the new link to inspect it. The
 			// DRAG flow does select its target (one-shot gesture, see pointerup).
@@ -6556,7 +6637,9 @@
 				trace('connect drop at world(' + Math.round(wx) + ',' + Math.round(wy) + ') target=' + (target ? target.id : 'none'));
 				if (target && target.id !== cd.from) {
 					recordStep();
-					model.edges.push(makeEdge(cd.from, target.id, cd.ls, cd.route || 'straight', cd.tips || 'none'));
+					// v0.9.11: the drop point's pin ends the link (and the press
+					// point's pin started it).
+					model.edges.push(makeEdge(cd.from, target.id, cd.ls, cd.route || 'straight', cd.tips || 'none', cd.fromPort || null, portNear(target, wx, wy)));
 					// v0.8.1: land in Select mode WITH the new link selected — the
 					// Link tool used to stay armed and existing links looked
 					// unselectable ("I can't select the links once they are added").
@@ -6566,7 +6649,7 @@
 				} else {
 					stHint.textContent = 'Link cancelled — no target node at the drop point (' + Math.round(wx / PX_PER_CM * 10) / 10 + ', ' + Math.round(-wy / PX_PER_CM * 10) / 10 + ' cm)';
 				}
-				edgeSource = null; // gesture over — drop on empty canvas cancels
+				edgeSource = null; edgeSourcePort = null; // gesture over — drop on empty canvas cancels
 				render();
 			} else {
 				trace('connect click (no drag) on ' + cd.from + ' — stays armed');

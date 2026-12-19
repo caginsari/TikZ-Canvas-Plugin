@@ -145,6 +145,11 @@ export interface CanvasNode {
 export interface CanvasEdge {
 	from: string;
 	to: string;
+	/** Pin (ICON_PORTS name) the link attaches to on the `from` / `to` node —
+	 *  recorded from the gesture (the pin the user pressed / released on).
+	 *  Absent = nearest pin to the other node's centre (v0.9.10 heuristic). */
+	fromPort?: string;
+	toPort?: string;
 	label?: string;
 	dashed?: boolean;
 	/**
@@ -1359,6 +1364,14 @@ export function portWorldCm(node: CanvasNode, port: IconPort): [number, number] 
 	return [node.x + x, node.y + y];
 }
 
+/** Find a pin by name on a node type (null when the type has no such pin). */
+export function findIconPort(type: CanvasNodeType, name: string): IconPort | null {
+	const ports = ICON_PORTS[type];
+	if (!ports || !name) return null;
+	for (const p of ports) if (p.name === name) return p;
+	return null;
+}
+
 /**
  * The port of `node` nearest to a world-cm point (tx, ty), or null for nodes
  * without ports. Shared by the export (aimed at the other node's centre) and
@@ -2113,8 +2126,11 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 		// node. Nodes without ports keep the historical `(from) -- (to)` form.
 		const na = model.nodes.find((n) => n.id === edge.from);
 		const nb = model.nodes.find((n) => n.id === edge.to);
-		const portA = na && nb ? pickIconPort(na, nb.x, nb.y) : null;
-		const portB = nb && na ? pickIconPort(nb, na.x, na.y) : null;
+		// v0.9.11: a pin recorded from the gesture wins (the user pressed/released
+		// on that exact pin); absent/stale names fall back to the nearest pin to
+		// the other node's centre.
+		const portA = na && nb ? (edge.fromPort ? findIconPort(na.type, edge.fromPort) : null) || pickIconPort(na, nb.x, nb.y) : null;
+		const portB = nb && na ? (edge.toPort ? findIconPort(nb.type, edge.toPort) : null) || pickIconPort(nb, na.x, na.y) : null;
 		const endRef = (id: string, n: CanvasNode | undefined, port: IconPort | null): string => {
 			if (!n || !port) return `(${id})`;
 			const w = portWorldCm(n, port);
@@ -2896,6 +2912,27 @@ export function parseCanvasSource(source: string): CanvasModel | null {
 		// stay absent = defaults).
 		const edge: CanvasEdge = { from: nodeRef(coords[0]), to: nodeRef(coords[coords.length - 1]), dashed: false, label: '' };
 		if (route !== 'straight') edge.route = route;
+		// v0.9.11: recover the pin from the emitted shift — the endpoint form is
+		// `([xshift=Xmm,yshift=Ymm]n0.center)`, and X/Y is the pin's world offset
+		// from the node centre (scale + rotation folded in), so matching it
+		// against ICON_PORTS gives the pin name back. Nodes are already parsed.
+		const portFromCoord = (raw: string, nodeId: string): string | undefined => {
+			const sm = /^\[xshift=(-?[\d.]+)mm,\s*yshift=(-?[\d.]+)mm\]/.exec(raw);
+			if (!sm) return undefined;
+			const node = nodes.find((n) => n.id === nodeId);
+			const ports = node ? ICON_PORTS[node.type] : undefined;
+			if (!node || !ports) return undefined;
+			const dx = parseFloat(sm[1]), dy = parseFloat(sm[2]);
+			for (const p of ports) {
+				const w = portWorldCm(node, p);
+				if (Math.abs((w[0] - node.x) * 10 - dx) < 0.02 && Math.abs((w[1] - node.y) * 10 - dy) < 0.02) return p.name;
+			}
+			return undefined;
+		};
+		const fp = portFromCoord(coords[0], edge.from);
+		const tp = portFromCoord(coords[coords.length - 1], edge.to);
+		if (fp !== undefined) edge.fromPort = fp;
+		if (tp !== undefined) edge.toPort = tp;
 		// Dash-dot/dotted need `lineStyle` (the legacy flag can't express it);
 		// plain dashed stays `{dashed:true}` exactly as before — edgeLineStyle()
 		// derives the pattern from the fallback, so round-trips stay identical.

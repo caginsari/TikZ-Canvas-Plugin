@@ -209,6 +209,39 @@ describe('connection points (pins)', () => {
 		};
 		expect(generateTikz(m)).toContain('\\draw[link] (n0) -- (n1);');
 	});
+
+	it('a pin recorded on the edge wins over the nearest-centre heuristic (v0.9.11)', () => {
+		// The reported bug: pressing the resistor's LEFT lead and releasing on the
+		// op-amp's IN− still produced right-pin → IN+ because the pin was chosen
+		// by "nearest to the other node's centre". The gesture's pins are stored
+		// on the edge (fromPort/toPort) and drive both surfaces.
+		const m: any = {
+			nodes: [
+				{ id: 'n0', type: 'resistor', x: 0, y: 0, label: 'R1' },
+				{ id: 'n1', type: 'opamp', x: 4, y: 0, label: 'U1' },
+			],
+			edges: [{ from: 'n0', to: 'n1', fromPort: '1', toPort: 'IN-' }],
+		};
+		const out = generateTikz(m);
+		expect(out).toContain('\\draw[link] ([xshift=-5.5mm,yshift=0mm]n0.center) -- ([xshift=-5.5mm,yshift=-1.6mm]n1.center);');
+		// the pins survive the source round-trip
+		const back = parseCanvasSource(out)!;
+		expect(back.edges[0].fromPort).toBe('1');
+		expect(back.edges[0].toPort).toBe('IN-');
+		const strip = (s: string) => s.replace(/%% tikz-canvas:v1:[^\n]*\n/, '');
+		expect(strip(generateTikz(back))).toBe(strip(out));
+	});
+
+	it('a stale pin name (symbol changed) falls back to the nearest pin', () => {
+		const m: any = {
+			nodes: [
+				{ id: 'n0', type: 'diode', x: 0, y: 0, label: '' },
+				{ id: 'n1', type: 'resistor', x: 4, y: 0, label: '' },
+			],
+			edges: [{ from: 'n0', to: 'n1', fromPort: 'NOPE' }],
+		};
+		expect(generateTikz(m)).toContain('\\draw[link] ([xshift=5.5mm,yshift=0mm]n0.center) -- ([xshift=-5.5mm,yshift=0mm]n1.center);');
+	});
 });
 
 describe('legacy types (v0.9.9 Physics / EM) stay renderable (B51)', () => {
@@ -335,5 +368,37 @@ describe('electrical library in the canvas view', () => {
 		expect(y1).toBeCloseTo(-r.y * 45, 0);
 		expect(x2).toBeCloseTo(u.x * 45 - 24.75, 0);  // op-amp input pin (−5.5mm)
 		expect(y2).toBeCloseTo(-u.y * 45 - 7.2, 0);   // IN+ row (+1.6mm → −7.2px on screen)
+	});
+
+	it('link pins follow the gesture: pressing the resistor LEFT lead + IN− lands on those pins (v0.9.11)', async () => {
+		await bootView();
+		const base = exportedModel().nodes.length;
+		fire(registry['canvasWrap'] as El, 'drop', { clientX: 400, clientY: 350, dataTransfer: { getData: () => 'resistor' } });
+		fire(registry['canvasWrap'] as El, 'drop', { clientX: 800, clientY: 350, dataTransfer: { getData: () => 'opamp' } });
+		const [r, u] = exportedModel().nodes.slice(base);
+		const eBase = exportedModel().edges.length;
+		// harness boot transform: zoom 1, pan = (clientWidth/2, clientHeight/2) = (600, 350)
+		const scr = (wx: number, wy: number) => [wx + 600, wy + 350] as [number, number];
+		const rLeft = scr(r.x * 45 - 24.75, -r.y * 45);        // resistor pin '1' (−5.5mm)
+		const uInMinus = scr(u.x * 45 - 24.75, -u.y * 45 + 7.2); // op-amp IN− (−5.5mm, −1.6mm)
+		fire(toolBtn('edge'), 'click', {});
+		fire(nodeG(r.id), 'pointerdown', { clientX: rLeft[0], clientY: rLeft[1] });
+		fire(nodeG(u.id), 'pointerdown', { clientX: uInMinus[0], clientY: uInMinus[1] });
+		const e = exportedModel().edges[eBase];
+		expect(e.from).toBe(r.id);
+		expect(e.to).toBe(u.id);
+		expect(e.fromPort).toBe('1');   // LEFT lead end, although the op-amp is to the right
+		expect(e.toPort).toBe('IN-');   // negative input
+		// the drawn path starts at the resistor's left pin and ends on IN−
+		const g = edgesLayer().children.find((c: El) => c._attrs && c._attrs['data-eidx'] === String(eBase));
+		const line = g.children.find((c: El) => c._classes && c._classes.has('edge-line'));
+		const m = /^M(-?[\d.]+),(-?[\d.]+) L(-?[\d.]+),(-?[\d.]+)$/.exec(String(line._attrs.d));
+		expect(m, String(line._attrs.d)).toBeTruthy();
+		expect(Number(m![1])).toBeCloseTo(r.x * 45 - 24.75, 0);
+		expect(Number(m![3])).toBeCloseTo(u.x * 45 - 24.75, 0);
+		expect(Number(m![4])).toBeCloseTo(-u.y * 45 + 7.2, 0);
+		// and the export lands on the same pins
+		const out = generateTikz(exportedModel());
+		expect(out).toContain(`([xshift=-5.5mm,yshift=0mm]${r.id}.center) -- ([xshift=-5.5mm,yshift=-1.6mm]${u.id}.center);`);
 	});
 });

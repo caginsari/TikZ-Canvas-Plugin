@@ -365,3 +365,22 @@ the historical `(n0) -- (n1)`; the connect preview and stroke-end snapping share
 `nodeAnchor()` as the finished link; `buildNodeG` (lightRender swap) re-creates hit rect +
 pins; all 24 previews and a mixed port-wired diagram with a styled legacy node compile with
 the bundled Tectonic.
+
+## Cycle 20 — 2026-12-19 (connection pins follow the gesture — v0.9.11)
+
+User report (after testing v0.9.10): "I try to form a link between one resistor and an op amp
+and although I try to form the link between left end of the resistor and the negative feedback
+of the op amp the link forms between the right end of the resistor and the negative feedback.
+This is also the case for other eee components."
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B54 | H | link pins × gesture | The pin was chosen by "nearest pin to the OTHER NODE'S CENTRE" — the press/release position was ignored. Pressing the resistor's LEFT lead and releasing on the op-amp's IN− still picked the RIGHT lead (it is the one nearer the op-amp's centre), and the op-amp pin was picked by the resistor's centre rather than the pointer. | FIXED — the edge records `fromPort`/`toPort` (ICON_PORTS names) from the gesture: the pin nearest the PRESS point starts the link, the pin nearest the RELEASE/click point ends it (both the drag and click-click flows, plus the connect preview and stroke-end snapping, which now aim at the press/cursor point on pin icons). Canvas (`nodeAnchor(node, tx, ty, portName)`) and export (`findIconPort` → `[xshift=…]n.center`) use the recorded pins; stale names (symbol changed in the Inspector) fall back to the nearest-centre heuristic, and `changeType` clears the pins of the changed node. The parser recovers the pins from the emitted shift (round-trip stable). Regression: canvasLibraries.test drives the reported gesture (resistor left pin → op-amp IN−) and asserts fromPort '1' / toPort 'IN-', the drawn path start/end and the exported `([xshift=-5.5mm,yshift=0mm]n0.center) -- ([xshift=-5.5mm,yshift=-1.6mm]n1.center)` |
+| B55 | H | reopen × edge pins | The reopen edge whitelist (mapEdge in the view) did not copy `fromPort`/`toPort` — the same class as B46/B47: a note applied with a left-pin link reopened with the pins dropped and re-picked by nearest-centre. | FIXED — both fields copied in the whitelist |
+| B56 | M | stroke snap × portless nodes | Caught during the fix: aiming the stroke-start snap at the press point (instead of the cursor) changed the boundary clip for portless nodes — the curve "started on one node, released on another" test shifted by 0.5 cm (pts[0] −3.25 vs −2.75). | FIXED — the press/cursor aiming is scoped to pin icons (`ICON_PORTS[type]`); portless nodes keep the historical clip toward the cursor / start point (and the connect preview keeps clipping portless targets toward the source centre) |
+
+Cycle-20 probes that came back clean: drag and click-click both record the pressed/released
+pins; the exported diagram with `fromPort: '1'` + `toPort: 'IN-'` compiles with the bundled
+Tectonic and the wire leaves the resistor's left lead into the op-amp's lower input; edges
+without recorded pins still export via the nearest-centre fallback; changing a node's symbol
+clears its pins and falls back cleanly; 65 files / 365 tests green.
