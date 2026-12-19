@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Scientific Figure — prototype</title>
+<style>
+:root{--serif:"Latin Modern Roman","Computer Modern",Georgia,"Times New Roman",serif}
+:root[data-theme="dark"]{--bg:#121519;--panel:#1c2128;--canvas:#1a1d21;--ink:#e8eaed;--muted:#9aa0a6;--faint:#5c6470;--grid:#262c34;--axis:#aab2bd;--border:#2c333c;--accent:#7aa2ff;--btn:#232932}
+:root[data-theme="paper"]{--bg:#e6e9ed;--panel:#ffffff;--canvas:#ffffff;--ink:#1a1d21;--muted:#5b6470;--faint:#9aa3ad;--grid:#e4e8ee;--axis:#3b4252;--border:#d7dce2;--accent:#2563eb;--btn:#eef1f4}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font-family:system-ui,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column;font-size:13px}
+header{display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid var(--border);background:var(--panel)}
+.brand{font-weight:650;font-size:13px;white-space:nowrap}
+.brand small{color:var(--muted);font-weight:400;margin-left:6px}
+.tabs{display:flex;gap:6px;margin-left:8px}
+.tab{padding:4px 10px;border-radius:6px;border:1px solid var(--border);background:var(--btn);font-size:12.5px;display:flex;gap:6px;align-items:center;cursor:default}
+.tab.active{border-color:var(--accent);color:var(--accent)}
+.tab .sig{font-weight:700;font-family:var(--serif)}
+.tabplus{border:1px dashed var(--border);background:transparent;color:var(--muted);border-radius:6px;padding:4px 9px;cursor:pointer;font-size:13px}
+.tabplus:hover{color:var(--accent);border-color:var(--accent)}
+.spacer{flex:1}
+.seg{display:flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:var(--btn);color:var(--muted);padding:4px 10px;font-size:12px;cursor:pointer}
+.seg button.on{background:var(--accent);color:#fff}
+main{flex:1;display:flex;min-height:0}
+aside{width:232px;overflow:auto;background:var(--panel);padding:6px 10px 14px}
+#palette{border-right:1px solid var(--border)}
+#inspector{border-left:1px solid var(--border);width:274px;padding:10px 12px}
+.sec{font-size:10px;letter-spacing:.13em;text-transform:uppercase;color:var(--faint);margin:12px 2px 6px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.card{background:var(--btn);border:1px solid var(--border);border-radius:8px;padding:6px 4px 5px;cursor:pointer;text-align:center;font-size:10.5px;color:var(--muted);user-select:none}
+.card:hover{border-color:var(--accent);color:var(--ink)}
+.card svg{display:block;margin:0 auto 3px;width:100%;height:30px;color:inherit}
+#stage{flex:1;position:relative;background:var(--canvas);min-width:0;display:flex;flex-direction:column}
+#fig{flex:1;width:100%;height:100%;min-height:0}
+#status{font-size:11.5px;color:var(--muted);padding:5px 12px;border-top:1px solid var(--border);background:var(--panel);display:flex;gap:16px}
+#toast{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--border);padding:7px 14px;border-radius:8px;font-size:12px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:5}
+#toast.show{opacity:1}
+#fig text{fill:var(--ink);font-family:var(--serif)}
+.gridline{stroke:var(--grid);stroke-width:1}
+.frame{stroke:var(--axis);stroke-width:1.4;fill:none}
+.tick{stroke:var(--axis);stroke-width:1.2}
+.ticklbl{font-size:11px;fill:var(--muted)}
+.axtitle{font-size:13.5px;font-style:italic}
+.curve{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.ray{stroke:var(--muted);stroke-width:1.3;fill:none}
+.optaxis{stroke:var(--faint);stroke-width:1.1;stroke-dasharray:10 4 2 4}
+.lens{fill:rgba(59,130,246,.16);stroke:#3b82f6;stroke-width:2}
+.wire{stroke:var(--ink);stroke-width:2;fill:none;stroke-linecap:round}
+.comp{stroke:var(--ink);stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round}
+.blk{fill:none;stroke:var(--ink);stroke-width:1.8}
+.dot{fill:var(--ink)}
+.dim{stroke:var(--muted);stroke-width:1.2;fill:none}
+.lbl{font-size:13px}
+.mth{font-size:13px;font-style:italic}
+.muted{fill:var(--muted)}
+.selbox{fill:none;stroke:var(--accent);stroke-width:1.5;stroke-dasharray:5 4;pointer-events:none}
+.elem{cursor:pointer}
+.insp-title{font-weight:650;font-size:12.5px;margin:2px 0 10px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px dashed var(--border);font-size:12px}
+.row span{color:var(--muted)}
+.row b{font-weight:500;text-align:right}
+.hint{color:var(--muted);font-size:11.5px;line-height:1.5;margin-top:12px}
+label.f{display:block;color:var(--muted);font-size:11px;margin:10px 0 3px}
+input.t{width:100%;background:var(--btn);border:1px solid var(--border);color:var(--ink);border-radius:6px;padding:6px 8px;font-size:12.5px;font-family:ui-monospace,Consolas,monospace}
+input.t.bad{border-color:#e05252}
+.err{color:#e05252;font-size:11px;margin-top:4px;min-height:14px}
+button.act{margin-top:12px;width:100%;background:var(--btn);border:1px solid var(--border);color:var(--ink);border-radius:6px;padding:6px;cursor:pointer;font-size:12px}
+button.act:hover{border-color:var(--accent);color:var(--accent)}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">TikZ Canvas <small>scientific figure — prototype (mock)</small></div>
+  <div class="tabs">
+    <div class="tab active"><span class="sig">Σ</span> Damped response</div>
+    <button class="tabplus" id="tabplus" title="New figure (mock)">+</button>
+  </div>
+  <div class="spacer"></div>
+  <div class="seg" id="themeSeg">
+    <button id="thDark" class="on">Dark canvas</button>
+    <button id="thPaper">Paper (render look)</button>
+  </div>
+</header>
+<main>
+  <aside id="palette">
+    <div class="sec">Plots</div>
+    <div class="grid">
+      <div class="card" data-act="addcurve"><svg viewBox="0 0 60 30"><path d="M4 26 H56 M4 26 V4" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M6 16 C 14 4, 20 26, 28 16 S 44 6, 54 18" stroke="currentColor" stroke-width="1.8" fill="none"/></svg>y = f(x)</div>
+      <div class="card" data-act="mock" data-label="Scatter + error bars"><svg viewBox="0 0 60 30"><path d="M4 26 H56 M4 26 V4" stroke="currentColor" stroke-width="1.4" fill="none"/><g stroke="currentColor" stroke-width="1.4" fill="none"><path d="M14 20 V10 M11 20 H17 M11 10 H17"/><path d="M30 22 V12 M27 22 H33 M27 12 H33"/><path d="M46 16 V6 M43 16 H49 M43 6 H49"/></g></svg>Scatter ± err</div>
+      <div class="card" data-act="mock" data-label="Parametric curve"><svg viewBox="0 0 60 30"><path d="M4 26 H56 M4 26 V4" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M10 16 C 10 2, 34 2, 34 16 C 34 27, 46 27, 50 12" stroke="currentColor" stroke-width="1.8" fill="none"/></svg>Parametric</div>
+      <div class="card" data-act="mock" data-label="Legend box"><svg viewBox="0 0 60 30"><rect x="6" y="6" width="48" height="18" rx="3" stroke="currentColor" fill="none" stroke-width="1.3"/><path d="M10 12 H20 M10 18 H20" stroke="currentColor" stroke-width="1.8"/><path d="M24 12 H48 M24 18 H44" stroke="currentColor" stroke-width="1.2"/></svg>Legend</div>
+    </div>
+    <div class="sec">Axes</div>
+    <div class="grid">
+      <div class="card" data-act="mock" data-label="Axes frame"><svg viewBox="0 0 60 30"><rect x="8" y="4" width="44" height="22" stroke="currentColor" fill="none" stroke-width="1.4"/><path d="M20 26 v4 M32 26 v4 M44 26 v4 M8 12 h-4 M8 20 h-4" stroke="currentColor" stroke-width="1.3"/></svg>Axes frame</div>
+      <div class="card" data-act="mock" data-label="Log axes"><svg viewBox="0 0 60 30"><path d="M4 26 H56 M4 26 V4" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M10 24 H12 M16 24 H20 M26 24 H30 M42 24 H46" stroke="currentColor" stroke-width="1.5"/></svg>Log axes</div>
+    </div>
+    <div class="sec">Measure</div>
+    <div class="grid">
+      <div class="card" data-act="mock" data-label="Dimension line"><svg viewBox="0 0 60 30"><path d="M8 8 V22 M52 8 V22" stroke="currentColor" stroke-width="1.3"/><path d="M8 15 H52 M8 15 l6 -3 M8 15 l6 3 M52 15 l-6 -3 M52 15 l-6 3" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>Dimension</div>
+      <div class="card" data-act="mock" data-label="Angle arc"><svg viewBox="0 0 60 30"><path d="M10 26 H52 M10 26 L44 6" stroke="currentColor" stroke-width="1.5"/><path d="M30 26 A20 20 0 0 0 26 12" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>Angle arc</div>
+    </div>
+    <div class="sec">Symbols</div>
+    <div class="grid">
+      <div class="card" data-act="mock" data-label="Resistor"><svg viewBox="0 0 60 30"><path d="M4 15 H16 l3 -7 l6 14 l6 -14 l6 14 l6 -14 l3 7 H56" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>Resistor</div>
+      <div class="card" data-act="mock" data-label="Capacitor"><svg viewBox="0 0 60 30"><path d="M4 15 H26 M34 15 H56 M26 5 V25 M34 5 V25" stroke="currentColor" stroke-width="1.8" fill="none"/></svg>Capacitor</div>
+      <div class="card" data-act="mock" data-label="Lens"><svg viewBox="0 0 60 30"><path d="M30 3 C 40 10, 40 20, 30 27 C 20 20, 20 10, 30 3 Z" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>Lens</div>
+      <div class="card" data-act="mock" data-label="Gain block"><svg viewBox="0 0 60 30"><path d="M14 5 V25 L48 15 Z" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>Gain K</div>
+      <div class="card" data-act="mock" data-label="Summing junction"><svg viewBox="0 0 60 30"><circle cx="30" cy="15" r="10" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M23 8 L37 22 M37 8 L23 22" stroke="currentColor" stroke-width="1.5"/></svg>Σ junction</div>
+      <div class="card" data-act="mock" data-label="Spring"><svg viewBox="0 0 60 30"><path d="M30 2 V6 l8 2 l-16 3 l16 3 l-16 3 l16 3 l-8 2 V26" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>Spring</div>
+    </div>
+    <div class="sec">Templates</div>
+    <div class="grid">
+      <div class="card" data-act="tpl-damped" style="grid-column:1/3"><svg viewBox="0 0 120 30"><path d="M6 26 H114 M6 26 V4" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M10 15 C 16 3, 20 27, 26 15 S 34 6, 40 15 S 50 10, 56 15 S 64 12, 70 15 S 80 14, 86 15 S 96 15, 102 15" stroke="currentColor" stroke-width="1.8" fill="none"/></svg>Damped response (reset)</div>
+      <div class="card" data-act="mock" data-label="Template: optics bench">Optics bench</div>
+      <div class="card" data-act="mock" data-label="Template: RC circuit">RC circuit</div>
+    </div>
+  </aside>
+
+  <section id="stage">
+    <svg id="fig" viewBox="0 0 1220 780" preserveAspectRatio="xMidYMid meet"></svg>
+    <div id="toast"></div>
+    <div id="status"><span>Scientific figure · serif (Latin Modern)</span><span>snap 0.1 cm</span><span>45 px/cm</span><span style="margin-left:auto">prototype · mock data</span></div>
+  </section>
+
+  <aside id="inspector"></aside>
+</main>
+
+<script>
+"use strict";
+const NS = 'http://www.w3.org/2000/svg';
+const svg = document.getElementById('fig');
+function E(name, attrs, parent) {
+  const e = document.createElementNS(NS, name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function T(parent, x, y, str, attrs) {
+  const t = E('text', Object.assign({ x: x, y: y, 'text-anchor': 'middle' }, attrs || {}), parent);
+  t.textContent = str;
+  return t;
+}
+const defs = E('defs', {}, svg);
+const mk = E('marker', { id: 'ah', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, defs);
+E('path', { d: 'M0,0 L10,5 L0,10 z', fill: 'context-stroke' }, mk);
+const overlay = E('g', {}, svg);
+
+/* ---------- expression evaluator (same whitelist idea as the plan) ---------- */
+const FNS = { sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan,
+  exp: Math.exp, ln: Math.log, log: function (x) { return Math.log(x) / Math.LN10; }, sqrt: Math.sqrt,
+  abs: Math.abs, sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh };
+function compileExpr(src) {
+  const s = String(src).toLowerCase(); let i = 0;
+  function ws() { while (i < s.length && /\s/.test(s[i])) i++; }
+  function expr() { let v = term(); for (;;) { ws(); const c = s[i];
+      if (c === '+') { i++; const a = v, r = term(); v = function (x) { return a(x) + r(x); }; }
+      else if (c === '-') { i++; const a = v, r = term(); v = function (x) { return a(x) - r(x); }; }
+      else break; } return v; }
+  function term() { let v = unary(); for (;;) { ws(); const c = s[i];
+      if (c === '*') { i++; const a = v, r = unary(); v = function (x) { return a(x) * r(x); }; }
+      else if (c === '/') { i++; const a = v, r = unary(); v = function (x) { return a(x) / r(x); }; }
+      else break; } return v; }
+  function unary() { ws(); if (s[i] === '-') { i++; const r = unary(); return function (x) { return -r(x); }; }
+    if (s[i] === '+') { i++; return unary(); } return power(); }
+  function power() { const b = primary(); ws(); if (s[i] === '^') { i++; const e = unary();
+      return function (x) { return Math.pow(b(x), e(x)); }; } return b; }
+  function primary() {
+    ws();
+    if (s[i] === '(') { i++; const v = expr(); ws(); if (s[i] === ')') i++; return v; }
+    if (/[0-9.]/.test(s[i] || '')) { let j = i; while (j < s.length && /[0-9.]/.test(s[j])) j++;
+      const n = parseFloat(s.slice(i, j)); i = j; return function () { return n; }; }
+    const m = /^[a-z]+/.exec(s.slice(i));
+    if (m) { const name = m[0]; i += name.length; ws();
+      if (s[i] === '(') { i++; const args = []; ws();
+        if (s[i] !== ')') { args.push(expr()); ws(); while (s[i] === ',') { i++; args.push(expr()); ws(); } }
+        if (s[i] === ')') i++;
+        const f = FNS[name]; if (!f) throw new Error('unknown function: ' + name);
+        if (args.length !== 1) throw new Error(name + ' takes one argument');
+        const a0 = args[0]; return function (x) { return f(a0(x)); }; }
+      if (name === 'x' || name === 't') return function (x) { return x; };
+      if (name === 'pi') return function () { return Math.PI; };
+      if (name === 'e') return function () { return Math.E; };
+      throw new Error('unknown name: ' + name); }
+    throw new Error('unexpected input at ' + i);
+  }
+  const f = expr(); ws();
+  if (i < s.length) throw new Error('unexpected input at ' + i);
+  return f;
+}
+function fmt(v) { const r = Math.round(v * 100) / 100; return String(r); }
+
+/* ============================ PLOT 1 : function plot ============================ */
+const P1 = { x: 80, y: 70, w: 520, h: 360, xmin: 0, xmax: 10, ymin: -1.5, ymax: 1.5 };
+function X1(v) { return P1.x + (v - P1.xmin) / (P1.xmax - P1.xmin) * P1.w; }
+function Y1(v) { return P1.y + (P1.ymax - v) / (P1.ymax - P1.ymin) * P1.h; }
+
+const gPlot = E('g', { class: 'elem', 'data-kind': 'axes', 'data-name': 'Function plot' }, svg);
+for (let v = 0; v <= 10.0001; v += 1) E('line', { x1: X1(v), y1: P1.y, x2: X1(v), y2: P1.y + P1.h, class: 'gridline' }, gPlot);
+for (let v = -1.5; v <= 1.5001; v += 0.5) E('line', { x1: P1.x, y1: Y1(v), x2: P1.x + P1.w, y2: Y1(v), class: 'gridline' }, gPlot);
+E('rect', { x: P1.x, y: P1.y, width: P1.w, height: P1.h, class: 'frame' }, gPlot);
+for (let v = 0; v <= 10.0001; v += 1) {
+  E('line', { x1: X1(v), y1: P1.y + P1.h, x2: X1(v), y2: P1.y + P1.h + 5, class: 'tick' }, gPlot);
+  T(gPlot, X1(v), P1.y + P1.h + 19, String(v), { class: 'ticklbl' });
+}
+for (let v = -1.5; v <= 1.5001; v += 0.5) {
+  E('line', { x1: P1.x, y1: Y1(v), x2: P1.x - 5, y2: Y1(v), class: 'tick' }, gPlot);
+  T(gPlot, P1.x - 9, Y1(v) + 4, fmt(v), { class: 'ticklbl', 'text-anchor': 'end' });
+}
+T(gPlot, P1.x + P1.w / 2, P1.y + P1.h + 46, 'Time t (s)', { class: 'axtitle' });
+const yt = T(gPlot, 0, 0, 'Voltage v(t) (V)', { class: 'axtitle' });
+yt.setAttribute('transform', 'translate(' + (P1.x - 52) + ',' + (P1.y + P1.h / 2) + ') rotate(-90)');
+const curvesLayer = E('g', {}, gPlot);
+const legendLayer = E('g', {}, gPlot);
+
+const COLORS = ['#ea580c', '#8b5cf6', '#0891b2', '#db2777'];
+const DEFAULT_CURVES = [
+  { id: 1, expr: 'exp(-0.25*x)*sin(2*x)', color: '#3b82f6', dash: '' },
+  { id: 2, expr: '0.6*exp(-0.2*x)*cos(1.5*x)', color: '#16a34a', dash: '7 5' },
+];
+let curves = DEFAULT_CURVES.map(function (c) { return Object.assign({}, c); });
+let nextId = 3, nextColor = 0;
+
+function sample(f) { const pts = []; const n = 240;
+  for (let k = 0; k <= n; k++) { const x = P1.xmin + (P1.xmax - P1.xmin) * k / n;
+    let y; try { y = f(x); } catch (e) { y = NaN; } pts.push([x, y]); } return pts; }
+function curvePath(pts) { let d = '', pen = false;
+  for (let k = 0; k < pts.length; k++) { const x = pts[k][0], y = pts[k][1];
+    if (!isFinite(y) || y < P1.ymin - 0.05 || y > P1.ymax + 0.05) { pen = false; continue; }
+    const px = X1(x).toFixed(1), py = Y1(y).toFixed(1);
+    d += (pen ? 'L' : 'M') + px + ' ' + py + ' '; pen = true; }
+  return d; }
+
+function redrawCurves() {
+  while (curvesLayer.firstChild) curvesLayer.removeChild(curvesLayer.firstChild);
+  curves.forEach(function (c) {
+    c.bad = false; c.err = '';
+    let d = '';
+    try { d = curvePath(sample(compileExpr(c.expr))); }
+    catch (e) { c.bad = true; c.err = String(e.message || e); }
+    const g = E('g', { class: 'elem', 'data-kind': 'curve', 'data-id': String(c.id) }, curvesLayer);
+    E('path', { d: d, stroke: 'transparent', 'stroke-width': 14, fill: 'none', 'pointer-events': 'stroke' }, g);
+    E('path', { d: d, class: 'curve', stroke: c.color, 'stroke-dasharray': c.dash || 'none' }, g);
+  });
+  drawLegend();
+  if (sel && sel.kind === 'curve') {
+    const ng = curvesLayer.querySelector('.elem[data-id="' + sel.id + '"]');
+    if (ng) { sel.el = ng; drawSelBox(); } else clearSelection();
+  }
+}
+function drawLegend() {
+  while (legendLayer.firstChild) legendLayer.removeChild(legendLayer.firstChild);
+  const rows = curves.length; if (!rows) return;
+  const w = 236, h = rows * 22 + 14;
+  const lx = P1.x + P1.w - w - 10, ly = P1.y + 10;
+  E('rect', { x: lx, y: ly, width: w, height: h, rx: 6, fill: 'var(--canvas)', 'fill-opacity': 0.88, stroke: 'var(--border)' }, legendLayer);
+  curves.forEach(function (c, k) {
+    const y = ly + 20 + k * 22;
+    E('line', { x1: lx + 10, y1: y - 4, x2: lx + 40, y2: y - 4, stroke: c.color, 'stroke-width': 2.4, 'stroke-dasharray': c.dash || 'none' }, legendLayer);
+    let s = 'y = ' + c.expr; if (s.length > 30) s = s.slice(0, 29) + '…';
+    T(legendLayer, lx + 48, y, s, { class: 'mth', 'text-anchor': 'start', 'font-size': 11.5 }).setAttribute('fill', c.bad ? '#e05252' : 'var(--ink)');
+  });
+}
+
+/* ============================ PLOT 2 : scatter + error bars ============================ */
+const P2 = { x: 700, y: 70, w: 420, h: 300, xmin: 0, xmax: 10, ymin: 0, ymax: 10 };
+function X2(v) { return P2.x + (v - P2.xmin) / (P2.xmax - P2.xmin) * P2.w; }
+function Y2(v) { return P2.y + (P2.ymax - v) / (P2.ymax - P2.ymin) * P2.h; }
+const gSc = E('g', { class: 'elem', 'data-kind': 'scatter', 'data-name': 'Scatter + fit' }, svg);
+for (let v = 0; v <= 10.0001; v += 2) E('line', { x1: X2(v), y1: P2.y, x2: X2(v), y2: P2.y + P2.h, class: 'gridline' }, gSc);
+for (let v = 0; v <= 10.0001; v += 2) E('line', { x1: P2.x, y1: Y2(v), x2: P2.x + P2.w, y2: Y2(v), class: 'gridline' }, gSc);
+E('rect', { x: P2.x, y: P2.y, width: P2.w, height: P2.h, class: 'frame' }, gSc);
+for (let v = 0; v <= 10.0001; v += 2) {
+  E('line', { x1: X2(v), y1: P2.y + P2.h, x2: X2(v), y2: P2.y + P2.h + 5, class: 'tick' }, gSc);
+  T(gSc, X2(v), P2.y + P2.h + 19, String(v), { class: 'ticklbl' });
+  E('line', { x1: P2.x, y1: Y2(v), x2: P2.x - 5, y2: Y2(v), class: 'tick' }, gSc);
+  T(gSc, P2.x - 9, Y2(v) + 4, String(v), { class: 'ticklbl', 'text-anchor': 'end' });
+}
+T(gSc, P2.x + P2.w / 2, P2.y + P2.h + 44, 'x (a.u.)', { class: 'axtitle' });
+const yt2 = T(gSc, 0, 0, 'y (a.u.)', { class: 'axtitle' });
+yt2.setAttribute('transform', 'translate(' + (P2.x - 44) + ',' + (P2.y + P2.h / 2) + ') rotate(-90)');
+E('line', { x1: X2(0.3), y1: Y2(0.82 * 0.3 + 1.15), x2: X2(9.8), y2: Y2(0.82 * 9.8 + 1.15), stroke: '#ea580c', 'stroke-width': 2, 'stroke-dasharray': '7 5' }, gSc);
+const DATA = [[0.8, 1.8, 0.5], [1.7, 2.9, 0.6], [2.6, 3.6, 0.7], [3.5, 4.4, 0.6], [4.4, 5.5, 0.7], [5.3, 5.9, 0.8], [6.2, 7.0, 0.7], [7.1, 7.5, 0.8], [8.0, 8.2, 0.9], [8.9, 8.9, 0.9]];
+DATA.forEach(function (p) {
+  const px = X2(p[0]), y0 = Y2(p[1] - p[2]), y1 = Y2(p[1] + p[2]);
+  E('line', { x1: px, y1: y0, x2: px, y2: y1, stroke: '#3b82f6', 'stroke-width': 1.4 }, gSc);
+  E('line', { x1: px - 4, y1: y0, x2: px + 4, y2: y0, stroke: '#3b82f6', 'stroke-width': 1.4 }, gSc);
+  E('line', { x1: px - 4, y1: y1, x2: px + 4, y2: y1, stroke: '#3b82f6', 'stroke-width': 1.4 }, gSc);
+  E('circle', { cx: px, cy: Y2(p[1]), r: 4, fill: '#3b82f6' }, gSc);
+});
+T(gSc, P2.x + 12, P2.y + 24, 'y = 0.82x + 1.15', { class: 'mth', 'text-anchor': 'start', 'font-size': 13 });
+T(gSc, P2.x + 12, P2.y + 42, 'R² = 0.98 · n = 10', { class: 'mth muted', 'text-anchor': 'start', 'font-size': 11.5 });
+
+/* ============================ OPTICS BENCH ============================ */
+const gOpt = E('g', { class: 'elem', 'data-kind': 'optics', 'data-name': 'Optics bench' }, svg);
+E('line', { x1: 100, y1: 610, x2: 590, y2: 610, class: 'optaxis' }, gOpt);
+E('path', { d: 'M 340 520 C 368 560, 368 660, 340 700 C 312 660, 312 560, 340 520 Z', class: 'lens' }, gOpt);
+E('line', { x1: 150, y1: 610, x2: 150, y2: 560, class: 'comp', 'marker-end': 'url(#ah)' }, gOpt);
+E('line', { x1: 511, y1: 610, x2: 511, y2: 655, class: 'comp', 'marker-end': 'url(#ah)' }, gOpt);
+E('polyline', { points: '150,560 340,560 560,682', class: 'ray', 'marker-end': 'url(#ah)' }, gOpt);
+E('polyline', { points: '150,560 340,610 560,668', class: 'ray', 'marker-end': 'url(#ah)' }, gOpt);
+E('polyline', { points: '150,560 340,655 560,655', class: 'ray', 'marker-end': 'url(#ah)' }, gOpt);
+E('circle', { cx: 250, cy: 610, r: 3.5, class: 'dot' }, gOpt);
+E('circle', { cx: 430, cy: 610, r: 3.5, class: 'dot' }, gOpt);
+T(gOpt, 250, 634, 'F', { class: 'lbl' });
+T(gOpt, 430, 634, 'F′', { class: 'lbl' });
+T(gOpt, 150, 545, 'object', { class: 'lbl', 'font-size': 11.5 }).setAttribute('fill', 'var(--muted)');
+T(gOpt, 511, 675, 'image', { class: 'lbl', 'font-size': 11.5 }).setAttribute('fill', 'var(--muted)');
+E('line', { x1: 340, y1: 728, x2: 430, y2: 728, class: 'dim', 'marker-start': 'url(#ah)', 'marker-end': 'url(#ah)' }, gOpt);
+E('line', { x1: 340, y1: 720, x2: 340, y2: 736, class: 'dim' }, gOpt);
+E('line', { x1: 430, y1: 720, x2: 430, y2: 736, class: 'dim' }, gOpt);
+T(gOpt, 385, 752, 'f', { class: 'mth' });
+E('line', { x1: 430, y1: 728, x2: 511, y2: 728, class: 'dim', 'marker-start': 'url(#ah)', 'marker-end': 'url(#ah)' }, gOpt);
+E('line', { x1: 511, y1: 720, x2: 511, y2: 736, class: 'dim' }, gOpt);
+T(gOpt, 470, 752, 'd\u1d62', { class: 'mth' });
+T(gOpt, 110, 512, 'thin lens: 1/f = 1/d\u2092 + 1/d\u1d62', { class: 'mth', 'text-anchor': 'start' });
+
+/* ============================ RC CIRCUIT ============================ */
+const gCkt = E('g', { class: 'elem', 'data-kind': 'circuit', 'data-name': 'RC low-pass' }, svg);
+E('path', { d: 'M 720 530 H 780 L 790 518 L 800 542 L 810 518 L 820 542 L 830 518 L 840 542 L 850 518 L 860 530 H 940 V 612', class: 'wire' }, gCkt);
+E('line', { x1: 922, y1: 612, x2: 958, y2: 612, class: 'comp', 'stroke-width': 2.6 }, gCkt);
+E('line', { x1: 922, y1: 638, x2: 958, y2: 638, class: 'comp', 'stroke-width': 2.6 }, gCkt);
+E('path', { d: 'M 940 638 V 720 H 830 V 744', class: 'wire' }, gCkt);
+E('path', { d: 'M 720 530 V 615', class: 'wire' }, gCkt);
+E('line', { x1: 700, y1: 615, x2: 740, y2: 615, class: 'comp' }, gCkt);
+E('line', { x1: 709, y1: 637, x2: 731, y2: 637, class: 'comp', 'stroke-width': 3.4 }, gCkt);
+E('path', { d: 'M 720 637 V 720 H 830', class: 'wire' }, gCkt);
+E('line', { x1: 810, y1: 744, x2: 850, y2: 744, class: 'comp' }, gCkt);
+E('line', { x1: 816, y1: 752, x2: 844, y2: 752, class: 'comp' }, gCkt);
+E('line', { x1: 822, y1: 760, x2: 838, y2: 760, class: 'comp' }, gCkt);
+E('circle', { cx: 720, cy: 530, r: 3, class: 'dot' }, gCkt);
+E('circle', { cx: 940, cy: 530, r: 3, class: 'dot' }, gCkt);
+E('circle', { cx: 830, cy: 720, r: 3, class: 'dot' }, gCkt);
+T(gCkt, 830, 478, 'RC low-pass filter', { class: 'lbl', 'font-size': 12.5 }).setAttribute('fill', 'var(--muted)');
+T(gCkt, 822, 505, 'R', { class: 'mth' });
+T(gCkt, 976, 630, 'C', { class: 'mth', 'text-anchor': 'start' });
+T(gCkt, 690, 631, 'V\u2080', { class: 'mth', 'text-anchor': 'end' });
+T(gCkt, 866, 757, 'GND', { class: 'lbl', 'font-size': 11, 'text-anchor': 'start' }).setAttribute('fill', 'var(--muted)');
+
+/* ============================ FEEDBACK BLOCK DIAGRAM ============================ */
+const gBlk = E('g', { class: 'elem', 'data-kind': 'block', 'data-name': 'Feedback loop' }, svg);
+E('line', { x1: 975, y1: 555, x2: 1010, y2: 555, class: 'comp', 'marker-end': 'url(#ah)' }, gBlk);
+E('circle', { cx: 1028, cy: 555, r: 16, class: 'blk' }, gBlk);
+E('path', { d: 'M 1020 547 L 1036 563 M 1036 547 L 1020 563', class: 'comp', 'stroke-width': 1.6 }, gBlk);
+E('line', { x1: 1044, y1: 555, x2: 1070, y2: 555, class: 'comp', 'marker-end': 'url(#ah)' }, gBlk);
+E('path', { d: 'M 1072 526 L 1072 584 L 1136 555 Z', class: 'blk' }, gBlk);
+E('line', { x1: 1136, y1: 555, x2: 1178, y2: 555, class: 'comp', 'marker-end': 'url(#ah)' }, gBlk);
+E('polyline', { points: '1158,555 1158,650 1028,650 1028,573', class: 'comp', 'marker-end': 'url(#ah)', fill: 'none' }, gBlk);
+E('rect', { x: 1058, y: 635, width: 56, height: 30, class: 'blk' }, gBlk);
+T(gBlk, 1086, 655, 'H(s)', { class: 'mth', 'font-size': 12 });
+T(gBlk, 968, 548, 'R(s)', { class: 'mth', 'text-anchor': 'end' });
+T(gBlk, 1184, 548, 'C(s)', { class: 'mth', 'text-anchor': 'start' });
+T(gBlk, 1090, 563, 'K', { class: 'mth' });
+T(gBlk, 985, 705, 'T(s) = K / (1 + K H(s))', { class: 'mth', 'text-anchor': 'start' });
+
+/* ============================ SELECTION + INSPECTOR ============================ */
+let sel = null;
+function drawSelBox() {
+  while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
+  if (!sel || !sel.el) return;
+  const b = sel.el.getBBox();
+  E('rect', { x: b.x - 6, y: b.y - 6, width: b.width + 12, height: b.height + 12, class: 'selbox' }, overlay);
+}
+function clearSelection() { sel = null; drawSelBox(); showInspector(null); }
+function selectEl(g) {
+  sel = { kind: g.dataset.kind, id: g.dataset.id || '', el: g };
+  drawSelBox(); showInspector(g);
+}
+svg.addEventListener('click', function (ev) {
+  const g = ev.target && ev.target.closest ? ev.target.closest('.elem') : null;
+  if (g) selectEl(g); else clearSelection();
+});
+function row(k, v) { return '<div class="row"><span>' + k + '</span><b>' + v + '</b></div>'; }
+function showInspector(g) {
+  const insp = document.getElementById('inspector');
+  if (!g) {
+    insp.innerHTML = '<div class="insp-title">Figure</div>' + row('Kind', 'Scientific') + row('Typography', 'Serif · Latin Modern')
+      + row('Snap', '0.1 cm') + row('Render bg', 'White') +
+      '<p class="hint">Click an element to inspect it. Select a curve and edit its expression — the canvas re-samples live with the same safe evaluator the plan proposes for the real tab.</p>';
+    return;
+  }
+  const kind = g.dataset.kind;
+  if (kind === 'curve') {
+    const c = curves.find(function (x) { return String(x.id) === sel.id; });
+    if (!c) { clearSelection(); return; }
+    insp.innerHTML = '<div class="insp-title">Plot · curve ' + c.id + '</div>' +
+      '<label class="f" for="expr">Expression  y = f(x)</label>' +
+      '<input class="t" id="expr" spellcheck="false" value="' + c.expr.replace(/"/g, '&quot;') + '">' +
+      '<div class="err" id="exprErr">' + (c.bad ? c.err : '') + '</div>' +
+      row('Domain', '0 … 10') + row('Samples', '240') + row('Color', c.color) + row('Dash', c.dash || 'solid') +
+      '<button class="act" id="delCurve">Delete curve</button>' +
+      '<p class="hint">Try: <b>sin(x)</b>, <b>x^2/10</b>, <b>exp(-0.3*x)</b>, <b>0.8*tanh(x-5)</b>, <b>sqrt(x)</b>.</p>';
+    const inp = insp.querySelector('#expr'), err = insp.querySelector('#exprErr');
+    inp.classList.toggle('bad', !!c.bad);
+    inp.addEventListener('input', function () {
+      c.expr = inp.value;
+      redrawCurves();
+      const cc = curves.find(function (x) { return String(x.id) === sel.id; });
+      if (cc) { inp.classList.toggle('bad', cc.bad); err.textContent = cc.bad ? cc.err : ''; }
+    });
+    insp.querySelector('#delCurve').addEventListener('click', function () {
+      curves = curves.filter(function (x) { return String(x.id) !== sel.id; });
+      clearSelection(); redrawCurves();
+    });
+    return;
+  }
+  if (kind === 'axes') {
+    insp.innerHTML = '<div class="insp-title">Axes · function plot</div>' +
+      row('x range', '0 … 10') + row('y range', '−1.5 … 1.5') + row('Ticks', '1 / 0.5') +
+      row('Grid', 'on') + row('Frame', 'box') + row('x label', 'Time t (s)') + row('y label', 'Voltage v(t) (V)') +
+      '<p class="hint">In the real tab these are editable numeric fields (ranges, tick spacing, labels, arrows/box, log scale).</p>';
+    return;
+  }
+  if (kind === 'scatter') {
+    insp.innerHTML = '<div class="insp-title">Scatter + error bars</div>' + row('Points', '10') + row('Error bars', 'y (both dir.)') +
+      row('Markers', '● r = 4') + row('Fit', 'y = 0.82x + 1.15') + row('R²', '0.98') +
+      '<p class="hint">Data is pasted as x y [yerr] lines; export draws markers with the plotmarks library and manual error-bar caps.</p>';
+    return;
+  }
+  if (kind === 'optics') {
+    insp.innerHTML = '<div class="insp-title">Optics bench (group)</div>' + row('Symbols', 'lens · rays · F, F′ dots') +
+      row('Measure', 'dimension lines f, dᵢ') + row('Label', 'thin-lens equation') +
+      '<p class="hint">Lens, mirror, prism, laser… are proposed as palette pics (Phase 3).</p>';
+    return;
+  }
+  if (kind === 'circuit') {
+    insp.innerHTML = '<div class="insp-title">RC low-pass (group)</div>' + row('Symbols', 'resistor · capacitor · source · ground') +
+      '<p class="hint">Circuit components (R, C, L, diode, op-amp, sources…) are proposed as palette pics with terminal snapping (Phase 3).</p>';
+    return;
+  }
+  if (kind === 'block') {
+    insp.innerHTML = '<div class="insp-title">Feedback loop (group)</div>' + row('Symbols', 'Σ junction · gain K · block H(s)') +
+      row('Label', 'T(s) = K / (1 + K H(s))') + '<p class="hint">Control-block symbols (gain, Σ, pickoff, integrator) are Phase 3.</p>';
+    return;
+  }
+}
+
+/* ============================ PALETTE + THEME + TOAST ============================ */
+const toastEl = document.getElementById('toast'); let toastTimer = null;
+function toast(msg) { toastEl.textContent = msg; toastEl.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 1800); }
+function addCurve() {
+  const defsExpr = ['0.4*sin(x+1)', '0.5*cos(0.8*x)', 'exp(-0.15*x)', '0.3*x-1'];
+  const c = { id: nextId++, expr: defsExpr[nextColor % defsExpr.length], color: COLORS[nextColor % COLORS.length], dash: nextColor % 2 ? '5 4' : '' };
+  nextColor++;
+  curves.push(c);
+  redrawCurves();
+  const g = curvesLayer.querySelector('.elem[data-id="' + c.id + '"]');
+  if (g) selectEl(g);
+  const inp = document.getElementById('expr'); if (inp) { inp.focus(); inp.select(); }
+}
+document.querySelectorAll('.card').forEach(function (card) {
+  card.addEventListener('click', function () {
+    const act = card.dataset.act;
+    if (act === 'addcurve') addCurve();
+    else if (act === 'tpl-damped') { curves = DEFAULT_CURVES.map(function (c) { return Object.assign({}, c); }); clearSelection(); redrawCurves(); toast('Template: damped response'); }
+    else toast(card.dataset.label + ' — palette action (mock)');
+  });
+});
+document.getElementById('tabplus').addEventListener('click', function () { toast('New figure — kind menu + templates (mock)'); });
+const thDark = document.getElementById('thDark'), thPaper = document.getElementById('thPaper');
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  thDark.classList.toggle('on', t === 'dark'); thPaper.classList.toggle('on', t === 'paper');
+}
+thDark.addEventListener('click', function () { setTheme('dark'); });
+thPaper.addEventListener('click', function () { setTheme('paper'); });
+
+redrawCurves();
+clearSelection();
+</script>
+</body>
+</html>
