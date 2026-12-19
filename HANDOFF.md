@@ -377,3 +377,15 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     shift to extents-based: (-6.45,-12.85)..(14.55,16.85) / (-11.95,-7)..(20.05,11)) + new
     bigOut/wOnly assertions; full sweep green, tsc clean; tectonic: page 64×49mm, rect
     stroked dashed without fill. Released v0.9.7.
+
+26. [x] **v0.9.8 — reopen keeps render settings + deep-hunt whitelist audit (B46–B49)**
+    (user report 2026-12-18: transparent→white round trip after reopen said "no change").
+    Root cause: makeFigure rebuilt the model from nodes/edges + label only — dropped
+    renderBg/renderRegion/region*/background on reopen (the reopened canvas thought white
+    was already set → switching to white was a no-op; later applies would erase render
+    settings). Fixed makeFigure to copy them; same audit found mapNode/edge whitelist
+    dropping z (z-order lost on reopen) and imgSrc/imgAspect/imgInk; undo snapshot lacked
+    `background`. New tests/canvasReopenState.test.ts (reopen values, settings dialog
+    values, dirty flag, generateTikz fill[white], editsFromState edit, DOM z order, undo
+    background). Full sweep green, tsc clean. Released v0.9.8 (pushed; did not wait for CI
+    per user).

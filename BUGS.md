@@ -321,3 +321,22 @@ note, with the rest of the interior showing the note background.
 |----|-----|------|---------|--------|
 | B44 | H | content bounds × enlarged shapes | Background fill / 'content' region used centres ± 1.2·scale → an enlarged no-fill shape poked out of the white background (white square in the middle of the shape). | FIXED — `nodeHalfExtentsCm(node)` (export mirror of the canvas nodeExtents: shape dims, registry icon extents, image carriers, stroke pts, text estimate, rotation folded into the AABB) drives the content bounds with a 1.2 cm margin; canvas `fitToContent` uses nodeExtents too. Verified with tectonic: 4×2.5 cm no-fill blue dashed rect → page 64×49 mm = shape + margin, rect stroked with `[2.98 2.98] d` and no fill op |
 | B45 | M | shapeDimsCm defaults | `shapeDimsCm`'s default branch divided by 4.5 instead of 45 (px→cm) → default dims 10× too big. Latent because it only runs when a dimension is set: setting ONLY Width made Height default to 10× the base (e.g. 8 cm instead of 0.8). | FIXED — `/45`; regression pins `widthCm:4` alone → `minimum width=4cm, minimum height=0.8cm` |
+
+## Cycle 18 — 2026-12-18 (deep hunt: reopen whitelist audit + render-bg round trip)
+
+User report: after applying a transparent render background and later switching back to the
+white default, the canvas reported "no change" and didn't render. Root cause found by
+auditing every model field against the view's reopen whitelists (makeFigure rebuilds the
+model from nodes/edges only; mapNode + the edge mapper whitelist node/edge fields).
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B46 | H | reopen × render output | makeFigure rebuilt the model from nodes/edges + label only — `renderBg`, `renderRegion`, `regionX/Y/W/H` and `background` were dropped on reopen. A note applied with a transparent background reopened as white-default: switching to white compared equal → "no change"; any other edit + Apply would have silently erased the saved render settings. | FIXED — makeFigure copies all model-level fields (background, renderBg, renderRegion, regionX/Y/W/H); regression: tests/canvasReopenState.test.ts boots from a transparent+custom-region model, asserts the settings dialog shows the reopened values, the switch to white marks the figure dirty, generateTikz goes back to `\fill[white]`, and editsFromState produces a real edit |
+| B47 | H | reopen × z-order | mapNode and the edge whitelist dropped `z` — z-order (nodes AND edges) was lost on reopen, and the next Apply rewrote the note without it. | FIXED — both copy `z`; the reopen test asserts the DOM paint order follows the reopened z (im z0 → r1 z1 → edge z2) |
+| B48 | M | reopen × imgSrc | mapNode dropped `imgSrc` (the inline artwork copy of an icon from a removed library) plus `imgAspect`/`imgInk` → such icons reopened as missing boxes; images re-measured asynchronously. | FIXED — mapNode copies imgSrc/imgAspect/imgInk (healImageAspects still backfills older docs) |
+| B49 | L | undo × canvas background | The snapshot's model-key list lacked `background`: the bg-colour change handler records an undo step, but Ctrl+Z did nothing. | FIXED — `background` added to RENDER_MODEL_KEYS; the reopen test undoes a bg-colour change |
+
+Cycle-18 probes that came back clean: copy/paste deep-copies whole nodes (no field loss);
+snapshot/undo JSON-copies nodes+edges including z; parseCanvasModel returns the comment
+model verbatim; zOrder writes dense z on both arrays; recordStep precedes mutation in every
+render-settings handler.

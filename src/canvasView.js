@@ -108,6 +108,15 @@
 		// Content hash of the placed artwork (v0.3.11): lets the resolver find the
 		// item again after a library re-import assigned it a fresh id elsewhere.
 		if (n.imageHash) m.imageHash = n.imageHash;
+		// v0.9.8: reopen must not lose paint order or the inline artwork copy —
+		// the old whitelist dropped node z (z-order) and imgSrc (the self-contained
+		// copy of a removed library's icon). imgAspect/imgInk ride along so the
+		// reopened canvas doesn't re-measure asynchronously (healImageAspects
+		// still backfills them for older documents).
+		if (typeof n.z === 'number') m.z = n.z;
+		if (typeof n.imgSrc === 'string' && n.imgSrc) m.imgSrc = n.imgSrc;
+		if (typeof n.imgAspect === 'number') m.imgAspect = n.imgAspect;
+		if (n.imgInk && typeof n.imgInk === 'object') m.imgInk = { l: n.imgInk.l, t: n.imgInk.t, r: n.imgInk.r, b: n.imgInk.b };
 		// v0.9.6: legacy scaled shapes migrate to cm dimensions on load (scale
 		// would otherwise multiply the stroke width — see shapeDimsCm). NODE_DEFS
 		// is not populated yet when the first figures load, so look the base
@@ -180,6 +189,9 @@
 					if (typeof e.opacity === 'number') out.opacity = e.opacity;
 					if (e.lineCap === 'butt' || e.lineCap === 'round') out.lineCap = e.lineCap;
 					if (e.lineJoin === 'miter' || e.lineJoin === 'round') out.lineJoin = e.lineJoin;
+					// v0.9.8: edge z-order survives a reopen too (zOrder writes dense z on
+					// edges as well; the whitelist used to drop it).
+					if (typeof e.z === 'number') out.z = e.z;
 					return out;
 				}),
 			},
@@ -190,6 +202,21 @@
 		// A renamed figure stores its label inside the model comment so it survives
 		// Apply → note → reopen (the dialog prefers model.label over "Fig N").
 		if (m && typeof m.label === 'string' && m.label) fig.model.label = m.label;
+		// v0.9.8: the render-output + canvas background fields must survive a
+		// reopen like the label. The model above is rebuilt from nodes/edges only,
+		// which silently dropped these: a transparent render background was
+		// forgotten on reopen — switching back to white then compared equal and
+		// reported "no change" — and any later Apply would have erased the saved
+		// render settings.
+		if (m) {
+			if (typeof m.background === 'string' && m.background) fig.model.background = m.background;
+			if (typeof m.renderBg === 'string' && m.renderBg) fig.model.renderBg = m.renderBg;
+			if (typeof m.renderRegion === 'string' && m.renderRegion) fig.model.renderRegion = m.renderRegion;
+			if (typeof m.regionX === 'number') fig.model.regionX = m.regionX;
+			if (typeof m.regionY === 'number') fig.model.regionY = m.regionY;
+			if (typeof m.regionW === 'number') fig.model.regionW = m.regionW;
+			if (typeof m.regionH === 'number') fig.model.regionH = m.regionH;
+		}
 		return fig;
 	}
 
@@ -269,7 +296,10 @@
 		}
 		return JSON.parse(JSON.stringify(s));
 	}
-	var RENDER_MODEL_KEYS = ['renderBg', 'renderRegion', 'regionX', 'regionY', 'regionW', 'regionH'];
+	// v0.9.8: `background` (the canvas background colour) joins the list — its
+	// change handler records an undo step, but the snapshot didn't carry it, so
+	// Ctrl+Z after picking a background colour did nothing.
+	var RENDER_MODEL_KEYS = ['background', 'renderBg', 'renderRegion', 'regionX', 'regionY', 'regionW', 'regionH'];
 
 	// Record one undo step. `preSnap` is the state captured before the
 	// mutation; when omitted the current (not-yet-mutated) state is used.
