@@ -11,6 +11,18 @@ export type CanvasNodeType =
 	| 'router' | 'switch' | 'firewall' | 'server' | 'host' | 'cloud' | 'box'
 	| 'database' | 'laptop' | 'mobile' | 'printer' | 'ap' | 'internet'
 	| 'modem' | 'vpn' | 'monitor'
+	// Electrical & electronic symbols (library: Electrical & Electronic)
+	| 'resistor' | 'reszig' | 'capacitor' | 'ecap' | 'inductor' | 'transformer'
+	| 'diode' | 'led' | 'battery' | 'ground' | 'acsource' | 'vsource'
+	| 'isource' | 'spst' | 'npn' | 'nmos' | 'opamp' | 'andgate' | 'orgate'
+	| 'notgate' | 'nandgate' | 'xorgate' | 'chip' | 'motor'
+	// Physics (library: Physics)
+	| 'axes' | 'mass' | 'pulley' | 'spring' | 'pendulum' | 'incline'
+	| 'projectile' | 'wave' | 'lensconvex' | 'lensconcave' | 'prism'
+	| 'mirror' | 'atom' | 'orbit'
+	// Electromagnetics & antennas (library: EM & Antenna)
+	| 'dipole' | 'monopole' | 'loop' | 'patch' | 'horn' | 'dish' | 'yagi'
+	| 'array' | 'lensant' | 'waveguide' | 'coax' | 'emwave' | 'pattern'
 	| 'rect' | 'circle' | 'diamond' | 'arrow' | 'bentarrow' | 'text'
 	| 'line' | 'curve' | 'ink' | 'image';
 
@@ -547,6 +559,335 @@ const STYLE_HEADER = String.raw`\begin{tikzpicture}[
     \draw (0mm,-4mm) arc (270:450:1.6mm and 4mm);
     \draw (-4mm,0mm) arc (180:360:4mm and 1.3mm);
   },
+  resistor/.pic={
+  \draw[thick, fill=white] (-2.5mm,-1mm) rectangle (2.5mm,1mm);
+  \draw[thick] (-5.5mm,0mm) -- (-2.5mm,0mm);
+  \draw[thick] (2.5mm,0mm) -- (5.5mm,0mm);
+  },
+  reszig/.pic={
+  \draw[thick] (-5.5mm,0mm) -- (-3.5mm,0mm) -- (-2.92mm,1.2mm) -- (-1.75mm,-1.2mm) -- (-0.58mm,1.2mm) -- (0.58mm,-1.2mm) -- (1.75mm,1.2mm) -- (2.92mm,-1.2mm) -- (3.5mm,0mm) -- (5.5mm,0mm);
+  },
+  capacitor/.pic={
+  \draw[thick] (-5.5mm,0mm) -- (-0.7mm,0mm);
+  \draw[thick] (-0.7mm,-2.2mm) -- (-0.7mm,2.2mm);
+  \draw[thick] (0.7mm,-2.2mm) -- (0.7mm,2.2mm);
+  \draw[thick] (0.7mm,0mm) -- (5.5mm,0mm);
+  },
+  ecap/.pic={
+  \draw[thick] (-5.5mm,0mm) -- (-0.7mm,0mm);
+  \draw[thick] (-0.7mm,-2.2mm) -- (-0.7mm,2.2mm);
+  \draw[thick] (1.1mm,-2.2mm) .. controls (2mm,0mm) and (2mm,0mm) .. (1.1mm,2.2mm);
+  \draw[thick] (1.78mm,0mm) -- (5.5mm,0mm);
+  \draw[thick] (-2.7mm,1.5mm) -- (-1.7mm,1.5mm);
+  \draw[thick] (-2.2mm,1mm) -- (-2.2mm,2mm);
+  },
+  inductor/.pic={
+  \draw[thick] (-5.5mm,-0.44mm) -- (-3.5mm,-0.44mm) arc (180:0:0.875mm) arc (180:0:0.875mm) arc (180:0:0.875mm) arc (180:0:0.875mm) -- (5.5mm,-0.44mm);
+  },
+  transformer/.pic={
+  \draw[thick] (-1mm,-2.4mm) arc (-90:90:0.8mm) arc (-90:90:0.8mm) arc (-90:90:0.8mm);
+  \draw[thick] (1mm,-2.4mm) arc (-90:-270:0.8mm) arc (-90:-270:0.8mm) arc (-90:-270:0.8mm);
+  \draw[thick] (-0.3mm,-2.4mm) -- (-0.3mm,2.4mm);
+  \draw[thick] (0.3mm,-2.4mm) -- (0.3mm,2.4mm);
+  },
+  diode/.pic={
+  \fill (-1.5mm,1.5mm) -- (1.5mm,0mm) -- (-1.5mm,-1.5mm) -- cycle;
+  \draw[thick] (1.5mm,-1.5mm) -- (1.5mm,1.5mm);
+  \draw[thick] (-5.5mm,0mm) -- (-1.5mm,0mm);
+  \draw[thick] (1.5mm,0mm) -- (5.5mm,0mm);
+  },
+  led/.pic={
+  \fill (-1.5mm,0.9mm) -- (1.5mm,-0.6mm) -- (-1.5mm,-2.1mm) -- cycle;
+  \draw[thick] (1.5mm,-2.1mm) -- (1.5mm,0.9mm);
+  \draw[thick] (-5.5mm,-0.6mm) -- (-1.5mm,-0.6mm);
+  \draw[thick] (1.5mm,-0.6mm) -- (5.5mm,-0.6mm);
+  \draw[thick, ->] (0.2mm,1.1mm) -- (1.2mm,2.1mm);
+  \draw[thick, ->] (1mm,0.8mm) -- (2mm,1.8mm);
+  },
+  battery/.pic={
+  \draw[thick] (-5.5mm,0mm) -- (-1.2mm,0mm);
+  \draw[thick] (-1.2mm,-2.2mm) -- (-1.2mm,2.2mm);
+  \draw[thick] (-0.4mm,-1.1mm) -- (-0.4mm,1.1mm);
+  \draw[thick] (0.4mm,-2.2mm) -- (0.4mm,2.2mm);
+  \draw[thick] (1.2mm,-1.1mm) -- (1.2mm,1.1mm);
+  \draw[thick] (1.2mm,0mm) -- (5.5mm,0mm);
+  },
+  ground/.pic={
+  \draw[thick] (0mm,1.6mm) -- (0mm,0mm);
+  \draw[thick] (-1.7mm,0mm) -- (1.7mm,0mm);
+  \draw[thick] (-1.05mm,-0.8mm) -- (1.05mm,-0.8mm);
+  \draw[thick] (-0.5mm,-1.6mm) -- (0.5mm,-1.6mm);
+  },
+  acsource/.pic={
+  \draw[thick, fill=white] (0mm,0mm) circle (2.6mm);
+  \draw[thick] (-1.4mm,0mm) sin (-0.7mm,0.9mm) cos (0mm,0mm) sin (0.7mm,-0.9mm) cos (1.4mm,0mm);
+  \draw[thick] (-5.5mm,0mm) -- (-2.6mm,0mm);
+  \draw[thick] (2.6mm,0mm) -- (5.5mm,0mm);
+  },
+  vsource/.pic={
+  \draw[thick, fill=white] (0mm,0mm) circle (2.6mm);
+  \draw[thick] (-0.8mm,1.1mm) -- (0.8mm,1.1mm);
+  \draw[thick] (0mm,0.3mm) -- (0mm,1.9mm);
+  \draw[thick] (-0.8mm,-1.1mm) -- (0.8mm,-1.1mm);
+  \draw[thick] (-5.5mm,0mm) -- (-2.6mm,0mm);
+  \draw[thick] (2.6mm,0mm) -- (5.5mm,0mm);
+  },
+  isource/.pic={
+  \draw[thick, fill=white] (0mm,0mm) circle (2.6mm);
+  \draw[thick, ->] (0mm,-1.4mm) -- (0mm,1.4mm);
+  \draw[thick] (-5.5mm,0mm) -- (-2.6mm,0mm);
+  \draw[thick] (2.6mm,0mm) -- (5.5mm,0mm);
+  },
+  spst/.pic={
+  \draw[thick] (-5.5mm,-0.7mm) -- (-2.2mm,-0.7mm);
+  \draw[thick] (-2.2mm,-0.7mm) -- (1.8mm,1.1mm);
+  \draw[thick] (2.2mm,-0.7mm) -- (5.5mm,-0.7mm);
+  \fill (-2.2mm,-0.7mm) circle (0.35mm);
+  \fill (2.2mm,-0.7mm) circle (0.35mm);
+  },
+  npn/.pic={
+  \draw[thick] (0.7mm,-1.8mm) -- (0.7mm,1.8mm);
+  \draw[thick] (-3.1mm,0mm) -- (0.7mm,0mm);
+  \draw[thick] (0.7mm,0.9mm) -- (3.1mm,2.4mm) -- (3.1mm,3.2mm);
+  \draw[thick, ->] (0.7mm,-0.9mm) -- (3.1mm,-2.4mm);
+  \draw[thick] (3.1mm,-2.4mm) -- (3.1mm,-3.2mm);
+  },
+  nmos/.pic={
+  \draw[thick] (-2.8mm,0mm) -- (-0.5mm,0mm);
+  \draw[thick] (-0.5mm,-1.6mm) -- (-0.5mm,1.6mm);
+  \draw[thick] (0.1mm,0.9mm) -- (0.1mm,1.8mm);
+  \draw[thick] (0.1mm,-0.45mm) -- (0.1mm,0.45mm);
+  \draw[thick] (0.1mm,-1.8mm) -- (0.1mm,-0.9mm);
+  \draw[thick] (0.1mm,1.35mm) -- (2.8mm,1.35mm) -- (2.8mm,3.2mm);
+  \draw[thick] (0.1mm,-1.35mm) -- (2.8mm,-1.35mm) -- (2.8mm,-3.2mm);
+  \draw[thick] (2.8mm,0mm) -- (2.8mm,-1.35mm);
+  \draw[thick, ->] (2.8mm,0mm) -- (0.1mm,0mm);
+  },
+  opamp/.pic={
+  \draw[thick, fill=white] (-2.4mm,3.2mm) -- (-2.4mm,-3.2mm) -- (3.2mm,0mm) -- cycle;
+  \draw[thick] (-5.5mm,1.6mm) -- (-2.4mm,1.6mm);
+  \draw[thick] (-5.5mm,-1.6mm) -- (-2.4mm,-1.6mm);
+  \draw[thick] (3.2mm,0mm) -- (5.5mm,0mm);
+  \draw[thick] (-2.05mm,1.6mm) -- (-1.25mm,1.6mm);
+  \draw[thick] (-1.65mm,1.2mm) -- (-1.65mm,2mm);
+  \draw[thick] (-2.05mm,-1.6mm) -- (-1.25mm,-1.6mm);
+  },
+  andgate/.pic={
+  \draw[thick, fill=white] (-2.6mm,2.4mm) -- (0mm,2.4mm) arc (90:-90:2.4mm) -- (-2.6mm,-2.4mm) -- cycle;
+  \draw[thick] (-5.5mm,1.2mm) -- (-2.6mm,1.2mm);
+  \draw[thick] (-5.5mm,-1.2mm) -- (-2.6mm,-1.2mm);
+  \draw[thick] (2.4mm,0mm) -- (5.5mm,0mm);
+  },
+  orgate/.pic={
+  \draw[thick, fill=white] (-3mm,2.4mm) .. controls (-2mm,0.8mm) and (-2mm,-0.8mm) .. (-3mm,-2.4mm) .. controls (0mm,-2.4mm) and (1.6mm,-1.2mm) .. (2.6mm,0mm) .. controls (1.6mm,1.2mm) and (0mm,2.4mm) .. (-3mm,2.4mm);
+  \draw[thick] (-5.5mm,1.2mm) -- (-2.45mm,1.2mm);
+  \draw[thick] (-5.5mm,-1.2mm) -- (-2.45mm,-1.2mm);
+  \draw[thick] (2.6mm,0mm) -- (5.5mm,0mm);
+  },
+  notgate/.pic={
+  \draw[thick, fill=white] (-2.4mm,2.2mm) -- (-2.4mm,-2.2mm) -- (1.4mm,0mm) -- cycle;
+  \draw[thick, fill=white] (2mm,0mm) circle (0.6mm);
+  \draw[thick] (-5.5mm,0mm) -- (-2.4mm,0mm);
+  \draw[thick] (2.6mm,0mm) -- (5.5mm,0mm);
+  },
+  nandgate/.pic={
+  \draw[thick, fill=white] (-2.6mm,2.4mm) -- (0mm,2.4mm) arc (90:-90:2.4mm) -- (-2.6mm,-2.4mm) -- cycle;
+  \draw[thick, fill=white] (3mm,0mm) circle (0.6mm);
+  \draw[thick] (-5.5mm,1.2mm) -- (-2.6mm,1.2mm);
+  \draw[thick] (-5.5mm,-1.2mm) -- (-2.6mm,-1.2mm);
+  \draw[thick] (3.6mm,0mm) -- (5.5mm,0mm);
+  },
+  xorgate/.pic={
+  \draw[thick, fill=white] (-2.6mm,2.4mm) .. controls (-1.7mm,0.8mm) and (-1.7mm,-0.8mm) .. (-2.6mm,-2.4mm) .. controls (0.4mm,-2.4mm) and (2mm,-1.2mm) .. (3mm,0mm) .. controls (2mm,1.2mm) and (0.4mm,2.4mm) .. (-2.6mm,2.4mm);
+  \draw[thick] (-3.4mm,2.4mm) .. controls (-2.5mm,0.8mm) and (-2.5mm,-0.8mm) .. (-3.4mm,-2.4mm);
+  \draw[thick] (-5.5mm,1.2mm) -- (-2.9mm,1.2mm);
+  \draw[thick] (-5.5mm,-1.2mm) -- (-2.9mm,-1.2mm);
+  \draw[thick] (3mm,0mm) -- (5.5mm,0mm);
+  },
+  chip/.pic={
+  \draw[thick, fill=white] (-3mm,-2.6mm) rectangle (3mm,2.6mm);
+  \draw[thick] (-5.5mm,-1.8mm) -- (-3mm,-1.8mm);
+  \draw[thick] (-5.5mm,-0.6mm) -- (-3mm,-0.6mm);
+  \draw[thick] (-5.5mm,0.6mm) -- (-3mm,0.6mm);
+  \draw[thick] (-5.5mm,1.8mm) -- (-3mm,1.8mm);
+  \draw[thick] (3mm,-1.8mm) -- (5.5mm,-1.8mm);
+  \draw[thick] (3mm,-0.6mm) -- (5.5mm,-0.6mm);
+  \draw[thick] (3mm,0.6mm) -- (5.5mm,0.6mm);
+  \draw[thick] (3mm,1.8mm) -- (5.5mm,1.8mm);
+  \fill (-2.1mm,1.7mm) circle (0.35mm);
+  },
+  motor/.pic={
+  \draw[thick, fill=white] (0mm,0mm) circle (2.6mm);
+  \draw[thick] (-1mm,-0.9mm) -- (-1mm,0.9mm) -- (0mm,0mm) -- (1mm,0.9mm) -- (1mm,-0.9mm);
+  \draw[thick] (-5.5mm,0mm) -- (-2.6mm,0mm);
+  \draw[thick] (2.6mm,0mm) -- (5.5mm,0mm);
+  },
+  axes/.pic={
+  \draw[thick, ->] (-2.2mm,-2.2mm) -- (2mm,-2.2mm);
+  \draw[thick, ->] (-2.2mm,-2.2mm) -- (-2.2mm,2mm);
+  \node[font=\scriptsize] at (2.5mm,-2.6mm) {$x$};
+  \node[font=\scriptsize] at (-2.6mm,2.5mm) {$y$};
+  },
+  mass/.pic={
+  \draw[thick, fill=white] (-2.2mm,-1.5mm) rectangle (2.2mm,2.3mm);
+  \draw[thick] (-4.5mm,-1.5mm) -- (4.5mm,-1.5mm);
+  \draw[thin] (-4.2mm,-2.3mm) -- (-3.4mm,-1.5mm);
+  \draw[thin] (-3mm,-2.3mm) -- (-2.2mm,-1.5mm);
+  \draw[thin] (-1.8mm,-2.3mm) -- (-1mm,-1.5mm);
+  \draw[thin] (-0.6mm,-2.3mm) -- (0.2mm,-1.5mm);
+  \draw[thin] (0.6mm,-2.3mm) -- (1.4mm,-1.5mm);
+  \draw[thin] (1.8mm,-2.3mm) -- (2.6mm,-1.5mm);
+  \draw[thin] (3mm,-2.3mm) -- (3.8mm,-1.5mm);
+  },
+  pulley/.pic={
+  \draw[thick] (-2.2mm,2.8mm) -- (2.2mm,2.8mm);
+  \draw[thick] (0mm,2.8mm) -- (0mm,1.6mm);
+  \draw[thick, fill=white] (0mm,0.2mm) circle (1.4mm);
+  \fill (0mm,0.2mm) circle (0.3mm);
+  \draw[thick] (-1.4mm,0.2mm) -- (-1.4mm,-1.4mm);
+  \draw[thick, fill=white] (-2.2mm,-1.4mm) rectangle (-0.6mm,-2.8mm);
+  \draw[thick] (1.4mm,0.2mm) -- (1.4mm,-1.2mm);
+  },
+  spring/.pic={
+  \draw[thick] (-5.5mm,0mm) -- (-3.8mm,0mm) -- (-3.1mm,1.3mm) -- (-1.7mm,-1.3mm) -- (-0.3mm,1.3mm) -- (1.1mm,-1.3mm) -- (2.5mm,1.3mm) -- (3.8mm,0mm) -- (5.5mm,0mm);
+  },
+  pendulum/.pic={
+  \draw[thick] (-2mm,2.6mm) -- (0.4mm,2.6mm);
+  \draw[thick] (-0.8mm,2.6mm) -- (1.3mm,-1.8mm);
+  \fill (1.3mm,-1.8mm) circle (0.75mm);
+  \draw[dashed] (-0.8mm,2.6mm) -- (-0.8mm,-1.8mm);
+  },
+  incline/.pic={
+  \draw[thick, fill=white] (-3.5mm,-1.8mm) -- (3.5mm,-1.8mm) -- (3.5mm,1.8mm) -- cycle;
+  \draw[thick] (2.1mm,-1.8mm) arc (180:152.8:1.4mm);
+  },
+  projectile/.pic={
+  \draw[thick] (-4.5mm,-1.4mm) -- (4.5mm,-1.4mm);
+  \draw[thick, ->] (-3.6mm,-1.4mm) .. controls (-1.6mm,2.4mm) and (1.6mm,2.4mm) .. (3.6mm,-1.4mm);
+  \fill (-1.91mm,0.74mm) circle (0.3mm);
+  \fill (0mm,1.45mm) circle (0.3mm);
+  \fill (1.91mm,0.74mm) circle (0.3mm);
+  },
+  wave/.pic={
+  \draw[thick] (-5mm,0mm) -- (5mm,0mm);
+  \draw[thick] (-5mm,0mm) sin (-3.75mm,1.6mm) cos (-2.5mm,0mm) sin (-1.25mm,-1.6mm) cos (0mm,0mm) sin (1.25mm,1.6mm) cos (2.5mm,0mm) sin (3.75mm,-1.6mm) cos (5mm,0mm);
+  },
+  lensconvex/.pic={
+  \draw[thick, fill=white] (0mm,2.8mm) arc (90:270:1.2mm and 2.8mm) arc (270:90:1.2mm and 2.8mm);
+  \draw[dashed] (-5mm,0mm) -- (5mm,0mm);
+  \fill (-2.8mm,0mm) circle (0.28mm);
+  \fill (2.8mm,0mm) circle (0.28mm);
+  },
+  lensconcave/.pic={
+  \draw[thick, fill=white] (-1mm,2.8mm) -- (1mm,2.8mm) .. controls (0.3mm,0.9mm) and (0.3mm,-0.9mm) .. (1mm,-2.8mm) -- (-1mm,-2.8mm) .. controls (-0.3mm,-0.9mm) and (-0.3mm,0.9mm) .. (-1mm,2.8mm);
+  \draw[dashed] (-5mm,0mm) -- (5mm,0mm);
+  \fill (-2.8mm,0mm) circle (0.28mm);
+  \fill (2.8mm,0mm) circle (0.28mm);
+  },
+  prism/.pic={
+  \draw[thick, fill=white] (-2.2mm,-2mm) -- (2.2mm,-2mm) -- (0mm,2mm) -- cycle;
+  \draw[thick, ->] (-4.8mm,-0.5mm) -- (-1.05mm,0.1mm);
+  \draw[thick] (-1.05mm,0.1mm) -- (1.7mm,-1.1mm);
+  \draw[thick, ->] (1.7mm,-1.1mm) -- (4.8mm,-1.1mm);
+  },
+  mirror/.pic={
+  \draw[thick] (-0.95mm,2.6mm) arc (60:-60:3mm);
+  \draw[thin] (0.2mm,0.35mm) -- (1mm,-0.45mm);
+  \draw[thin] (-1mm,1.85mm) -- (-0.2mm,1.05mm);
+  \draw[thin] (-1mm,-1.15mm) -- (-0.2mm,-1.95mm);
+  },
+  atom/.pic={
+  \fill (0mm,0mm) circle (0.6mm);
+  \draw[thick] (0mm,0mm) ellipse (3mm and 1.1mm);
+  \draw[thick, rotate=60] (0mm,0mm) ellipse (3mm and 1.1mm);
+  \draw[thick, rotate=120] (0mm,0mm) ellipse (3mm and 1.1mm);
+  \fill (3mm,0mm) circle (0.3mm);
+  },
+  orbit/.pic={
+  \draw[thick] (0mm,0mm) ellipse (4mm and 2.2mm);
+  \fill (0mm,0mm) circle (0.9mm);
+  \fill (4mm,0mm) circle (0.45mm);
+  },
+  dipole/.pic={
+  \draw[thick] (-4.6mm,1.5mm) -- (-0.5mm,1.5mm);
+  \draw[thick] (0.5mm,1.5mm) -- (4.6mm,1.5mm);
+  \draw[thick] (-0.5mm,1.5mm) -- (-0.5mm,-0.57mm);
+  \draw[thick] (0.5mm,1.5mm) -- (0.5mm,-0.57mm);
+  \draw[thick, fill=white] (0mm,-0.9mm) circle (0.6mm);
+  },
+  monopole/.pic={
+  \draw[thick] (0mm,2.2mm) -- (0mm,-1.4mm);
+  \draw[thick] (-3mm,-1.4mm) -- (3mm,-1.4mm);
+  \draw[thin] (-2.6mm,-2.2mm) -- (-1.8mm,-1.4mm);
+  \draw[thin] (-1.4mm,-2.2mm) -- (-0.6mm,-1.4mm);
+  \draw[thin] (-0.2mm,-2.2mm) -- (0.6mm,-1.4mm);
+  \draw[thin] (1mm,-2.2mm) -- (1.8mm,-1.4mm);
+  \draw[thin] (2.2mm,-2.2mm) -- (3mm,-1.4mm);
+  },
+  loop/.pic={
+  \draw[thick] (0mm,0.4mm) circle (2.6mm);
+  \draw[thick] (-0.5mm,-2.15mm) -- (-0.5mm,-3mm);
+  \draw[thick] (0.5mm,-2.15mm) -- (0.5mm,-3mm);
+  },
+  patch/.pic={
+  \draw[thick, fill=white] (-4mm,-0.5mm) rectangle (4mm,1.5mm);
+  \draw[very thick] (-4mm,-0.5mm) -- (4mm,-0.5mm);
+  \draw[thick] (-2.6mm,1.5mm) -- (2.6mm,1.5mm);
+  \draw[thick] (0mm,-0.5mm) -- (0mm,1.5mm);
+  \draw[thick] (0mm,-0.5mm) -- (0mm,-1.5mm);
+  \fill (0mm,-1.5mm) circle (0.35mm);
+  },
+  horn/.pic={
+  \draw[thick, fill=white] (-4.6mm,-0.9mm) rectangle (-2mm,0.9mm);
+  \draw[thick, fill=white] (-2mm,0.9mm) -- (4.2mm,2.6mm) -- (4.2mm,-2.6mm) -- (-2mm,-0.9mm) -- cycle;
+  },
+  dish/.pic={
+  \draw[thick] (1.4mm,2.8mm) .. controls (-2.1mm,1.3mm) and (-2.1mm,-1.3mm) .. (1.4mm,-2.8mm);
+  \draw[thick] (1.4mm,2.8mm) -- (-0.7mm,0mm);
+  \draw[thick] (1.4mm,-2.8mm) -- (-0.7mm,0mm);
+  \fill (-0.7mm,0mm) circle (0.45mm);
+  },
+  yagi/.pic={
+  \draw[thick] (-4mm,0mm) -- (4mm,0mm);
+  \draw[thick] (-4mm,-2.2mm) -- (-4mm,2.2mm);
+  \draw[thick] (-1.6mm,-1.8mm) -- (-1.6mm,-0.25mm);
+  \draw[thick] (-1.6mm,0.25mm) -- (-1.6mm,1.8mm);
+  \draw[thick] (0.6mm,-1.5mm) -- (0.6mm,1.5mm);
+  \draw[thick] (2.4mm,-1.3mm) -- (2.4mm,1.3mm);
+  \draw[thick] (4mm,-1.1mm) -- (4mm,1.1mm);
+  },
+  array/.pic={
+  \draw[thick, fill=white] (-4.4mm,-1.6mm) rectangle (4.4mm,1.6mm);
+  \fill (-4mm,-0.7mm) rectangle (-2.6mm,0.7mm);
+  \fill (-1.8mm,-0.7mm) rectangle (-0.4mm,0.7mm);
+  \fill (0.4mm,-0.7mm) rectangle (1.8mm,0.7mm);
+  \fill (2.6mm,-0.7mm) rectangle (4mm,0.7mm);
+  },
+  lensant/.pic={
+  \draw[thick, fill=white] (-4.9mm,0.7mm) -- (-4.9mm,-0.7mm) -- (-3.6mm,0mm) -- cycle;
+  \draw[thick, fill=white] (0mm,2.6mm) arc (90:270:1mm and 2.6mm) arc (270:90:1mm and 2.6mm);
+  \draw[thick] (-3.6mm,0mm) -- (-0.84mm,1.4mm);
+  \draw[thick] (-3.6mm,0mm) -- (-0.84mm,-1.4mm);
+  \draw[thick, ->] (0.84mm,1.4mm) -- (4.6mm,1.4mm);
+  \draw[thick, ->] (0.84mm,-1.4mm) -- (4.6mm,-1.4mm);
+  },
+  waveguide/.pic={
+  \draw[thick, fill=white] (-3.6mm,-2.3mm) rectangle (1.2mm,1.3mm);
+  \draw[thick, fill=white] (-3.6mm,1.3mm) -- (-1.4mm,2.3mm) -- (3.4mm,2.3mm) -- (1.2mm,1.3mm) -- cycle;
+  \draw[thick, fill=white] (1.2mm,-2.3mm) -- (3.4mm,-1.3mm) -- (3.4mm,2.3mm) -- (1.2mm,1.3mm) -- cycle;
+  },
+  coax/.pic={
+  \draw[thick, fill=white] (0mm,0mm) circle (2.8mm);
+  \draw[thick] (0mm,0mm) circle (1.6mm);
+  \fill (0mm,0mm) circle (0.5mm);
+  },
+  emwave/.pic={
+  \draw[thick] (-4mm,0mm) sin (-2.67mm,1.8mm) cos (-1.33mm,0mm) sin (0mm,-1.8mm) cos (1.33mm,0mm) sin (2.67mm,1.8mm) cos (4mm,0mm) [cm={1,0,0.7,-0.5,(0,0)}] (-4mm,0mm) sin (-2.67mm,1.5mm) cos (-1.33mm,0mm) sin (0mm,-1.5mm) cos (1.33mm,0mm) sin (2.67mm,1.5mm) cos (4mm,0mm);
+  \draw[thick, ->] (-5mm,0mm) -- (5mm,0mm);
+  },
+  pattern/.pic={
+  \draw[thick, fill=white] (-1.8mm,0mm) .. controls (-0.4mm,0.78mm) and (1.6mm,0.62mm) .. (2.6mm,0mm) .. controls (1.6mm,-0.62mm) and (-0.4mm,-0.78mm) .. (-1.8mm,0mm) .. controls (-1.8mm,0.62mm) and (-1.38mm,1.15mm) .. (-1.01mm,1.27mm) .. controls (-0.98mm,0.92mm) and (-1.24mm,0.28mm) .. (-1.8mm,0mm) .. controls (-1.24mm,-0.28mm) and (-0.98mm,-0.92mm) .. (-1.01mm,-1.27mm) .. controls (-1.38mm,-1.15mm) and (-1.8mm,-0.62mm) .. (-1.8mm,0mm) .. controls (-1.9mm,0.32mm) and (-2.35mm,0.22mm) .. (-2.6mm,0mm) .. controls (-2.35mm,-0.22mm) and (-1.9mm,-0.32mm) .. (-1.8mm,0mm);
+  },
   brect/.style={rectangle, draw, line width=1.05pt, fill=black!4, minimum width=12mm, minimum height=8mm},
   bcirc/.style={circle, draw, line width=1.05pt, fill=black!4, minimum size=8mm},
   bdiamond/.style={diamond, draw, line width=1.05pt, fill=black!4, aspect=2, minimum width=14mm, minimum height=7mm},
@@ -564,10 +905,11 @@ const LIBRARY_HEADER = '\\usetikzlibrary{shapes.geometric,shapes.symbols}';
  * STYLE_HEADER — keep the two in sync (a unit test pins the defaults).
  */
 interface PicSpec {
-	kind: 'fillbody' | 'borderbody' | 'nodeshape';
+	kind: 'fillbody' | 'borderbody' | 'nodeshape' | 'strokes';
 	faces?: string[];          // fillbody: silhouette faces, filled by default
-	path?: string;             // borderbody: outlined rectangle path
+	path?: string;             // borderbody/strokes: the drawn path (strokes: optional)
 	details?: string[];        // detail marks (white arrows etc.), verbatim
+	tip?: string;              // strokes: arrow-tip option kept on the variant path (e.g. '->')
 }
 const PIC_SPEC: Partial<Record<CanvasNodeType, PicSpec>> = {
 	router: { kind: 'fillbody', faces: ['(-5mm,1mm) -- (-5mm,-1mm) arc (180:360:5mm and 2mm) -- (5mm,1mm) arc (0:180:5mm and 2mm) -- cycle'], details: ['\\draw[white, ->] (-0.8mm,2.1mm) -- (-3.6mm,2.1mm);', '\\draw[white, ->] (0.8mm,2.1mm) -- (3.6mm,2.1mm);', '\\draw[white, ->] (-3.6mm,0.6mm) -- (-0.8mm,0.6mm);', '\\draw[white, ->] (3.6mm,0.6mm) -- (-0.8mm,0.6mm);'] },
@@ -589,6 +931,57 @@ const PIC_SPEC: Partial<Record<CanvasNodeType, PicSpec>> = {
 	modem: { kind: 'fillbody', faces: ['(-3.2mm,-2.2mm) rectangle (3.2mm,0.6mm)'], details: ['\\draw[thick] (2.2mm,0.6mm) -- (3mm,3.4mm);', '\\fill (3mm,3.4mm) circle (0.35mm);', '\\fill[white] (-2.1mm,-0.8mm) circle (0.3mm);', '\\fill[white] (-0.7mm,-0.8mm) circle (0.3mm);', '\\fill[white] (0.7mm,-0.8mm) circle (0.3mm);', '\\fill[white] (2.1mm,-0.8mm) circle (0.3mm);'] },
 	vpn: { kind: 'fillbody', faces: ['(-2.6mm,-3.4mm) rectangle (2.6mm,0.8mm)'], details: ['\\draw[thick] (1.6mm,0.8mm) -- (1.6mm,2.2mm) arc (0:180:1.6mm) -- (-1.6mm,0.8mm);', '\\fill[white] (0mm,-1mm) circle (0.55mm);', '\\draw[white] (0mm,-1.4mm) -- (0mm,-2.6mm);'] },
 	monitor: { kind: 'fillbody', faces: ['(-4mm,-0.5mm) rectangle (4mm,3.5mm)', '(-0.6mm,-2mm) rectangle (0.6mm,-0.5mm)', '(-2.2mm,-2.8mm) -- (2.2mm,-2.8mm) -- (1.4mm,-2mm) -- (-1.4mm,-2mm) -- cycle'], details: ['\\draw[white] (-3.2mm,0.3mm) rectangle (3.2mm,2.7mm);'] },
+	resistor: { kind: 'borderbody', path: '(-2.5mm,-1mm) rectangle (2.5mm,1mm)', details: ['\\draw[thick] (-5.5mm,0mm) -- (-2.5mm,0mm);', '\\draw[thick] (2.5mm,0mm) -- (5.5mm,0mm);'] },
+	reszig: { kind: 'strokes', path: '(-5.5mm,0mm) -- (-3.5mm,0mm) -- (-2.92mm,1.2mm) -- (-1.75mm,-1.2mm) -- (-0.58mm,1.2mm) -- (0.58mm,-1.2mm) -- (1.75mm,1.2mm) -- (2.92mm,-1.2mm) -- (3.5mm,0mm) -- (5.5mm,0mm)' },
+	capacitor: { kind: 'strokes', path: '(-5.5mm,0mm) -- (-0.7mm,0mm) (-0.7mm,-2.2mm) -- (-0.7mm,2.2mm) (0.7mm,-2.2mm) -- (0.7mm,2.2mm) (0.7mm,0mm) -- (5.5mm,0mm)' },
+	ecap: { kind: 'strokes', path: '(-5.5mm,0mm) -- (-0.7mm,0mm) (-0.7mm,-2.2mm) -- (-0.7mm,2.2mm) (1.1mm,-2.2mm) .. controls (2mm,0mm) and (2mm,0mm) .. (1.1mm,2.2mm) (1.78mm,0mm) -- (5.5mm,0mm)', details: ['\\draw[thick] (-2.7mm,1.5mm) -- (-1.7mm,1.5mm);', '\\draw[thick] (-2.2mm,1mm) -- (-2.2mm,2mm);'] },
+	inductor: { kind: 'strokes', path: '(-5.5mm,-0.44mm) -- (-3.5mm,-0.44mm) arc (180:0:0.875mm) arc (180:0:0.875mm) arc (180:0:0.875mm) arc (180:0:0.875mm) -- (5.5mm,-0.44mm)' },
+	transformer: { kind: 'strokes', path: '(-1mm,-2.4mm) arc (-90:90:0.8mm) arc (-90:90:0.8mm) arc (-90:90:0.8mm) (1mm,-2.4mm) arc (-90:-270:0.8mm) arc (-90:-270:0.8mm) arc (-90:-270:0.8mm) (-0.3mm,-2.4mm) -- (-0.3mm,2.4mm) (0.3mm,-2.4mm) -- (0.3mm,2.4mm)' },
+	diode: { kind: 'fillbody', faces: ['(-1.5mm,1.5mm) -- (1.5mm,0mm) -- (-1.5mm,-1.5mm) -- cycle'], details: ['\\draw[thick] (1.5mm,-1.5mm) -- (1.5mm,1.5mm);', '\\draw[thick] (-5.5mm,0mm) -- (-1.5mm,0mm);', '\\draw[thick] (1.5mm,0mm) -- (5.5mm,0mm);'] },
+	led: { kind: 'fillbody', faces: ['(-1.5mm,0.9mm) -- (1.5mm,-0.6mm) -- (-1.5mm,-2.1mm) -- cycle'], details: ['\\draw[thick] (1.5mm,-2.1mm) -- (1.5mm,0.9mm);', '\\draw[thick] (-5.5mm,-0.6mm) -- (-1.5mm,-0.6mm);', '\\draw[thick] (1.5mm,-0.6mm) -- (5.5mm,-0.6mm);', '\\draw[thick, ->] (0.2mm,1.1mm) -- (1.2mm,2.1mm);', '\\draw[thick, ->] (1mm,0.8mm) -- (2mm,1.8mm);'] },
+	battery: { kind: 'strokes', path: '(-5.5mm,0mm) -- (-1.2mm,0mm) (-1.2mm,-2.2mm) -- (-1.2mm,2.2mm) (-0.4mm,-1.1mm) -- (-0.4mm,1.1mm) (0.4mm,-2.2mm) -- (0.4mm,2.2mm) (1.2mm,-1.1mm) -- (1.2mm,1.1mm) (1.2mm,0mm) -- (5.5mm,0mm)' },
+	ground: { kind: 'strokes', path: '(0mm,1.6mm) -- (0mm,0mm) (-1.7mm,0mm) -- (1.7mm,0mm) (-1.05mm,-0.8mm) -- (1.05mm,-0.8mm) (-0.5mm,-1.6mm) -- (0.5mm,-1.6mm)' },
+	acsource: { kind: 'borderbody', path: '(0mm,0mm) circle (2.6mm)', details: ['\\draw[thick] (-1.4mm,0mm) sin (-0.7mm,0.9mm) cos (0mm,0mm) sin (0.7mm,-0.9mm) cos (1.4mm,0mm);', '\\draw[thick] (-5.5mm,0mm) -- (-2.6mm,0mm);', '\\draw[thick] (2.6mm,0mm) -- (5.5mm,0mm);'] },
+	vsource: { kind: 'borderbody', path: '(0mm,0mm) circle (2.6mm)', details: ['\\draw[thick] (-0.8mm,1.1mm) -- (0.8mm,1.1mm);', '\\draw[thick] (0mm,0.3mm) -- (0mm,1.9mm);', '\\draw[thick] (-0.8mm,-1.1mm) -- (0.8mm,-1.1mm);', '\\draw[thick] (-5.5mm,0mm) -- (-2.6mm,0mm);', '\\draw[thick] (2.6mm,0mm) -- (5.5mm,0mm);'] },
+	isource: { kind: 'borderbody', path: '(0mm,0mm) circle (2.6mm)', details: ['\\draw[thick, ->] (0mm,-1.4mm) -- (0mm,1.4mm);', '\\draw[thick] (-5.5mm,0mm) -- (-2.6mm,0mm);', '\\draw[thick] (2.6mm,0mm) -- (5.5mm,0mm);'] },
+	spst: { kind: 'strokes', path: '(-5.5mm,-0.7mm) -- (-2.2mm,-0.7mm) -- (1.8mm,1.1mm) (2.2mm,-0.7mm) -- (5.5mm,-0.7mm)', details: ['\\fill (-2.2mm,-0.7mm) circle (0.35mm);', '\\fill (2.2mm,-0.7mm) circle (0.35mm);'] },
+	npn: { kind: 'strokes', path: '(0.7mm,-1.8mm) -- (0.7mm,1.8mm) (-3.1mm,0mm) -- (0.7mm,0mm) (0.7mm,0.9mm) -- (3.1mm,2.4mm) -- (3.1mm,3.2mm)', details: ['\\draw[thick, ->] (0.7mm,-0.9mm) -- (3.1mm,-2.4mm);', '\\draw[thick] (3.1mm,-2.4mm) -- (3.1mm,-3.2mm);'] },
+	nmos: { kind: 'strokes', path: '(-2.8mm,0mm) -- (-0.5mm,0mm) (-0.5mm,-1.6mm) -- (-0.5mm,1.6mm) (0.1mm,0.9mm) -- (0.1mm,1.8mm) (0.1mm,-0.45mm) -- (0.1mm,0.45mm) (0.1mm,-1.8mm) -- (0.1mm,-0.9mm) (0.1mm,1.35mm) -- (2.8mm,1.35mm) -- (2.8mm,3.2mm) (0.1mm,-1.35mm) -- (2.8mm,-1.35mm) -- (2.8mm,-3.2mm) (2.8mm,0mm) -- (2.8mm,-1.35mm)', details: ['\\draw[thick, ->] (2.8mm,0mm) -- (0.1mm,0mm);'] },
+	opamp: { kind: 'borderbody', path: '(-2.4mm,3.2mm) -- (-2.4mm,-3.2mm) -- (3.2mm,0mm) -- cycle', details: ['\\draw[thick] (-5.5mm,1.6mm) -- (-2.4mm,1.6mm);', '\\draw[thick] (-5.5mm,-1.6mm) -- (-2.4mm,-1.6mm);', '\\draw[thick] (3.2mm,0mm) -- (5.5mm,0mm);', '\\draw[thick] (-2.05mm,1.6mm) -- (-1.25mm,1.6mm);', '\\draw[thick] (-1.65mm,1.2mm) -- (-1.65mm,2mm);', '\\draw[thick] (-2.05mm,-1.6mm) -- (-1.25mm,-1.6mm);'] },
+	andgate: { kind: 'borderbody', path: '(-2.6mm,2.4mm) -- (0mm,2.4mm) arc (90:-90:2.4mm) -- (-2.6mm,-2.4mm) -- cycle', details: ['\\draw[thick] (-5.5mm,1.2mm) -- (-2.6mm,1.2mm);', '\\draw[thick] (-5.5mm,-1.2mm) -- (-2.6mm,-1.2mm);', '\\draw[thick] (2.4mm,0mm) -- (5.5mm,0mm);'] },
+	orgate: { kind: 'borderbody', path: '(-3mm,2.4mm) .. controls (-2mm,0.8mm) and (-2mm,-0.8mm) .. (-3mm,-2.4mm) .. controls (0mm,-2.4mm) and (1.6mm,-1.2mm) .. (2.6mm,0mm) .. controls (1.6mm,1.2mm) and (0mm,2.4mm) .. (-3mm,2.4mm)', details: ['\\draw[thick] (-5.5mm,1.2mm) -- (-2.45mm,1.2mm);', '\\draw[thick] (-5.5mm,-1.2mm) -- (-2.45mm,-1.2mm);', '\\draw[thick] (2.6mm,0mm) -- (5.5mm,0mm);'] },
+	notgate: { kind: 'borderbody', path: '(-2.4mm,2.2mm) -- (-2.4mm,-2.2mm) -- (1.4mm,0mm) -- cycle (2mm,0mm) circle (0.6mm)', details: ['\\draw[thick] (-5.5mm,0mm) -- (-2.4mm,0mm);', '\\draw[thick] (2.6mm,0mm) -- (5.5mm,0mm);'] },
+	nandgate: { kind: 'borderbody', path: '(-2.6mm,2.4mm) -- (0mm,2.4mm) arc (90:-90:2.4mm) -- (-2.6mm,-2.4mm) -- cycle (3mm,0mm) circle (0.6mm)', details: ['\\draw[thick] (-5.5mm,1.2mm) -- (-2.6mm,1.2mm);', '\\draw[thick] (-5.5mm,-1.2mm) -- (-2.6mm,-1.2mm);', '\\draw[thick] (3.6mm,0mm) -- (5.5mm,0mm);'] },
+	xorgate: { kind: 'borderbody', path: '(-2.6mm,2.4mm) .. controls (-1.7mm,0.8mm) and (-1.7mm,-0.8mm) .. (-2.6mm,-2.4mm) .. controls (0.4mm,-2.4mm) and (2mm,-1.2mm) .. (3mm,0mm) .. controls (2mm,1.2mm) and (0.4mm,2.4mm) .. (-2.6mm,2.4mm) (-3.4mm,2.4mm) .. controls (-2.5mm,0.8mm) and (-2.5mm,-0.8mm) .. (-3.4mm,-2.4mm)', details: ['\\draw[thick] (-5.5mm,1.2mm) -- (-2.9mm,1.2mm);', '\\draw[thick] (-5.5mm,-1.2mm) -- (-2.9mm,-1.2mm);', '\\draw[thick] (3mm,0mm) -- (5.5mm,0mm);'] },
+	chip: { kind: 'borderbody', path: '(-3mm,-2.6mm) rectangle (3mm,2.6mm)', details: ['\\draw[thick] (-5.5mm,-1.8mm) -- (-3mm,-1.8mm);', '\\draw[thick] (-5.5mm,-0.6mm) -- (-3mm,-0.6mm);', '\\draw[thick] (-5.5mm,0.6mm) -- (-3mm,0.6mm);', '\\draw[thick] (-5.5mm,1.8mm) -- (-3mm,1.8mm);', '\\draw[thick] (3mm,-1.8mm) -- (5.5mm,-1.8mm);', '\\draw[thick] (3mm,-0.6mm) -- (5.5mm,-0.6mm);', '\\draw[thick] (3mm,0.6mm) -- (5.5mm,0.6mm);', '\\draw[thick] (3mm,1.8mm) -- (5.5mm,1.8mm);', '\\fill (-2.1mm,1.7mm) circle (0.35mm);'] },
+	motor: { kind: 'borderbody', path: '(0mm,0mm) circle (2.6mm)', details: ['\\draw[thick] (-1mm,-0.9mm) -- (-1mm,0.9mm) -- (0mm,0mm) -- (1mm,0.9mm) -- (1mm,-0.9mm);', '\\draw[thick] (-5.5mm,0mm) -- (-2.6mm,0mm);', '\\draw[thick] (2.6mm,0mm) -- (5.5mm,0mm);'] },
+	axes: { kind: 'strokes', details: ['\\draw[thick, ->] (-2.2mm,-2.2mm) -- (2mm,-2.2mm);', '\\draw[thick, ->] (-2.2mm,-2.2mm) -- (-2.2mm,2mm);', '\\node[font=\\scriptsize] at (2.5mm,-2.6mm) {$x$};', '\\node[font=\\scriptsize] at (-2.6mm,2.5mm) {$y$};'] },
+	mass: { kind: 'borderbody', path: '(-2.2mm,-1.5mm) rectangle (2.2mm,2.3mm)', details: ['\\draw[thick] (-4.5mm,-1.5mm) -- (4.5mm,-1.5mm);', '\\draw[thin] (-4.2mm,-2.3mm) -- (-3.4mm,-1.5mm);', '\\draw[thin] (-3mm,-2.3mm) -- (-2.2mm,-1.5mm);', '\\draw[thin] (-1.8mm,-2.3mm) -- (-1mm,-1.5mm);', '\\draw[thin] (-0.6mm,-2.3mm) -- (0.2mm,-1.5mm);', '\\draw[thin] (0.6mm,-2.3mm) -- (1.4mm,-1.5mm);', '\\draw[thin] (1.8mm,-2.3mm) -- (2.6mm,-1.5mm);', '\\draw[thin] (3mm,-2.3mm) -- (3.8mm,-1.5mm);'] },
+	pulley: { kind: 'borderbody', path: '(0mm,0.2mm) circle (1.4mm) (-2.2mm,-1.4mm) rectangle (-0.6mm,-2.8mm)', details: ['\\draw[thick] (-2.2mm,2.8mm) -- (2.2mm,2.8mm);', '\\draw[thick] (0mm,2.8mm) -- (0mm,1.6mm);', '\\fill (0mm,0.2mm) circle (0.3mm);', '\\draw[thick] (-1.4mm,0.2mm) -- (-1.4mm,-1.4mm);', '\\draw[thick] (1.4mm,0.2mm) -- (1.4mm,-1.2mm);'] },
+	spring: { kind: 'strokes', path: '(-5.5mm,0mm) -- (-3.8mm,0mm) -- (-3.1mm,1.3mm) -- (-1.7mm,-1.3mm) -- (-0.3mm,1.3mm) -- (1.1mm,-1.3mm) -- (2.5mm,1.3mm) -- (3.8mm,0mm) -- (5.5mm,0mm)' },
+	pendulum: { kind: 'fillbody', faces: ['(1.3mm,-1.8mm) circle (0.75mm)'], details: ['\\draw[thick] (-2mm,2.6mm) -- (0.4mm,2.6mm);', '\\draw[thick] (-0.8mm,2.6mm) -- (1.3mm,-1.8mm);', '\\draw[dashed] (-0.8mm,2.6mm) -- (-0.8mm,-1.8mm);'] },
+	incline: { kind: 'borderbody', path: '(-3.5mm,-1.8mm) -- (3.5mm,-1.8mm) -- (3.5mm,1.8mm) -- cycle', details: ['\\draw[thick] (2.1mm,-1.8mm) arc (180:152.8:1.4mm);'] },
+	projectile: { kind: 'strokes', tip: '->', path: '(-4.5mm,-1.4mm) -- (4.5mm,-1.4mm) (-3.6mm,-1.4mm) .. controls (-1.6mm,2.4mm) and (1.6mm,2.4mm) .. (3.6mm,-1.4mm)', details: ['\\fill (-1.91mm,0.74mm) circle (0.3mm);', '\\fill (0mm,1.45mm) circle (0.3mm);', '\\fill (1.91mm,0.74mm) circle (0.3mm);'] },
+	wave: { kind: 'strokes', path: '(-5mm,0mm) -- (5mm,0mm) (-5mm,0mm) sin (-3.75mm,1.6mm) cos (-2.5mm,0mm) sin (-1.25mm,-1.6mm) cos (0mm,0mm) sin (1.25mm,1.6mm) cos (2.5mm,0mm) sin (3.75mm,-1.6mm) cos (5mm,0mm)' },
+	lensconvex: { kind: 'borderbody', path: '(0mm,2.8mm) arc (90:270:1.2mm and 2.8mm) arc (270:90:1.2mm and 2.8mm)', details: ['\\draw[dashed] (-5mm,0mm) -- (5mm,0mm);', '\\fill (-2.8mm,0mm) circle (0.28mm);', '\\fill (2.8mm,0mm) circle (0.28mm);'] },
+	lensconcave: { kind: 'borderbody', path: '(-1mm,2.8mm) -- (1mm,2.8mm) .. controls (0.3mm,0.9mm) and (0.3mm,-0.9mm) .. (1mm,-2.8mm) -- (-1mm,-2.8mm) .. controls (-0.3mm,-0.9mm) and (-0.3mm,0.9mm) .. (-1mm,2.8mm)', details: ['\\draw[dashed] (-5mm,0mm) -- (5mm,0mm);', '\\fill (-2.8mm,0mm) circle (0.28mm);', '\\fill (2.8mm,0mm) circle (0.28mm);'] },
+	prism: { kind: 'borderbody', path: '(-2.2mm,-2mm) -- (2.2mm,-2mm) -- (0mm,2mm) -- cycle', details: ['\\draw[thick, ->] (-4.8mm,-0.5mm) -- (-1.05mm,0.1mm);', '\\draw[thick] (-1.05mm,0.1mm) -- (1.7mm,-1.1mm);', '\\draw[thick, ->] (1.7mm,-1.1mm) -- (4.8mm,-1.1mm);'] },
+	mirror: { kind: 'strokes', path: '(-0.95mm,2.6mm) arc (60:-60:3mm)', details: ['\\draw[thin] (0.2mm,0.35mm) -- (1mm,-0.45mm);', '\\draw[thin] (-1mm,1.85mm) -- (-0.2mm,1.05mm);', '\\draw[thin] (-1mm,-1.15mm) -- (-0.2mm,-1.95mm);'] },
+	atom: { kind: 'strokes', path: '(0mm,0mm) ellipse (3mm and 1.1mm) [rotate=60] (0mm,0mm) ellipse (3mm and 1.1mm) [rotate=-60] [rotate=120] (0mm,0mm) ellipse (3mm and 1.1mm)', details: ['\\fill (0mm,0mm) circle (0.6mm);', '\\fill (3mm,0mm) circle (0.3mm);'] },
+	orbit: { kind: 'borderbody', path: '(0mm,0mm) ellipse (4mm and 2.2mm)', details: ['\\fill (0mm,0mm) circle (0.9mm);', '\\fill (4mm,0mm) circle (0.45mm);'] },
+	dipole: { kind: 'strokes', path: '(-4.6mm,1.5mm) -- (-0.5mm,1.5mm) (0.5mm,1.5mm) -- (4.6mm,1.5mm) (-0.5mm,1.5mm) -- (-0.5mm,-0.57mm) (0.5mm,1.5mm) -- (0.5mm,-0.57mm)', details: ['\\draw[thick, fill=white] (0mm,-0.9mm) circle (0.6mm);'] },
+	monopole: { kind: 'strokes', path: '(0mm,2.2mm) -- (0mm,-1.4mm) (-3mm,-1.4mm) -- (3mm,-1.4mm)', details: ['\\draw[thin] (-2.6mm,-2.2mm) -- (-1.8mm,-1.4mm);', '\\draw[thin] (-1.4mm,-2.2mm) -- (-0.6mm,-1.4mm);', '\\draw[thin] (-0.2mm,-2.2mm) -- (0.6mm,-1.4mm);', '\\draw[thin] (1mm,-2.2mm) -- (1.8mm,-1.4mm);', '\\draw[thin] (2.2mm,-2.2mm) -- (3mm,-1.4mm);'] },
+	loop: { kind: 'strokes', path: '(0mm,0.4mm) circle (2.6mm) (-0.5mm,-2.15mm) -- (-0.5mm,-3mm) (0.5mm,-2.15mm) -- (0.5mm,-3mm)' },
+	patch: { kind: 'borderbody', path: '(-4mm,-0.5mm) rectangle (4mm,1.5mm)', details: ['\\draw[very thick] (-4mm,-0.5mm) -- (4mm,-0.5mm);', '\\draw[thick] (-2.6mm,1.5mm) -- (2.6mm,1.5mm);', '\\draw[thick] (0mm,-0.5mm) -- (0mm,1.5mm);', '\\draw[thick] (0mm,-0.5mm) -- (0mm,-1.5mm);', '\\fill (0mm,-1.5mm) circle (0.35mm);'] },
+	horn: { kind: 'borderbody', path: '(-4.6mm,-0.9mm) rectangle (-2mm,0.9mm) (-2mm,0.9mm) -- (4.2mm,2.6mm) -- (4.2mm,-2.6mm) -- (-2mm,-0.9mm) -- cycle' },
+	dish: { kind: 'strokes', path: '(1.4mm,2.8mm) .. controls (-2.1mm,1.3mm) and (-2.1mm,-1.3mm) .. (1.4mm,-2.8mm)', details: ['\\draw[thick] (1.4mm,2.8mm) -- (-0.7mm,0mm);', '\\draw[thick] (1.4mm,-2.8mm) -- (-0.7mm,0mm);', '\\fill (-0.7mm,0mm) circle (0.45mm);'] },
+	yagi: { kind: 'strokes', path: '(-4mm,0mm) -- (4mm,0mm) (-4mm,-2.2mm) -- (-4mm,2.2mm) (-1.6mm,-1.8mm) -- (-1.6mm,-0.25mm) (-1.6mm,0.25mm) -- (-1.6mm,1.8mm) (0.6mm,-1.5mm) -- (0.6mm,1.5mm) (2.4mm,-1.3mm) -- (2.4mm,1.3mm) (4mm,-1.1mm) -- (4mm,1.1mm)' },
+	array: { kind: 'borderbody', path: '(-4.4mm,-1.6mm) rectangle (4.4mm,1.6mm)', details: ['\\fill (-4mm,-0.7mm) rectangle (-2.6mm,0.7mm);', '\\fill (-1.8mm,-0.7mm) rectangle (-0.4mm,0.7mm);', '\\fill (0.4mm,-0.7mm) rectangle (1.8mm,0.7mm);', '\\fill (2.6mm,-0.7mm) rectangle (4mm,0.7mm);'] },
+	lensant: { kind: 'borderbody', path: '(-4.9mm,0.7mm) -- (-4.9mm,-0.7mm) -- (-3.6mm,0mm) -- cycle (0mm,2.6mm) arc (90:270:1mm and 2.6mm) arc (270:90:1mm and 2.6mm)', details: ['\\draw[thick] (-3.6mm,0mm) -- (-0.84mm,1.4mm);', '\\draw[thick] (-3.6mm,0mm) -- (-0.84mm,-1.4mm);', '\\draw[thick, ->] (0.84mm,1.4mm) -- (4.6mm,1.4mm);', '\\draw[thick, ->] (0.84mm,-1.4mm) -- (4.6mm,-1.4mm);'] },
+	waveguide: { kind: 'borderbody', path: '(-3.6mm,-2.3mm) rectangle (1.2mm,1.3mm) (-3.6mm,1.3mm) -- (-1.4mm,2.3mm) -- (3.4mm,2.3mm) -- (1.2mm,1.3mm) -- cycle (1.2mm,-2.3mm) -- (3.4mm,-1.3mm) -- (3.4mm,2.3mm) -- (1.2mm,1.3mm) -- cycle' },
+	coax: { kind: 'borderbody', path: '(0mm,0mm) circle (2.8mm) (0mm,0mm) circle (1.6mm)', details: ['\\fill (0mm,0mm) circle (0.5mm);'] },
+	emwave: { kind: 'strokes', path: '(-4mm,0mm) sin (-2.67mm,1.8mm) cos (-1.33mm,0mm) sin (0mm,-1.8mm) cos (1.33mm,0mm) sin (2.67mm,1.8mm) cos (4mm,0mm) [cm={1,0,0.7,-0.5,(0,0)}] (-4mm,0mm) sin (-2.67mm,1.5mm) cos (-1.33mm,0mm) sin (0mm,-1.5mm) cos (1.33mm,0mm) sin (2.67mm,1.5mm) cos (4mm,0mm)', details: ['\\draw[thick, ->] (-5mm,0mm) -- (5mm,0mm);'] },
+	pattern: { kind: 'borderbody', path: '(-1.8mm,0mm) .. controls (-0.4mm,0.78mm) and (1.6mm,0.62mm) .. (2.6mm,0mm) .. controls (1.6mm,-0.62mm) and (-0.4mm,-0.78mm) .. (-1.8mm,0mm) .. controls (-1.8mm,0.62mm) and (-1.38mm,1.15mm) .. (-1.01mm,1.27mm) .. controls (-0.98mm,0.92mm) and (-1.24mm,0.28mm) .. (-1.8mm,0mm) .. controls (-1.24mm,-0.28mm) and (-0.98mm,-0.92mm) .. (-1.01mm,-1.27mm) .. controls (-1.38mm,-1.15mm) and (-1.8mm,-0.62mm) .. (-1.8mm,0mm) .. controls (-1.9mm,0.32mm) and (-2.35mm,0.22mm) .. (-2.6mm,0mm) .. controls (-2.35mm,-0.22mm) and (-1.9mm,-0.32mm) .. (-1.8mm,0mm)' },
 };
 
 function hasStyleOverrides(node: CanvasNode): boolean {
@@ -637,6 +1030,12 @@ function variantPicDef(name: string, node: CanvasNode): string {
 		opts.push(`fill=${fC || 'white'}`);
 		body.push(`\\draw[${opts.join(', ')}] ${spec.path};`);
 		(spec.details || []).forEach((d) => body.push(d));
+	} else if (spec.kind === 'strokes') {
+		// Circuit/physics symbols: pure strokes — recolour + re-width only, the
+		// fill control never applies (there is no filled body to paint).
+		const opts = [sC, lwOpt || 'thick', spec.tip].filter(Boolean);
+		if (spec.path) body.push(`\\draw[${opts.join(', ')}] ${spec.path};`);
+		(spec.details || []).forEach((d) => body.push(d));
 	} else {
 		// nodeshape (cloud): \node[cloud, draw, ...] — colours as node options.
 		const o = ['cloud'];
@@ -649,6 +1048,15 @@ function variantPicDef(name: string, node: CanvasNode): string {
 		(spec.details || []).forEach((d) => body.push(d));
 	}
 	return `  ${name}/.pic={\n    ${body.join('\n    ')}\n  },`;
+}
+
+/**
+ * Style-override kind of an icon pic (PIC_SPEC). The canvas view reads this to
+ * keep its inline fill/stroke painting in step with what the export emits —
+ * 'strokes' symbols have no fill at all.
+ */
+export function iconStyleKind(type: CanvasNodeType): PicSpec['kind'] | undefined {
+	return PIC_SPEC[type]?.kind;
 }
 
 /** All variant pic defs the model needs (deduped, deterministic order). */
@@ -867,6 +1275,57 @@ const ICON_PICS: Partial<Record<CanvasNodeType, { pic: string; w: number; h: num
 	modem:   { pic: 'modem',     w: 8,  h: 8,  labelYmm: -5 },
 	vpn:     { pic: 'padlock',   w: 7,  h: 9,  labelYmm: -6 },
 	monitor: { pic: 'monitor',   w: 10, h: 8,  labelYmm: -6 },
+	resistor: { pic: 'resistor', w: 12, h: 3, labelYmm: -4 },
+	reszig: { pic: 'reszig', w: 12, h: 3.5, labelYmm: -4.2 },
+	capacitor: { pic: 'capacitor', w: 12, h: 5, labelYmm: -5.2 },
+	ecap: { pic: 'ecap', w: 12, h: 5, labelYmm: -5.2 },
+	inductor: { pic: 'inductor', w: 12, h: 2, labelYmm: -3.5 },
+	transformer: { pic: 'transformer', w: 4.5, h: 6, labelYmm: -5.4 },
+	diode: { pic: 'diode', w: 12, h: 4, labelYmm: -4.5 },
+	led: { pic: 'led', w: 12, h: 5.5, labelYmm: -5.1 },
+	battery: { pic: 'battery', w: 12, h: 5, labelYmm: -5.2 },
+	ground: { pic: 'ground', w: 4.5, h: 4.5, labelYmm: -4.6 },
+	acsource: { pic: 'acsource', w: 12, h: 6, labelYmm: -5.6 },
+	vsource: { pic: 'vsource', w: 12, h: 6, labelYmm: -5.6 },
+	isource: { pic: 'isource', w: 12, h: 6, labelYmm: -5.6 },
+	spst: { pic: 'spst', w: 12, h: 3.5, labelYmm: -4.1 },
+	npn: { pic: 'npn', w: 7, h: 7.5, labelYmm: -6.2 },
+	nmos: { pic: 'nmos', w: 6.5, h: 7.5, labelYmm: -6.2 },
+	opamp: { pic: 'opamp', w: 12, h: 7.5, labelYmm: -6.2 },
+	andgate: { pic: 'andgate', w: 12, h: 6, labelYmm: -5.4 },
+	orgate: { pic: 'orgate', w: 12, h: 6, labelYmm: -5.4 },
+	notgate: { pic: 'notgate', w: 12, h: 5, labelYmm: -5.2 },
+	nandgate: { pic: 'nandgate', w: 12, h: 6, labelYmm: -5.4 },
+	xorgate: { pic: 'xorgate', w: 12, h: 6, labelYmm: -5.4 },
+	chip: { pic: 'chip', w: 12, h: 6, labelYmm: -5.6 },
+	motor: { pic: 'motor', w: 12, h: 6, labelYmm: -5.6 },
+	axes: { pic: 'axes', w: 6.5, h: 6.5, labelYmm: -5.8 },
+	mass: { pic: 'mass', w: 10, h: 5.5, labelYmm: -5.35 },
+	pulley: { pic: 'pulley', w: 5, h: 6.5, labelYmm: -5.8 },
+	spring: { pic: 'spring', w: 12, h: 3.5, labelYmm: -4.3 },
+	pendulum: { pic: 'pendulum', w: 5, h: 6, labelYmm: -5.6 },
+	incline: { pic: 'incline', w: 8, h: 4.5, labelYmm: -4.8 },
+	projectile: { pic: 'projectile', w: 10, h: 4, labelYmm: -4.5 },
+	wave: { pic: 'wave', w: 11, h: 4.5, labelYmm: -4.6 },
+	lensconvex: { pic: 'lensconvex', w: 11, h: 6.5, labelYmm: -5.8 },
+	lensconcave: { pic: 'lensconcave', w: 11, h: 6.5, labelYmm: -5.8 },
+	prism: { pic: 'prism', w: 10.5, h: 5, labelYmm: -5 },
+	mirror: { pic: 'mirror', w: 3, h: 6, labelYmm: -5.6 },
+	atom: { pic: 'atom', w: 7, h: 7, labelYmm: -6 },
+	orbit: { pic: 'orbit', w: 9.5, h: 5, labelYmm: -5.2 },
+	dipole: { pic: 'dipole', w: 10, h: 4, labelYmm: -4.5 },
+	monopole: { pic: 'monopole', w: 7, h: 5, labelYmm: -5.2 },
+	loop: { pic: 'loop', w: 6, h: 7, labelYmm: -6 },
+	patch: { pic: 'patch', w: 9, h: 4, labelYmm: -4.5 },
+	horn: { pic: 'horn', w: 10, h: 6, labelYmm: -5.6 },
+	dish: { pic: 'dish', w: 3.5, h: 6.5, labelYmm: -5.8 },
+	yagi: { pic: 'yagi', w: 9, h: 5, labelYmm: -5.2 },
+	array: { pic: 'array', w: 10, h: 4, labelYmm: -4.6 },
+	lensant: { pic: 'lensant', w: 10.5, h: 6, labelYmm: -5.6 },
+	waveguide: { pic: 'waveguide', w: 8, h: 5.5, labelYmm: -5.3 },
+	coax: { pic: 'coax', w: 6.5, h: 6.5, labelYmm: -5.8 },
+	emwave: { pic: 'emwave', w: 11, h: 4.5, labelYmm: -4.8 },
+	pattern: { pic: 'pattern', w: 6, h: 3.5, labelYmm: -4.3 },
 };
 
 /**
@@ -1633,10 +2092,25 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
  * (drawGlyph), a snippet case (nodeSnippet) and a parse pattern
  * (parseElementSnippet). See README → "Extending the canvas".
  */
+/**
+ * Library section id: one sidebar section per category, in CANVAS_CATEGORIES
+ * order, and the Inspector's shape dropdown groups by the same ids.
+ */
+export type CanvasCategory = 'network' | 'basic' | 'electrical' | 'physics' | 'em';
+
+/** Library sections in display order (dialog sidebar + inspector shape groups). */
+export const CANVAS_CATEGORIES: Array<{ id: CanvasCategory; label: string }> = [
+	{ id: 'network', label: 'Network' },
+	{ id: 'basic', label: 'Basic' },
+	{ id: 'electrical', label: 'Electrical & Electronic' },
+	{ id: 'physics', label: 'Physics' },
+	{ id: 'em', label: 'EM & Antenna' },
+];
+
 export interface CanvasTypeDef {
 	type: CanvasNodeType;
 	label: string;
-	category: 'network' | 'basic';
+	category: CanvasCategory;
 	/** Auto-label prefix ('' = none). */
 	autoPrefix: string;
 	rx: number;
@@ -1660,6 +2134,57 @@ export const CANVAS_TYPES: CanvasTypeDef[] = [
 	{ type: 'modem', label: 'Modem', category: 'network', autoPrefix: 'MDM', rx: 15, ry: 17 }, // box+antenna ~6.4 × 6mm
 	{ type: 'vpn', label: 'VPN', category: 'network', autoPrefix: 'VPN', rx: 12, ry: 18 }, // padlock ~5.2 × 7.2mm
 	{ type: 'monitor', label: 'Monitor', category: 'network', autoPrefix: 'MON', rx: 18, ry: 16 }, // screen+stand 8 × 6.3mm
+	{ type: 'resistor', label: 'Resistor', category: 'electrical', autoPrefix: 'R', rx: 24.75, ry: 4.5 },
+	{ type: 'reszig', label: 'Resistor (US)', category: 'electrical', autoPrefix: 'R', rx: 24.75, ry: 5.4 },
+	{ type: 'capacitor', label: 'Capacitor', category: 'electrical', autoPrefix: 'C', rx: 24.75, ry: 9.9 },
+	{ type: 'ecap', label: 'Capacitor (polar)', category: 'electrical', autoPrefix: 'C', rx: 24.75, ry: 9.9 },
+	{ type: 'inductor', label: 'Inductor', category: 'electrical', autoPrefix: 'L', rx: 24.75, ry: 2 },
+	{ type: 'transformer', label: 'Transformer', category: 'electrical', autoPrefix: 'T', rx: 8.1, ry: 10.8 },
+	{ type: 'diode', label: 'Diode', category: 'electrical', autoPrefix: 'D', rx: 24.75, ry: 6.75 },
+	{ type: 'led', label: 'LED', category: 'electrical', autoPrefix: 'LED', rx: 24.75, ry: 9.45 },
+	{ type: 'battery', label: 'Battery', category: 'electrical', autoPrefix: 'BT', rx: 24.75, ry: 9.9 },
+	{ type: 'ground', label: 'Ground', category: 'electrical', autoPrefix: 'GND', rx: 7.65, ry: 7.2 },
+	{ type: 'acsource', label: 'AC source', category: 'electrical', autoPrefix: 'V', rx: 24.75, ry: 11.7 },
+	{ type: 'vsource', label: 'DC source', category: 'electrical', autoPrefix: 'V', rx: 24.75, ry: 11.7 },
+	{ type: 'isource', label: 'Current source', category: 'electrical', autoPrefix: 'I', rx: 24.75, ry: 11.7 },
+	{ type: 'spst', label: 'Switch', category: 'electrical', autoPrefix: 'S', rx: 24.75, ry: 5 },
+	{ type: 'npn', label: 'BJT (NPN)', category: 'electrical', autoPrefix: 'Q', rx: 13.95, ry: 14.4 },
+	{ type: 'nmos', label: 'MOSFET (N)', category: 'electrical', autoPrefix: 'Q', rx: 12.6, ry: 14.4 },
+	{ type: 'opamp', label: 'Op-amp', category: 'electrical', autoPrefix: 'U', rx: 24.75, ry: 14.4 },
+	{ type: 'andgate', label: 'AND gate', category: 'electrical', autoPrefix: 'U', rx: 24.75, ry: 10.8 },
+	{ type: 'orgate', label: 'OR gate', category: 'electrical', autoPrefix: 'U', rx: 24.75, ry: 10.8 },
+	{ type: 'notgate', label: 'NOT gate', category: 'electrical', autoPrefix: 'U', rx: 24.75, ry: 9.9 },
+	{ type: 'nandgate', label: 'NAND gate', category: 'electrical', autoPrefix: 'U', rx: 24.75, ry: 10.8 },
+	{ type: 'xorgate', label: 'XOR gate', category: 'electrical', autoPrefix: 'U', rx: 24.75, ry: 10.8 },
+	{ type: 'chip', label: 'IC chip', category: 'electrical', autoPrefix: 'IC', rx: 24.75, ry: 11.7 },
+	{ type: 'motor', label: 'Motor', category: 'electrical', autoPrefix: 'M', rx: 24.75, ry: 11.7 },
+	{ type: 'axes', label: 'Axes', category: 'physics', autoPrefix: 'AX', rx: 12.6, ry: 12.6 },
+	{ type: 'mass', label: 'Mass block', category: 'physics', autoPrefix: 'm', rx: 20.25, ry: 10.35 },
+	{ type: 'pulley', label: 'Pulley', category: 'physics', autoPrefix: 'PUL', rx: 9.9, ry: 12.6 },
+	{ type: 'spring', label: 'Spring', category: 'physics', autoPrefix: 'SPR', rx: 24.75, ry: 5.85 },
+	{ type: 'pendulum', label: 'Pendulum', category: 'physics', autoPrefix: 'PEN', rx: 9.2, ry: 11.7 },
+	{ type: 'incline', label: 'Inclined plane', category: 'physics', autoPrefix: 'INC', rx: 15.75, ry: 8.1 },
+	{ type: 'projectile', label: 'Projectile', category: 'physics', autoPrefix: 'PRJ', rx: 20.25, ry: 6.53 },
+	{ type: 'wave', label: 'Wave', category: 'physics', autoPrefix: 'W', rx: 22.5, ry: 7.2 },
+	{ type: 'lensconvex', label: 'Convex lens', category: 'physics', autoPrefix: 'LENS', rx: 22.5, ry: 12.6 },
+	{ type: 'lensconcave', label: 'Concave lens', category: 'physics', autoPrefix: 'LENS', rx: 22.5, ry: 12.6 },
+	{ type: 'prism', label: 'Prism', category: 'physics', autoPrefix: 'PRISM', rx: 21.6, ry: 9 },
+	{ type: 'mirror', label: 'Concave mirror', category: 'physics', autoPrefix: 'MIR', rx: 4.5, ry: 11.7 },
+	{ type: 'atom', label: 'Atom', category: 'physics', autoPrefix: 'AT', rx: 13.5, ry: 13.5 },
+	{ type: 'orbit', label: 'Orbit', category: 'physics', autoPrefix: 'ORB', rx: 20, ry: 9.9 },
+	{ type: 'dipole', label: 'Dipole', category: 'em', autoPrefix: 'DIP', rx: 20.7, ry: 6.75 },
+	{ type: 'monopole', label: 'Monopole', category: 'em', autoPrefix: 'MON', rx: 13.5, ry: 9.9 },
+	{ type: 'loop', label: 'Loop antenna', category: 'em', autoPrefix: 'LOOP', rx: 11.7, ry: 13.5 },
+	{ type: 'patch', label: 'Patch antenna', category: 'em', autoPrefix: 'PAT', rx: 18, ry: 6.75 },
+	{ type: 'horn', label: 'Horn antenna', category: 'em', autoPrefix: 'HORN', rx: 19.8, ry: 11.7 },
+	{ type: 'dish', label: 'Parabolic dish', category: 'em', autoPrefix: 'DISH', rx: 6.3, ry: 12.6 },
+	{ type: 'yagi', label: 'Yagi antenna', category: 'em', autoPrefix: 'YAGI', rx: 18, ry: 9.9 },
+	{ type: 'array', label: 'Phased array', category: 'em', autoPrefix: 'ARRY', rx: 19.8, ry: 7.2 },
+	{ type: 'lensant', label: 'Lens antenna', category: 'em', autoPrefix: 'LENS', rx: 21.4, ry: 11.7 },
+	{ type: 'waveguide', label: 'Waveguide', category: 'em', autoPrefix: 'WG', rx: 15.75, ry: 10.35 },
+	{ type: 'coax', label: 'Coax', category: 'em', autoPrefix: 'COAX', rx: 12.6, ry: 12.6 },
+	{ type: 'emwave', label: 'EM wave', category: 'em', autoPrefix: 'EM', rx: 22.5, ry: 8.1 },
+	{ type: 'pattern', label: 'Radiation pattern', category: 'em', autoPrefix: 'PAT', rx: 11.7, ry: 5.7 },
 	{ type: 'rect', label: 'Rectangle', category: 'basic', autoPrefix: 'RECT', rx: 27, ry: 18 }, // brect 12 × 8mm
 	{ type: 'circle', label: 'Circle', category: 'basic', autoPrefix: 'CIRC', rx: 18, ry: 18 }, // bcirc 8mm
 	{ type: 'diamond', label: 'Diamond', category: 'basic', autoPrefix: 'DIA', rx: 31.5, ry: 15.75 }, // bdiamond ~14 × 7mm
@@ -1680,7 +2205,7 @@ export interface LibraryItem {
 	/** Node type for placeable elements, or the tool id for connectors. */
 	id: string;
 	label: string;
-	category: 'network' | 'basic';
+	category: CanvasCategory;
 	/** 'node' = places an element; 'edge' = activates the connect tool. */
 	kind: 'node' | 'edge';
 	/** For kind='edge': dashed (BGP-style) connector. */
@@ -1721,6 +2246,57 @@ export const CANVAS_LIBRARY: LibraryItem[] = [
 	{ id: 'modem', label: 'Modem', category: 'network', kind: 'node', preview: iconPreview('modem', 'MDM1') },
 	{ id: 'vpn', label: 'VPN', category: 'network', kind: 'node', preview: iconPreview('vpn', 'VPN1') },
 	{ id: 'monitor', label: 'Monitor', category: 'network', kind: 'node', preview: iconPreview('monitor', 'MON1') },
+	{ id: 'resistor', label: 'Resistor', category: 'electrical', kind: 'node', preview: iconPreview('resistor', 'R1') },
+	{ id: 'reszig', label: 'Resistor (US)', category: 'electrical', kind: 'node', preview: iconPreview('reszig', 'R2') },
+	{ id: 'capacitor', label: 'Capacitor', category: 'electrical', kind: 'node', preview: iconPreview('capacitor', 'C1') },
+	{ id: 'ecap', label: 'Capacitor (polar)', category: 'electrical', kind: 'node', preview: iconPreview('ecap', 'C2') },
+	{ id: 'inductor', label: 'Inductor', category: 'electrical', kind: 'node', preview: iconPreview('inductor', 'L1') },
+	{ id: 'transformer', label: 'Transformer', category: 'electrical', kind: 'node', preview: iconPreview('transformer', 'T1') },
+	{ id: 'diode', label: 'Diode', category: 'electrical', kind: 'node', preview: iconPreview('diode', 'D1') },
+	{ id: 'led', label: 'LED', category: 'electrical', kind: 'node', preview: iconPreview('led', 'LED1') },
+	{ id: 'battery', label: 'Battery', category: 'electrical', kind: 'node', preview: iconPreview('battery', 'BT1') },
+	{ id: 'ground', label: 'Ground', category: 'electrical', kind: 'node', preview: iconPreview('ground', 'GND') },
+	{ id: 'acsource', label: 'AC source', category: 'electrical', kind: 'node', preview: iconPreview('acsource', 'V1') },
+	{ id: 'vsource', label: 'DC source', category: 'electrical', kind: 'node', preview: iconPreview('vsource', 'V2') },
+	{ id: 'isource', label: 'Current source', category: 'electrical', kind: 'node', preview: iconPreview('isource', 'I1') },
+	{ id: 'spst', label: 'Switch', category: 'electrical', kind: 'node', preview: iconPreview('spst', 'S1') },
+	{ id: 'npn', label: 'BJT (NPN)', category: 'electrical', kind: 'node', preview: iconPreview('npn', 'Q1') },
+	{ id: 'nmos', label: 'MOSFET (N)', category: 'electrical', kind: 'node', preview: iconPreview('nmos', 'Q2') },
+	{ id: 'opamp', label: 'Op-amp', category: 'electrical', kind: 'node', preview: iconPreview('opamp', 'U1') },
+	{ id: 'andgate', label: 'AND gate', category: 'electrical', kind: 'node', preview: iconPreview('andgate', 'U2') },
+	{ id: 'orgate', label: 'OR gate', category: 'electrical', kind: 'node', preview: iconPreview('orgate', 'U3') },
+	{ id: 'notgate', label: 'NOT gate', category: 'electrical', kind: 'node', preview: iconPreview('notgate', 'U4') },
+	{ id: 'nandgate', label: 'NAND gate', category: 'electrical', kind: 'node', preview: iconPreview('nandgate', 'U5') },
+	{ id: 'xorgate', label: 'XOR gate', category: 'electrical', kind: 'node', preview: iconPreview('xorgate', 'U6') },
+	{ id: 'chip', label: 'IC chip', category: 'electrical', kind: 'node', preview: iconPreview('chip', 'IC1') },
+	{ id: 'motor', label: 'Motor', category: 'electrical', kind: 'node', preview: iconPreview('motor', 'M1') },
+	{ id: 'axes', label: 'Axes', category: 'physics', kind: 'node', preview: iconPreview('axes', '') },
+	{ id: 'mass', label: 'Mass block', category: 'physics', kind: 'node', preview: iconPreview('mass', 'm') },
+	{ id: 'pulley', label: 'Pulley', category: 'physics', kind: 'node', preview: iconPreview('pulley', 'P1') },
+	{ id: 'spring', label: 'Spring', category: 'physics', kind: 'node', preview: iconPreview('spring', 'k') },
+	{ id: 'pendulum', label: 'Pendulum', category: 'physics', kind: 'node', preview: iconPreview('pendulum', 'L') },
+	{ id: 'incline', label: 'Inclined plane', category: 'physics', kind: 'node', preview: iconPreview('incline', '$\\theta$') },
+	{ id: 'projectile', label: 'Projectile', category: 'physics', kind: 'node', preview: iconPreview('projectile', '$v_0$') },
+	{ id: 'wave', label: 'Wave', category: 'physics', kind: 'node', preview: iconPreview('wave', '$\\lambda$') },
+	{ id: 'lensconvex', label: 'Convex lens', category: 'physics', kind: 'node', preview: iconPreview('lensconvex', 'L1') },
+	{ id: 'lensconcave', label: 'Concave lens', category: 'physics', kind: 'node', preview: iconPreview('lensconcave', 'L2') },
+	{ id: 'prism', label: 'Prism', category: 'physics', kind: 'node', preview: iconPreview('prism', 'P1') },
+	{ id: 'mirror', label: 'Concave mirror', category: 'physics', kind: 'node', preview: iconPreview('mirror', 'M1') },
+	{ id: 'atom', label: 'Atom', category: 'physics', kind: 'node', preview: iconPreview('atom', 'AT1') },
+	{ id: 'orbit', label: 'Orbit', category: 'physics', kind: 'node', preview: iconPreview('orbit', 'OR1') },
+	{ id: 'dipole', label: 'Dipole', category: 'em', kind: 'node', preview: iconPreview('dipole', 'DIP') },
+	{ id: 'monopole', label: 'Monopole', category: 'em', kind: 'node', preview: iconPreview('monopole', 'MON') },
+	{ id: 'loop', label: 'Loop antenna', category: 'em', kind: 'node', preview: iconPreview('loop', 'LOOP') },
+	{ id: 'patch', label: 'Patch antenna', category: 'em', kind: 'node', preview: iconPreview('patch', 'PATCH') },
+	{ id: 'horn', label: 'Horn antenna', category: 'em', kind: 'node', preview: iconPreview('horn', 'HORN') },
+	{ id: 'dish', label: 'Parabolic dish', category: 'em', kind: 'node', preview: iconPreview('dish', 'DISH') },
+	{ id: 'yagi', label: 'Yagi antenna', category: 'em', kind: 'node', preview: iconPreview('yagi', 'YAGI') },
+	{ id: 'array', label: 'Phased array', category: 'em', kind: 'node', preview: iconPreview('array', 'ARRAY') },
+	{ id: 'lensant', label: 'Lens antenna', category: 'em', kind: 'node', preview: iconPreview('lensant', 'LENS') },
+	{ id: 'waveguide', label: 'Waveguide', category: 'em', kind: 'node', preview: iconPreview('waveguide', 'WG') },
+	{ id: 'coax', label: 'Coax', category: 'em', kind: 'node', preview: iconPreview('coax', 'COAX') },
+	{ id: 'emwave', label: 'EM wave', category: 'em', kind: 'node', preview: iconPreview('emwave', 'EM') },
+	{ id: 'pattern', label: 'Radiation pattern', category: 'em', kind: 'node', preview: iconPreview('pattern', 'PAT') },
 	{ id: 'rect', label: 'Rectangle', category: 'basic', kind: 'node', preview: '\\node[brect] (x) at (0,0) {};' },
 	{ id: 'circle', label: 'Circle', category: 'basic', kind: 'node', preview: '\\node[bcirc] (x) at (0,0) {};' },
 	{ id: 'diamond', label: 'Diamond', category: 'basic', kind: 'node', preview: '\\node[bdiamond] (x) at (0,0) {};' },
@@ -1752,6 +2328,17 @@ const PIC_TO_TYPE: Record<string, CanvasNodeType> = {
 	host: 'host', cloudicon: 'cloud', boxicon: 'box',
 	database: 'database', laptop: 'laptop', mobile: 'mobile', printer: 'printer',
 	wifiap: 'ap', globe: 'internet', modem: 'modem', padlock: 'vpn', monitor: 'monitor',
+	resistor: 'resistor', reszig: 'reszig', capacitor: 'capacitor', ecap: 'ecap',
+	inductor: 'inductor', transformer: 'transformer', diode: 'diode', led: 'led', battery: 'battery',
+	ground: 'ground', acsource: 'acsource', vsource: 'vsource', isource: 'isource', spst: 'spst',
+	npn: 'npn', nmos: 'nmos', opamp: 'opamp', andgate: 'andgate', orgate: 'orgate',
+	notgate: 'notgate', nandgate: 'nandgate', xorgate: 'xorgate', chip: 'chip', motor: 'motor',
+	axes: 'axes', mass: 'mass', pulley: 'pulley', spring: 'spring', pendulum: 'pendulum',
+	incline: 'incline', projectile: 'projectile', wave: 'wave', lensconvex: 'lensconvex',
+	lensconcave: 'lensconcave', prism: 'prism', mirror: 'mirror', atom: 'atom', orbit: 'orbit',
+	dipole: 'dipole', monopole: 'monopole', loop: 'loop', patch: 'patch', horn: 'horn', dish: 'dish',
+	yagi: 'yagi', array: 'array', lensant: 'lensant', waveguide: 'waveguide', coax: 'coax',
+	emwave: 'emwave', pattern: 'pattern',
 };
 
 const LEGACY_STYLE_TO_TYPE: Record<string, CanvasNodeType> = {

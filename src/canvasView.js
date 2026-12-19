@@ -392,7 +392,19 @@
 	NODE_DEFS.image = { rx: 40, ry: 25, label: 'Image' };
 	var ICON_TYPES = { router: 1, switch: 1, firewall: 1, server: 1, host: 1, cloud: 1, box: 1,
 		database: 1, laptop: 1, mobile: 1, printer: 1, ap: 1, internet: 1,
-		modem: 1, vpn: 1, monitor: 1, image: 1 };
+		modem: 1, vpn: 1, monitor: 1, image: 1,
+		// Electrical & Electronic library
+		resistor: 1, reszig: 1, capacitor: 1, ecap: 1, inductor: 1, transformer: 1,
+		diode: 1, led: 1, battery: 1, ground: 1, acsource: 1, vsource: 1,
+		isource: 1, spst: 1, npn: 1, nmos: 1, opamp: 1, andgate: 1, orgate: 1,
+		notgate: 1, nandgate: 1, xorgate: 1, chip: 1, motor: 1,
+		// Physics library
+		axes: 1, mass: 1, pulley: 1, spring: 1, pendulum: 1, incline: 1,
+		projectile: 1, wave: 1, lensconvex: 1, lensconcave: 1, prism: 1,
+		mirror: 1, atom: 1, orbit: 1,
+		// EM & Antenna library
+		dipole: 1, monopole: 1, loop: 1, patch: 1, horn: 1, dish: 1, yagi: 1,
+		array: 1, lensant: 1, waveguide: 1, coax: 1, emwave: 1, pattern: 1 };
 	var AUTO_LABEL_PREFIX = {};
 	tikzGen.CANVAS_TYPES.forEach(function (t) { AUTO_LABEL_PREFIX[t.type] = t.autoPrefix; });
 
@@ -959,6 +971,251 @@
 			g.appendChild(el('rect', { x: -2.7, y: 2.25, width: 5.4, height: 6.75, 'class': 'glyph-silhouette' })); // neck
 			g.appendChild(el('polygon', { points: '-9.9,12.6 9.9,12.6 6.3,9 -6.3,9', 'class': 'glyph-silhouette' })); // base
 			g.appendChild(el('rect', { x: -14.4, y: -12.15, width: 28.8, height: 10.8, 'class': 'glyph-fg-w' })); // screen
+		} else if (type === 'resistor') {
+			g.appendChild(el('rect', { x: -11.25, y: -4.5, width: 22.5, height: 9, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-24.75, 0, -11.25, 0, { 'class': 'glyph-arc' }));
+			g.appendChild(line(11.25, 0, 24.75, 0, { 'class': 'glyph-arc' }));
+		} else if (type === 'reszig') {
+			g.appendChild(el('path', { d: 'M-24.75,0 L-15.75,0 L-13.14,-5.4 L-7.88,5.4 L-2.61,-5.4 L2.61,5.4 L7.88,-5.4 L13.14,5.4 L15.75,0 L24.75,0', 'class': 'glyph-body glyph-arc' }));
+		} else if (type === 'capacitor') {
+			g.appendChild(el('path', { d: 'M-24.75,0 L-3.15,0 M-3.15,-9.9 L-3.15,9.9 M3.15,-9.9 L3.15,9.9 M3.15,0 L24.75,0', 'class': 'glyph-body glyph-arc' }));
+		} else if (type === 'ecap') {
+			g.appendChild(el('path', { d: 'M-24.75,0 L-3.15,0 M-3.15,-9.9 L-3.15,9.9 M4.95,9.9 C9,0 9,0 4.95,-9.9 M8.01,0 L24.75,0', 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(line(-12.15, -6.75, -7.65, -6.75, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-9.9, -4.5, -9.9, -9, { 'class': 'glyph-arc' }));
+		} else if (type === 'inductor') {
+			g.appendChild(el('path', { d: 'M-24.75,1.98 L-15.75,1.98 a3.94,3.94 0 0 1 7.875,0 a3.94,3.94 0 0 1 7.875,0 a3.94,3.94 0 0 1 7.875,0 a3.94,3.94 0 0 1 7.875,0 L24.75,1.98', 'class': 'glyph-body glyph-arc' }));
+		} else if (type === 'transformer') {
+			g.appendChild(el('path', { d: 'M-4.5,10.8 a3.6,3.6 0 0 1 0,-7.2 a3.6,3.6 0 0 1 0,-7.2 a3.6,3.6 0 0 1 0,-7.2', 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(el('path', { d: 'M4.5,10.8 a3.6,3.6 0 0 0 0,-7.2 a3.6,3.6 0 0 0 0,-7.2 a3.6,3.6 0 0 0 0,-7.2', 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(line(-1.35, -10.8, -1.35, 10.8, { 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(line(1.35, -10.8, 1.35, 10.8, { 'class': 'glyph-body glyph-arc' }));
+		} else if (type === 'diode') {
+			g.appendChild(el('polygon', { points: '-6.75,-6.75 6.75,0 -6.75,6.75', 'class': 'glyph-body glyph-silhouette' }));
+			g.appendChild(line(6.75, -6.75, 6.75, 6.75, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-24.75, 0, -6.75, 0, { 'class': 'glyph-arc' }));
+			g.appendChild(line(6.75, 0, 24.75, 0, { 'class': 'glyph-arc' }));
+		} else if (type === 'led') {
+			g.appendChild(el('polygon', { points: '-6.75,-4.05 6.75,2.7 -6.75,9.45', 'class': 'glyph-body glyph-silhouette' }));
+			g.appendChild(line(6.75, -4.05, 6.75, 9.45, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-24.75, 2.7, -6.75, 2.7, { 'class': 'glyph-arc' }));
+			g.appendChild(line(6.75, 2.7, 24.75, 2.7, { 'class': 'glyph-arc' }));
+			g.appendChild(line(0.9, -4.95, 5.4, -9.45, { 'class': 'glyph-arc' }));
+			arrowHead(g, 5.4, -9.45, 0.9, -4.95, 'glyph-arc-dot', 4.5, 2.2);
+			g.appendChild(line(4.5, -3.6, 9, -8.1, { 'class': 'glyph-arc' }));
+			arrowHead(g, 9, -8.1, 4.5, -3.6, 'glyph-arc-dot', 4.5, 2.2);
+		} else if (type === 'battery') {
+			g.appendChild(el('path', { d: 'M-24.75,0 L-5.4,0 M-5.4,-9.9 L-5.4,9.9 M-1.8,-4.95 L-1.8,4.95 M1.8,-9.9 L1.8,9.9 M5.4,-4.95 L5.4,4.95 M5.4,0 L24.75,0', 'class': 'glyph-body glyph-arc' }));
+		} else if (type === 'ground') {
+			g.appendChild(el('path', { d: 'M0,-7.2 L0,0 M-7.65,0 L7.65,0 M-4.73,3.6 L4.73,3.6 M-2.25,7.2 L2.25,7.2', 'class': 'glyph-body glyph-arc' }));
+		} else if (type === 'acsource') {
+			g.appendChild(el('circle', { cx: 0, cy: 0, r: 11.7, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('path', { d: 'M-6.3,0 Q-3.15,-8.1 0,0 Q3.15,8.1 6.3,0', 'class': 'glyph-arc' }));
+			g.appendChild(line(-24.75, 0, -11.7, 0, { 'class': 'glyph-arc' }));
+			g.appendChild(line(11.7, 0, 24.75, 0, { 'class': 'glyph-arc' }));
+		} else if (type === 'vsource') {
+			g.appendChild(el('circle', { cx: 0, cy: 0, r: 11.7, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-3.6, -4.95, 3.6, -4.95, { 'class': 'glyph-arc' }));
+			g.appendChild(line(0, -1.35, 0, -8.55, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-3.6, 4.95, 3.6, 4.95, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-24.75, 0, -11.7, 0, { 'class': 'glyph-arc' }));
+			g.appendChild(line(11.7, 0, 24.75, 0, { 'class': 'glyph-arc' }));
+		} else if (type === 'isource') {
+			g.appendChild(el('circle', { cx: 0, cy: 0, r: 11.7, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(0, 6.3, 0, -6.3, { 'class': 'glyph-arc' }));
+			arrowHead(g, 0, -6.3, 0, 6.3, 'glyph-arc-dot', 5, 2.5);
+			g.appendChild(line(-24.75, 0, -11.7, 0, { 'class': 'glyph-arc' }));
+			g.appendChild(line(11.7, 0, 24.75, 0, { 'class': 'glyph-arc' }));
+		} else if (type === 'spst') {
+			g.appendChild(el('path', { d: 'M-24.75,3.15 L-9.9,3.15 L8.1,-4.95 M9.9,3.15 L24.75,3.15', 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(el('circle', { cx: -9.9, cy: 3.15, r: 1.58, 'class': 'glyph-arc-dot' }));
+			g.appendChild(el('circle', { cx: 9.9, cy: 3.15, r: 1.58, 'class': 'glyph-arc-dot' }));
+		} else if (type === 'npn') {
+			g.appendChild(el('path', { d: 'M3.15,-8.1 L3.15,8.1 M-13.95,0 L3.15,0 M3.15,-4.05 L13.95,-10.8 L13.95,-14.4', 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(line(3.15, 4.05, 13.95, 10.8, { 'class': 'glyph-arc' }));
+			arrowHead(g, 13.95, 10.8, 3.15, 4.05, 'glyph-arc-dot', 5, 2.5);
+			g.appendChild(line(13.95, 10.8, 13.95, 14.4, { 'class': 'glyph-arc' }));
+		} else if (type === 'nmos') {
+			g.appendChild(el('path', { d: 'M-12.6,0 L-2.25,0 M-2.25,-7.2 L-2.25,7.2 M0.45,-4.05 L0.45,-8.1 M0.45,-2.02 L0.45,2.02 M0.45,4.05 L0.45,8.1 M0.45,-6.08 L12.6,-6.08 L12.6,-14.4 M0.45,6.08 L12.6,6.08 L12.6,14.4 M12.6,0 L12.6,6.08', 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(line(12.6, 0, 0.45, 0, { 'class': 'glyph-arc' }));
+			arrowHead(g, 0.45, 0, 12.6, 0, 'glyph-arc-dot', 5, 2.5);
+		} else if (type === 'opamp') {
+			g.appendChild(el('polygon', { points: '-10.8,-14.4 -10.8,14.4 14.4,0', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-24.75, -7.2, -10.8, -7.2, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-24.75, 7.2, -10.8, 7.2, { 'class': 'glyph-arc' }));
+			g.appendChild(line(14.4, 0, 24.75, 0, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-9.23, -7.2, -5.63, -7.2, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-7.43, -5.4, -7.43, -9, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-9.23, 7.2, -5.63, 7.2, { 'class': 'glyph-arc' }));
+		} else if (type === 'andgate') {
+			g.appendChild(el('path', { d: 'M-11.7,-10.8 L0,-10.8 A10.8,10.8 0 0 1 0,10.8 L-11.7,10.8 Z', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-24.75, -5.4, -11.7, -5.4, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-24.75, 5.4, -11.7, 5.4, { 'class': 'glyph-arc' }));
+			g.appendChild(line(10.8, 0, 24.75, 0, { 'class': 'glyph-arc' }));
+		} else if (type === 'orgate') {
+			g.appendChild(el('path', { d: 'M-13.5,-10.8 C-9,-3.6 -9,3.6 -13.5,10.8 C0,10.8 7.2,5.4 11.7,0 C7.2,-5.4 0,-10.8 -13.5,-10.8 Z', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-24.75, -5.4, -11.02, -5.4, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-24.75, 5.4, -11.02, 5.4, { 'class': 'glyph-arc' }));
+			g.appendChild(line(11.7, 0, 24.75, 0, { 'class': 'glyph-arc' }));
+		} else if (type === 'notgate') {
+			g.appendChild(el('polygon', { points: '-10.8,-9.9 -10.8,9.9 6.3,0', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('circle', { cx: 9, cy: 0, r: 2.7, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-24.75, 0, -10.8, 0, { 'class': 'glyph-arc' }));
+			g.appendChild(line(11.7, 0, 24.75, 0, { 'class': 'glyph-arc' }));
+		} else if (type === 'nandgate') {
+			g.appendChild(el('path', { d: 'M-11.7,-10.8 L0,-10.8 A10.8,10.8 0 0 1 0,10.8 L-11.7,10.8 Z', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('circle', { cx: 13.5, cy: 0, r: 2.7, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-24.75, -5.4, -11.7, -5.4, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-24.75, 5.4, -11.7, 5.4, { 'class': 'glyph-arc' }));
+			g.appendChild(line(16.2, 0, 24.75, 0, { 'class': 'glyph-arc' }));
+		} else if (type === 'xorgate') {
+			g.appendChild(el('path', { d: 'M-11.7,-10.8 C-7.65,-3.6 -7.65,3.6 -11.7,10.8 C1.8,10.8 9,5.4 13.5,0 C9,-5.4 1.8,-10.8 -11.7,-10.8 Z', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('path', { d: 'M-15.3,-10.8 C-11.25,-3.6 -11.25,3.6 -15.3,10.8', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-24.75, -5.4, -13.05, -5.4, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-24.75, 5.4, -13.05, 5.4, { 'class': 'glyph-arc' }));
+			g.appendChild(line(13.5, 0, 24.75, 0, { 'class': 'glyph-arc' }));
+		} else if (type === 'chip') {
+			g.appendChild(el('rect', { x: -13.5, y: -11.7, width: 27, height: 23.4, 'class': 'glyph-body glyph-whitebody' }));
+			[-8.1, -2.7, 2.7, 8.1].forEach(function (py) {
+				g.appendChild(line(-24.75, py, -13.5, py, { 'class': 'glyph-arc' }));
+				g.appendChild(line(13.5, py, 24.75, py, { 'class': 'glyph-arc' }));
+			});
+			g.appendChild(el('circle', { cx: -9.45, cy: -7.65, r: 1.58, 'class': 'glyph-arc-dot' }));
+		} else if (type === 'motor') {
+			g.appendChild(el('circle', { cx: 0, cy: 0, r: 11.7, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('path', { d: 'M-4.5,4.05 L-4.5,-4.05 L0,0 L4.5,-4.05 L4.5,4.05', 'class': 'glyph-arc' }));
+			g.appendChild(line(-24.75, 0, -11.7, 0, { 'class': 'glyph-arc' }));
+			g.appendChild(line(11.7, 0, 24.75, 0, { 'class': 'glyph-arc' }));
+		} else if (type === 'axes') {
+			g.appendChild(line(-9.9, 9.9, 9, 9.9, { 'class': 'glyph-arc' }));
+			arrowHead(g, 9, 9.9, -9.9, 9.9, 'glyph-arc-dot', 5, 2.5);
+			g.appendChild(line(-9.9, 9.9, -9.9, -9, { 'class': 'glyph-arc' }));
+			arrowHead(g, -9.9, -9, -9.9, 9.9, 'glyph-arc-dot', 5, 2.5);
+			var axT = el('text', { x: 11.25, y: 12.4, 'class': 'glyph-arc-text' }); axT.textContent = 'x'; g.appendChild(axT);
+			var ayT = el('text', { x: -11.7, y: -11.2, 'class': 'glyph-arc-text' }); ayT.textContent = 'y'; g.appendChild(ayT);
+		} else if (type === 'mass') {
+			g.appendChild(el('rect', { x: -9.9, y: -10.35, width: 19.8, height: 17.1, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-20.25, 6.75, 20.25, 6.75, { 'class': 'glyph-arc' }));
+			[[-18.9, -15.3], [-13.5, -9.9], [-8.1, -4.5], [-2.7, 0.9], [2.7, 6.3], [8.1, 11.7], [13.5, 17.1]].forEach(function (hx) {
+				g.appendChild(line(hx[0], 10.35, hx[1], 6.75, { 'class': 'glyph-arc' }));
+			});
+		} else if (type === 'pulley') {
+			g.appendChild(line(-9.9, -12.6, 9.9, -12.6, { 'class': 'glyph-arc' }));
+			g.appendChild(line(0, -12.6, 0, -7.2, { 'class': 'glyph-arc' }));
+			g.appendChild(el('circle', { cx: 0, cy: -0.9, r: 6.3, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('circle', { cx: 0, cy: -0.9, r: 1.35, 'class': 'glyph-arc-dot' }));
+			g.appendChild(line(-6.3, -0.9, -6.3, 6.3, { 'class': 'glyph-arc' }));
+			g.appendChild(el('rect', { x: -9.9, y: 6.3, width: 7.2, height: 6.3, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(6.3, -0.9, 6.3, 5.4, { 'class': 'glyph-arc' }));
+		} else if (type === 'spring') {
+			g.appendChild(el('path', { d: 'M-24.75,0 L-17.1,0 L-13.95,-5.85 L-7.65,5.85 L-1.35,-5.85 L4.95,5.85 L11.25,-5.85 L17.1,0 L24.75,0', 'class': 'glyph-body glyph-arc' }));
+		} else if (type === 'pendulum') {
+			g.appendChild(line(-9, -11.7, 1.8, -11.7, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-3.6, -11.7, 5.85, 8.1, { 'class': 'glyph-arc' }));
+			g.appendChild(el('circle', { cx: 5.85, cy: 8.1, r: 3.38, 'class': 'glyph-body glyph-silhouette' }));
+			g.appendChild(line(-3.6, -11.7, -3.6, 8.1, { 'class': 'glyph-arc', 'stroke-dasharray': '4 3' }));
+		} else if (type === 'incline') {
+			g.appendChild(el('path', { d: 'M-15.75,8.1 L15.75,8.1 L15.75,-8.1 Z', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('path', { d: 'M9.45,8.1 A6.3,6.3 0 0 1 10.15,5.22', 'class': 'glyph-arc' }));
+		} else if (type === 'projectile') {
+			g.appendChild(el('path', { d: 'M-20.25,6.3 L20.25,6.3 M-16.2,6.3 C-7.2,-10.8 7.2,-10.8 16.2,6.3', 'class': 'glyph-body glyph-arc' }));
+			arrowHead(g, 16.2, 6.3, 7.2, -10.8, 'glyph-arc-dot', 5, 2.5);
+			[[-8.6, -3.33], [0, -6.53], [8.6, -3.33]].forEach(function (dp) {
+				g.appendChild(el('circle', { cx: dp[0], cy: dp[1], r: 1.35, 'class': 'glyph-arc-dot' }));
+			});
+		} else if (type === 'wave') {
+			g.appendChild(line(-22.5, 0, 22.5, 0, { 'class': 'glyph-arc' }));
+			g.appendChild(el('path', { d: 'M-22.5,0 Q-16.88,-14.4 -11.25,0 Q-5.63,14.4 0,0 Q5.63,-14.4 11.25,0 Q16.88,14.4 22.5,0', 'class': 'glyph-body glyph-arc' }));
+		} else if (type === 'lensconvex') {
+			g.appendChild(el('path', { d: 'M0,-12.6 A5.4,12.6 0 0 0 0,12.6 A5.4,12.6 0 0 0 0,-12.6 Z', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-22.5, 0, 22.5, 0, { 'class': 'glyph-arc', 'stroke-dasharray': '4 3' }));
+			g.appendChild(el('circle', { cx: -12.6, cy: 0, r: 1.26, 'class': 'glyph-arc-dot' }));
+			g.appendChild(el('circle', { cx: 12.6, cy: 0, r: 1.26, 'class': 'glyph-arc-dot' }));
+		} else if (type === 'lensconcave') {
+			g.appendChild(el('path', { d: 'M-4.5,-12.6 L4.5,-12.6 C1.35,-4.05 1.35,4.05 4.5,12.6 L-4.5,12.6 C-1.35,4.05 -1.35,-4.05 -4.5,-12.6 Z', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-22.5, 0, 22.5, 0, { 'class': 'glyph-arc', 'stroke-dasharray': '4 3' }));
+			g.appendChild(el('circle', { cx: -12.6, cy: 0, r: 1.26, 'class': 'glyph-arc-dot' }));
+			g.appendChild(el('circle', { cx: 12.6, cy: 0, r: 1.26, 'class': 'glyph-arc-dot' }));
+		} else if (type === 'prism') {
+			g.appendChild(el('polygon', { points: '-9.9,9.9 9.9,9.9 0,-9', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-21.6, 2.25, -4.73, -0.45, { 'class': 'glyph-arc' }));
+			arrowHead(g, -4.73, -0.45, -21.6, 2.25, 'glyph-arc-dot', 5, 2.5);
+			g.appendChild(line(-4.73, -0.45, 7.65, 4.95, { 'class': 'glyph-arc' }));
+			g.appendChild(line(7.65, 4.95, 21.6, 4.95, { 'class': 'glyph-arc' }));
+			arrowHead(g, 21.6, 4.95, 7.65, 4.95, 'glyph-arc-dot', 5, 2.5);
+		} else if (type === 'mirror') {
+			g.appendChild(el('path', { d: 'M-4.28,-11.7 A13.5,13.5 0 0 1 -4.28,11.7', 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(line(0.9, -1.58, 4.5, 2.03, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-4.5, -8.33, -0.9, -4.73, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-4.5, 5.18, -0.9, 8.78, { 'class': 'glyph-arc' }));
+		} else if (type === 'atom') {
+			[0, 60, 120].forEach(function (ang) {
+				g.appendChild(el('ellipse', { cx: 0, cy: 0, rx: 13.5, ry: 4.95, transform: 'rotate(' + ang + ')', 'class': 'glyph-body glyph-arc' }));
+			});
+			g.appendChild(el('circle', { cx: 0, cy: 0, r: 2.7, 'class': 'glyph-arc-dot' }));
+			g.appendChild(el('circle', { cx: 13.5, cy: 0, r: 1.35, 'class': 'glyph-arc-dot' }));
+		} else if (type === 'orbit') {
+			g.appendChild(el('ellipse', { cx: 0, cy: 0, rx: 18, ry: 9.9, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('circle', { cx: 0, cy: 0, r: 4.05, 'class': 'glyph-arc-dot' }));
+			g.appendChild(el('circle', { cx: 18, cy: 0, r: 2.03, 'class': 'glyph-arc-dot' }));
+		} else if (type === 'dipole') {
+			g.appendChild(el('path', { d: 'M-20.7,-6.75 L-2.25,-6.75 M2.25,-6.75 L20.7,-6.75 M-2.25,-6.75 L-2.25,2.57 M2.25,-6.75 L2.25,2.57', 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(el('circle', { cx: 0, cy: 4.05, r: 2.7, 'class': 'glyph-arc' }));
+		} else if (type === 'monopole') {
+			g.appendChild(el('path', { d: 'M0,-9.9 L0,6.3 M-13.5,6.3 L13.5,6.3', 'class': 'glyph-body glyph-arc' }));
+			[[-11.7, -8.1], [-6.3, -2.7], [-0.9, 2.7], [4.5, 8.1], [9.9, 13.5]].forEach(function (hx) {
+				g.appendChild(line(hx[0], 9.9, hx[1], 6.3, { 'class': 'glyph-arc' }));
+			});
+		} else if (type === 'loop') {
+			g.appendChild(el('circle', { cx: 0, cy: -1.8, r: 11.7, 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(line(-2.25, 9.68, -2.25, 13.5, { 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(line(2.25, 9.68, 2.25, 13.5, { 'class': 'glyph-body glyph-arc' }));
+		} else if (type === 'patch') {
+			g.appendChild(el('rect', { x: -18, y: -6.75, width: 36, height: 9, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-18, 2.25, 18, 2.25, { 'class': 'glyph-arc', 'stroke-width': 2.6 }));
+			g.appendChild(line(-11.7, -6.75, 11.7, -6.75, { 'class': 'glyph-arc' }));
+			g.appendChild(line(0, 2.25, 0, -6.75, { 'class': 'glyph-arc' }));
+			g.appendChild(line(0, 2.25, 0, 6.75, { 'class': 'glyph-arc' }));
+			g.appendChild(el('circle', { cx: 0, cy: 6.75, r: 1.58, 'class': 'glyph-arc-dot' }));
+		} else if (type === 'horn') {
+			g.appendChild(el('rect', { x: -20.7, y: -4.05, width: 11.7, height: 8.1, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('polygon', { points: '-9,4.05 18.9,-11.7 18.9,11.7 -9,-4.05', 'class': 'glyph-body glyph-whitebody' }));
+		} else if (type === 'dish') {
+			g.appendChild(el('path', { d: 'M6.3,-12.6 C-9.45,-5.85 -9.45,5.85 6.3,12.6', 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(line(6.3, -12.6, -3.15, 0, { 'class': 'glyph-arc' }));
+			g.appendChild(line(6.3, 12.6, -3.15, 0, { 'class': 'glyph-arc' }));
+			g.appendChild(el('circle', { cx: -3.15, cy: 0, r: 2.03, 'class': 'glyph-arc-dot' }));
+		} else if (type === 'yagi') {
+			g.appendChild(el('path', { d: 'M-18,0 L18,0 M-18,-9.9 L-18,9.9 M-7.2,-8.1 L-7.2,-1.13 M-7.2,1.13 L-7.2,8.1 M2.7,-6.75 L2.7,6.75 M10.8,-5.85 L10.8,5.85 M18,-4.95 L18,4.95', 'class': 'glyph-body glyph-arc' }));
+		} else if (type === 'array') {
+			g.appendChild(el('rect', { x: -19.8, y: -7.2, width: 39.6, height: 14.4, 'class': 'glyph-body glyph-whitebody' }));
+			[[-18, -11.7], [-8.1, -1.8], [1.8, 8.1], [11.7, 18]].forEach(function (px) {
+				g.appendChild(el('rect', { x: px[0], y: -3.15, width: 6.3, height: 6.3, 'class': 'glyph-arc-dot' }));
+			});
+		} else if (type === 'lensant') {
+			g.appendChild(el('polygon', { points: '-22.05,-3.15 -22.05,3.15 -16.2,0', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('path', { d: 'M0,-11.7 A4.5,11.7 0 0 0 0,11.7 A4.5,11.7 0 0 0 0,-11.7 Z', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(line(-16.2, 0, -3.78, -6.3, { 'class': 'glyph-arc' }));
+			g.appendChild(line(-16.2, 0, -3.78, 6.3, { 'class': 'glyph-arc' }));
+			g.appendChild(line(3.78, -6.3, 20.7, -6.3, { 'class': 'glyph-arc' }));
+			arrowHead(g, 20.7, -6.3, 3.78, -6.3, 'glyph-arc-dot', 5, 2.5);
+			g.appendChild(line(3.78, 6.3, 20.7, 6.3, { 'class': 'glyph-arc' }));
+			arrowHead(g, 20.7, 6.3, 3.78, 6.3, 'glyph-arc-dot', 5, 2.5);
+		} else if (type === 'waveguide') {
+			g.appendChild(el('rect', { x: -16.2, y: -5.85, width: 21.6, height: 16.2, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('polygon', { points: '-16.2,-5.85 -6.3,-10.35 15.3,-10.35 5.4,-5.85', 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('polygon', { points: '5.4,10.35 15.3,5.85 15.3,-10.35 5.4,-5.85', 'class': 'glyph-body glyph-whitebody' }));
+		} else if (type === 'coax') {
+			g.appendChild(el('circle', { cx: 0, cy: 0, r: 12.6, 'class': 'glyph-body glyph-whitebody' }));
+			g.appendChild(el('circle', { cx: 0, cy: 0, r: 7.2, 'class': 'glyph-arc' }));
+			g.appendChild(el('circle', { cx: 0, cy: 0, r: 2.25, 'class': 'glyph-arc-dot' }));
+		} else if (type === 'emwave') {
+			g.appendChild(line(-22.5, 0, 22.5, 0, { 'class': 'glyph-arc' }));
+			arrowHead(g, 22.5, 0, 12, 0, 'glyph-arc-dot', 5, 2.5);
+			g.appendChild(el('path', { d: 'M-18,0 C-17,-1.3 -14,-8.1 -12,-8.1 C-10,-8.1 -8,-2.7 -6,0 C-4,2.7 -2,8.1 0,8.1 C2,8.1 4,2.7 6,0 C8,-2.7 10,-8.1 12,-8.1 C14,-8.1 17,-1.3 18,0', 'class': 'glyph-body glyph-arc' }));
+			g.appendChild(el('path', { d: 'M-18,0 C-16.2,0.6 -9.3,3.4 -7.3,3.4 C-5.3,3.4 -6.4,1.1 -6,0 C-5.6,-1.1 -6.7,-3.4 -4.7,-3.4 C-2.7,-3.4 2.4,-1.1 6,0 C9.6,1.1 14.7,3.4 16.7,3.4 C18.7,3.4 17.8,0.6 18,0', 'class': 'glyph-body glyph-arc' }));
+		} else if (type === 'pattern') {
+			g.appendChild(el('path', { d: 'M-8.1,0 C-1.8,-3.51 7.2,-2.79 11.7,0 C7.2,2.79 -1.8,3.51 -8.1,0 C-8.1,-2.79 -6.21,-5.18 -4.55,-5.72 C-4.41,-4.14 -5.58,-1.26 -8.1,0 C-5.58,1.26 -4.41,4.14 -4.55,5.72 C-6.21,5.18 -8.1,2.79 -8.1,0 C-8.55,-1.44 -10.58,-0.99 -11.7,0 C-10.58,0.99 -8.55,1.44 -8.1,0 Z', 'class': 'glyph-body glyph-whitebody' }));
 		} else if (type === 'rect') {
 			// v0.9.6: dims-aware half-extents (nodeExtents honours widthCm/heightCm;
 			// with no dims set it equals the old NODE_DEFS d.rx/d.ry exactly).
@@ -1091,7 +1348,11 @@
 			// and/or glyph-silhouette; detail marks (white arrows, bricks) are
 			// left alone — the export variants keep them too.
 			var iconBody = ICON_TYPES[n.type] && n.type !== 'image';
-			var allowFill = shapeBody || textFrame || iconBody;
+			// Stroke-only symbols (PIC_SPEC kind 'strokes' — most circuit/physics
+			// glyphs) export no fill in their variant pic, so the canvas must not
+			// paint one either.
+			var strokeOnlyIcon = iconBody && tikzGen.iconStyleKind(n.type) === 'strokes';
+			var allowFill = (shapeBody || textFrame || iconBody) && !strokeOnlyIcon;
 			for (var bi = 0; bi < g.children.length; bi++) {
 				var bEl = g.children[bi];
 				var bCls = String(bEl.getAttribute ? bEl.getAttribute('class') || '' : '');
@@ -1136,16 +1397,12 @@
 	}
 
 	// Node families whose fill/stroke/width the canvas paints AND tikzGen exports.
-	// Pics/images (incl. 'box', which exports as \pic boxicon) stay fixed-colour —
-	// recoloring them is planned, see UI_PLAN.md.
+	// Every icon type is styleable (its PIC_SPEC variant pic carries the colours);
+	// imported 'image' nodes keep their own artwork.
 	function styleableNodeType(t) {
 		return t === 'rect' || t === 'circle' || t === 'diamond' || t === 'text'
 			|| isStrokeType(t)
-			|| t === 'router' || t === 'switch' || t === 'firewall' || t === 'server'
-			|| t === 'host' || t === 'cloud' || t === 'box'
-			|| t === 'database' || t === 'laptop' || t === 'mobile' || t === 'printer'
-			|| t === 'ap' || t === 'internet'
-			|| t === 'modem' || t === 'vpn' || t === 'monitor';
+			|| (ICON_TYPES[t] && t !== 'image');
 	}
 
 	// Drawn-stroke families: free `pts` geometry, stroke-colour overrides, label
@@ -2489,14 +2746,14 @@
 	}
 
 	function shapeOptions(current) {
-		var groups = [['Network', []], ['Basic', []]]; // filled from the type registry
-		tikzGen.CANVAS_TYPES.forEach(function (t) {
-			groups[t.category === 'network' ? 0 : 1][1].push(t.type);
-		});
+		// One <optgroup> per library category, in CANVAS_CATEGORIES order — the
+		// same registry that drives the Library sidebar sections.
 		var html = '';
-		groups.forEach(function (g) {
-			html += '<optgroup label="' + g[0] + '">';
-			g[1].forEach(function (t) { html += selOpt(t, NODE_DEFS[t].label, current); });
+		tikzGen.CANVAS_CATEGORIES.forEach(function (cat) {
+			var types = tikzGen.CANVAS_TYPES.filter(function (t) { return t.category === cat.id; });
+			if (!types.length) return;
+			html += '<optgroup label="' + escapeHtml(cat.label) + '">';
+			types.forEach(function (t) { html += selOpt(t.type, NODE_DEFS[t.type].label, current); });
 			html += '</optgroup>';
 		});
 		return html;

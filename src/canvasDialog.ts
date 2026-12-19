@@ -11,7 +11,7 @@ import joplin from 'api';
 import type { ViewHandle } from 'api/types';
 import * as path from 'path';
 import * as fs from 'fs';
-import { generateTikz, parseCanvasModel, CANVAS_LIBRARY, LibraryItem, CanvasModel } from './tikzGen';
+import { generateTikz, parseCanvasModel, CANVAS_LIBRARY, CANVAS_CATEGORIES, LibraryItem, CanvasModel } from './tikzGen';
 import type { SvgsLibrary } from './svgLibrary';
 import { libraryMeta, loadSvgsLibrary } from './svgLibrary';
 import { CompileError } from './CompilerService';
@@ -402,6 +402,8 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
    on paper, where white would vanish). */
 .glyph-arc { stroke:#8b93a1; stroke-width:2; fill:none; pointer-events:none; }
 .glyph-arc-dot { fill:#8b93a1; stroke:none; pointer-events:none; }
+/* Axis letters on the Physics 'axes' glyph (x/y) — same grey as the arcs. */
+.glyph-arc-text { fill:#8b93a1; stroke:none; font-size:8px; text-anchor:middle; pointer-events:none; }
 .image-missing { fill:#ff8f85; font-size:10px; text-anchor:middle; }
 .glyph-missingbox { fill:none; stroke:#ff8f85; stroke-width:1; stroke-dasharray:4 3; }
 /* No !important here: the style controls only work WHILE a node is selected,
@@ -594,8 +596,12 @@ function libraryCard(item: LibraryItem): string {
 // library/figure payload there only made setHtml re-parse it on every open
 // (v0.8.7 perf: first canvas start was slow once libraries grew).
 export function buildHtml(initJson: string, embedInit: boolean): string {
-	const networkCards = CANVAS_LIBRARY.filter((i) => i.category === 'network').map((i) => libraryCard(i)).join('');
-	const basicCards = CANVAS_LIBRARY.filter((i) => i.category === 'basic').map((i) => libraryCard(i)).join('');
+	// One library section per category, in CANVAS_CATEGORIES order — adding a
+	// category (or moving a type to another one) is a registry edit only.
+	const librarySections = CANVAS_CATEGORIES.map((cat) => {
+		const cards = CANVAS_LIBRARY.filter((i) => i.category === cat.id).map((i) => libraryCard(i)).join('');
+		return `<div class="lib-section"><div class="section-title">${cat.label.replace(/&/g, '&amp;')}</div><div class="lib-grid">${cards}</div></div>`;
+	}).join('\n          ');
 
 	return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${CSS}</style></head>
 <body>
@@ -717,8 +723,7 @@ export function buildHtml(initJson: string, embedInit: boolean): string {
           </div>
         </div>
         <div id="libraryWrap">
-          <div class="lib-section"><div class="section-title">Network</div><div class="lib-grid">${networkCards}</div></div>
-          <div class="lib-section"><div class="section-title">Basic</div><div class="lib-grid">${basicCards}</div></div>
+          ${librarySections}
         </div>
         <div id="inspectorBody" hidden></div>
       </div>
@@ -801,7 +806,7 @@ export function buildHtml(initJson: string, embedInit: boolean): string {
         <div class="help-article" id="help-library">
           <h3>Library &amp; import</h3>
           <ul>
-            <li><b>Built-in sets</b> — Network (router, switch, firewall, server with status LEDs, host with power button, cloud with upload/download arrows, box, database, laptop, phone, printer, access point, internet globe, modem, VPN padlock, monitor) and Basic shapes. Click a section title to collapse/expand it.</li>
+            <li><b>Built-in sets</b> — Network (router, switch, firewall, server with status LEDs, host with power button, cloud with upload/download arrows, box, database, laptop, phone, printer, access point, internet globe, modem, VPN padlock, monitor), Basic shapes, Electrical &amp; Electronic (resistor, capacitor, inductor, transformer, diode, LED, battery, ground, AC/DC/current sources, switch, NPN, NMOS, op-amp, AND/OR/NOT/NAND/XOR gates, IC chip, motor), Physics (axes, mass block, pulley, spring, pendulum, inclined plane, projectile, wave, lenses, prism, mirror, atom, orbit) and EM &amp; Antenna (dipole, monopole, loop, patch, horn, dish, Yagi, phased array, lens antenna, waveguide, coax, EM wave, radiation pattern). Click a section title to collapse/expand it.</li>
             <li><b>Search</b> — the box above the cards filters built-in and imported elements at once.</li>
             <li><b>Import</b> — load SVG files or a whole folder as a named library. Libraries persist in the plugin's data directory, so they are there next time you open the canvas (on this machine).</li>
             <li><b>Manage</b> — click an imported section title to collapse it; the pencil button renames the library.</li>
@@ -940,6 +945,57 @@ function miniGlyph(type: string, color: string): string {
 		case 'text': inner = `<text x="3" y="10" font-size="10" fill="#333" stroke="none">T</text>`; break;
 		case 'link': inner = `<line x1="1" y1="6" x2="11" y2="6" stroke="#333" stroke-width="1.4"/>`; break;
 		case 'bgp': inner = `<line x1="1" y1="6" x2="11" y2="6" stroke="#333" stroke-width="1.4" stroke-dasharray="3 2"/>`; break;
+		case 'resistor': inner = `<rect x="2" y="4.5" width="8" height="3" fill="none" stroke="#222" stroke-width="0.9"/><path d="M0.5,6 H2 M10,6 H11.5" stroke="#222" stroke-width="0.9"/>`; break;
+		case 'reszig': inner = `<path d="M0.5,6 H2.5 L3.5,3.5 L5,8.5 L6.5,3.5 L8,8.5 L9.5,3.5 L10,6 H11.5" fill="none" stroke="#222" stroke-width="0.9"/>`; break;
+		case 'capacitor': inner = `<path d="M0.5,6 H5 M7,6 H11.5 M5,2 V10 M7,2 V10" fill="none" stroke="#222" stroke-width="0.9"/>`; break;
+		case 'ecap': inner = `<path d="M0.5,6 H5 M7,6 H11.5 M5,2 V10 M7,3.5 C9,6 9,6 7,8.5" fill="none" stroke="#222" stroke-width="0.9"/>`; break;
+		case 'inductor': inner = `<path d="M0.5,6 H3 M3,6 a1,1 0 0 1 2,0 a1,1 0 0 1 2,0 a1,1 0 0 1 2,0 a1,1 0 0 1 2,0 H11.5" fill="none" stroke="#222" stroke-width="0.9"/>`; break;
+		case 'transformer': inner = `<path d="M4,2 V10 M8,2 V10 M2,2 a1,1 0 0 0 0,2 a1,1 0 0 0 0,2 a1,1 0 0 0 0,2 a1,1 0 0 0 0,2 M10,2 a1,1 0 0 1 0,2 a1,1 0 0 1 0,2 a1,1 0 0 1 0,2 a1,1 0 0 1 0,2" fill="none" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'diode': inner = `<polygon points="4,2.5 8,6 4,9.5" fill="#222"/><path d="M8,2.5 V9.5 M0.5,6 H4 M8,6 H11.5" stroke="#222" stroke-width="0.9" fill="none"/>`; break;
+		case 'led': inner = `<polygon points="4,5 7.5,7 4,9" fill="#222"/><path d="M7.5,5 V9 M0.5,7 H4 M7.5,7 H11.5 M6,4.5 L8.5,2 M8,4 L10.5,1.5" stroke="#222" stroke-width="0.9" fill="none"/>`; break;
+		case 'battery': inner = `<path d="M0.5,6 H3 M3,2 V10 M4.5,3.5 V8.5 M6,2 V10 M7.5,3.5 V8.5 M7.5,6 H11.5" fill="none" stroke="#222" stroke-width="0.9"/>`; break;
+		case 'ground': inner = `<path d="M6,1.5 V5 M2,5 H10 M3.5,7 H8.5 M5,9 H7" fill="none" stroke="#222" stroke-width="0.9"/>`; break;
+		case 'acsource': inner = `<circle cx="6" cy="6" r="3.5" fill="none" stroke="#222" stroke-width="0.9"/><path d="M3.5,6 C4.2,4 4.8,4 5.5,6 C6.2,8 6.8,8 7.5,6 M0.5,6 H2.5 M9.5,6 H11.5" fill="none" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'vsource': inner = `<circle cx="6" cy="6" r="3.5" fill="none" stroke="#222" stroke-width="0.9"/><path d="M4.5,4.3 H7.5 M6,2.8 V5.8 M4.5,7.7 H7.5 M0.5,6 H2.5 M9.5,6 H11.5" stroke="#222" stroke-width="0.8" fill="none"/>`; break;
+		case 'isource': inner = `<circle cx="6" cy="6" r="3.5" fill="none" stroke="#222" stroke-width="0.9"/><path d="M6,8.5 V3.5 M4.7,4.8 L6,3.5 L7.3,4.8 M0.5,6 H2.5 M9.5,6 H11.5" stroke="#222" stroke-width="0.8" fill="none"/>`; break;
+		case 'spst': inner = `<path d="M0.5,7 H3 L9,3 M9,7 H11.5" fill="none" stroke="#222" stroke-width="0.9"/><circle cx="3" cy="7" r="0.7" fill="#222"/><circle cx="9" cy="7" r="0.7" fill="#222"/>`; break;
+		case 'npn': inner = `<path d="M5.5,2.5 V9.5 M1,6 H5.5 M5.5,4.5 L9.5,2.5 M5.5,7.5 L9.5,9.5 M9.5,2.5 V1.5 M9.5,9.5 V10.5" fill="none" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'nmos': inner = `<path d="M1.5,6 H4.5 M4.5,2.5 V9.5 M6,2 V3.5 M6,5.2 V6.8 M6,8.5 V10 M6,3.2 H9.5 V1.5 M6,8.8 H9.5 V10.5 M9.5,6 V8.8 M9.5,6 H6" fill="none" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'opamp': inner = `<polygon points="3,2.5 3,9.5 9.5,6" fill="none" stroke="#222" stroke-width="0.9"/><path d="M0.5,3.8 H3 M0.5,8.2 H3 M9.5,6 H11.5 M4,4 H5.6 M4.8,3.2 V4.8 M4,8 H5.6" stroke="#222" stroke-width="0.8" fill="none"/>`; break;
+		case 'andgate': inner = `<path d="M2,3 H6 A3,3 0 0 1 6,9 H2 Z" fill="none" stroke="#222" stroke-width="0.9"/><path d="M0.5,4.5 H2 M0.5,7.5 H2 M9,6 H11.5" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'orgate': inner = `<path d="M2,3 C3,4 3,5 3,6 C3,7 3,8 2,9 C5,9 7,8 9,6 C7,4 5,3 2,3 Z" fill="none" stroke="#222" stroke-width="0.9"/><path d="M0.5,4.5 H2.6 M0.5,7.5 H2.6 M9,6 H11.5" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'notgate': inner = `<polygon points="2.5,3 2.5,9 8,6" fill="none" stroke="#222" stroke-width="0.9"/><circle cx="9" cy="6" r="1" fill="none" stroke="#222" stroke-width="0.8"/><path d="M0.5,6 H2.5 M10,6 H11.5" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'nandgate': inner = `<path d="M1.5,3 H5.5 A3,3 0 0 1 5.5,9 H1.5 Z" fill="none" stroke="#222" stroke-width="0.9"/><circle cx="9.2" cy="6" r="0.9" fill="none" stroke="#222" stroke-width="0.8"/><path d="M0.2,4.5 H1.5 M0.2,7.5 H1.5 M10.1,6 H11.5" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'xorgate': inner = `<path d="M1.5,3 C2.3,4 2.3,5 2.3,6 C2.3,7 2.3,8 1.5,9 C4.5,9 6.5,8 8.5,6 C6.5,4 4.5,3 1.5,3 Z" fill="none" stroke="#222" stroke-width="0.9"/><path d="M0.5,3 C1.3,4 1.3,5 1.3,6 C1.3,7 1.3,8 0.5,9" fill="none" stroke="#222" stroke-width="0.8"/><path d="M8.5,6 H11.5" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'chip': inner = `<rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="#222" stroke-width="0.9"/><path d="M0.5,4 H2.5 M0.5,6 H2.5 M0.5,8 H2.5 M9.5,4 H11.5 M9.5,6 H11.5 M9.5,8 H11.5" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'motor': inner = `<circle cx="6" cy="6" r="3.5" fill="none" stroke="#222" stroke-width="0.9"/><path d="M4.5,8 V4 L6,6 L7.5,4 V8 M0.5,6 H2.5 M9.5,6 H11.5" stroke="#222" stroke-width="0.8" fill="none"/>`; break;
+		case 'axes': inner = `<path d="M2,10 V2 M2,10 H10 M8,1 L10,2 L8,3 M1,8 L2,10 L3,8" fill="none" stroke="#222" stroke-width="0.9"/>`; break;
+		case 'mass': inner = `<rect x="3.5" y="2" width="5" height="6" fill="none" stroke="#222" stroke-width="0.9"/><path d="M1,8 H11 M2,10 L3,8 M4,10 L5,8 M6,10 L7,8 M8,10 L9,8" stroke="#222" stroke-width="0.7"/>`; break;
+		case 'pulley': inner = `<path d="M2,1 H10 M6,1 V2.5" stroke="#222" stroke-width="0.8"/><circle cx="6" cy="4.5" r="2" fill="none" stroke="#222" stroke-width="0.9"/><path d="M4,4.5 V8.5 H3 V11 H5 V8.5 H4 M8,4.5 V7.5" stroke="#222" stroke-width="0.8" fill="none"/>`; break;
+		case 'spring': inner = `<path d="M0.5,6 H2.5 L3.5,3 L5,9 L6.5,3 L8,9 L9.5,3 L10,6 H11.5" fill="none" stroke="#222" stroke-width="0.9"/>`; break;
+		case 'pendulum': inner = `<path d="M2,1 H8 M4,1 L8,9" stroke="#222" stroke-width="0.9"/><circle cx="8" cy="9.5" r="1.6" fill="#222"/><path d="M4,1 V9.5" stroke="#222" stroke-width="0.6" stroke-dasharray="1.5 1.5"/>`; break;
+		case 'incline': inner = `<path d="M1,10 L11,10 L11,2 Z" fill="none" stroke="#222" stroke-width="0.9"/><path d="M8.5,10 A3,3 0 0 0 7.5,8" fill="none" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'projectile': inner = `<path d="M0.5,10 H11.5 M1.5,10 C3,2 9,2 10.5,10" fill="none" stroke="#222" stroke-width="0.9"/><circle cx="6" cy="3.5" r="0.7" fill="#222"/>`; break;
+		case 'wave': inner = `<path d="M0.5,6 H11.5" stroke="#222" stroke-width="0.7"/><path d="M0.5,6 C2,1 3.5,1 5,6 C6.5,11 8,11 9.5,6 C10.3,3.5 11,2.5 11.5,3" fill="none" stroke="#222" stroke-width="0.9"/>`; break;
+		case 'lensconvex': inner = `<path d="M6,1.5 C9,4 9,8 6,10.5 C3,8 3,4 6,1.5 Z" fill="none" stroke="#222" stroke-width="0.9"/><path d="M0.5,6 H11.5" stroke="#222" stroke-width="0.6" stroke-dasharray="1.5 1.5"/>`; break;
+		case 'lensconcave': inner = `<path d="M4.5,1.5 H7.5 C6,4 6,8 7.5,10.5 H4.5 C3,8 3,4 4.5,1.5 Z" fill="none" stroke="#222" stroke-width="0.9"/><path d="M0.5,6 H11.5" stroke="#222" stroke-width="0.6" stroke-dasharray="1.5 1.5"/>`; break;
+		case 'prism': inner = `<polygon points="6,2 10.5,10 1.5,10" fill="none" stroke="#222" stroke-width="0.9"/><path d="M0.5,5.5 L4.5,6.5 M4.5,6.5 L8,9 M8,9 H11.5" stroke="#222" stroke-width="0.7" fill="none"/>`; break;
+		case 'mirror': inner = `<path d="M7,1.5 A7,7 0 0 0 7,10.5" fill="none" stroke="#222" stroke-width="0.9"/><path d="M7.5,3.5 L9.5,5.5 M7.5,6 L9.5,8 M7.5,8.5 L9,10" stroke="#222" stroke-width="0.6"/>`; break;
+		case 'atom': inner = `<ellipse cx="6" cy="6" rx="5.2" ry="2" fill="none" stroke="#222" stroke-width="0.7"/><ellipse cx="6" cy="6" rx="5.2" ry="2" transform="rotate(60 6 6)" fill="none" stroke="#222" stroke-width="0.7"/><ellipse cx="6" cy="6" rx="5.2" ry="2" transform="rotate(120 6 6)" fill="none" stroke="#222" stroke-width="0.7"/><circle cx="6" cy="6" r="1.1" fill="#222"/>`; break;
+		case 'orbit': inner = `<ellipse cx="6" cy="6" rx="5.3" ry="3" fill="none" stroke="#222" stroke-width="0.9"/><circle cx="6" cy="6" r="1.4" fill="#222"/><circle cx="11.3" cy="6" r="0.8" fill="#222"/>`; break;
+		case 'dipole': inner = `<path d="M0.5,5 H4.5 M7.5,5 H11.5 M4.5,5 V8 M7.5,5 V8" stroke="#222" stroke-width="0.9"/><circle cx="6" cy="8.8" r="1" fill="none" stroke="#222" stroke-width="0.7"/>`; break;
+		case 'monopole': inner = `<path d="M6,1 V8 M1,8 H11 M1.5,10 L3,8 M4.5,10 L6,8 M7.5,10 L9,8" stroke="#222" stroke-width="0.9" fill="none"/>`; break;
+		case 'loop': inner = `<circle cx="6" cy="5" r="4" fill="none" stroke="#222" stroke-width="0.9"/><path d="M4.5,8.5 V11 M7.5,8.5 V11" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'patch': inner = `<rect x="1" y="3" width="10" height="3" fill="none" stroke="#222" stroke-width="0.8"/><path d="M1,3 H11 M3,3 H9 M6,3 V9" stroke="#222" stroke-width="0.9"/><circle cx="6" cy="9.5" r="0.7" fill="#222"/>`; break;
+		case 'horn': inner = `<path d="M1,4.5 H4 V7.5 H1 Z M4,4.5 L11,1.5 V10.5 L4,7.5 Z" fill="none" stroke="#222" stroke-width="0.9"/>`; break;
+		case 'dish': inner = `<path d="M9,1.5 C3,4 3,8 9,10.5" fill="none" stroke="#222" stroke-width="0.9"/><path d="M9,1.5 L5,6 M9,10.5 L5,6" stroke="#222" stroke-width="0.7"/><circle cx="5" cy="6" r="0.9" fill="#222"/>`; break;
+		case 'yagi': inner = `<path d="M0.5,6 H11.5 M1.5,3 V9 M4,3.7 V8.3 M6.5,4.2 V7.8 M8.5,4.6 V7.4 M10.5,5 V7" stroke="#222" stroke-width="0.8" fill="none"/>`; break;
+		case 'array': inner = `<rect x="0.5" y="2.5" width="11" height="7" fill="none" stroke="#222" stroke-width="0.8"/><rect x="1.8" y="4" width="1.6" height="4" fill="#222"/><rect x="4.2" y="4" width="1.6" height="4" fill="#222"/><rect x="6.6" y="4" width="1.6" height="4" fill="#222"/><rect x="9" y="4" width="1.6" height="4" fill="#222"/>`; break;
+		case 'lensant': inner = `<polygon points="0.5,4.5 0.5,7.5 2,6" fill="none" stroke="#222" stroke-width="0.8"/><path d="M5,2 C8,4 8,8 5,10 C2,8 2,4 5,2 Z" fill="none" stroke="#222" stroke-width="0.9"/><path d="M2,6 L4.5,4 M2,6 L4.5,8 M5.5,4 H11 M5.5,8 H11" stroke="#222" stroke-width="0.7" fill="none"/>`; break;
+		case 'waveguide': inner = `<rect x="1" y="4" width="6.5" height="5.5" fill="none" stroke="#222" stroke-width="0.9"/><path d="M1,4 L3,2.5 H10 L7.5,4 M7.5,9.5 L10,8 V2.5" fill="none" stroke="#222" stroke-width="0.8"/>`; break;
+		case 'coax': inner = `<circle cx="6" cy="6" r="5" fill="none" stroke="#222" stroke-width="0.9"/><circle cx="6" cy="6" r="2.8" fill="none" stroke="#222" stroke-width="0.8"/><circle cx="6" cy="6" r="1" fill="#222"/>`; break;
+		case 'emwave': inner = `<path d="M0.5,6 H11.5" stroke="#222" stroke-width="0.7"/><path d="M1,6 C2.5,1 3.5,1 5,6 C6.5,11 7.5,11 9,6 C9.8,3.5 10.5,3 11,3.5" fill="none" stroke="#222" stroke-width="0.9"/>`; break;
+		case 'pattern': inner = `<path d="M6,6 C8.5,5 9.5,5.5 10.5,6 C9.5,6.5 8.5,7 6,6 C6,5 6.8,4.2 7.8,4 C7.8,4.6 7.3,5.5 6,6 C7.3,6.5 7.8,7.4 7.8,8 C6.8,7.8 6,7 6,6 C5.7,6.4 4.9,6.4 4.5,6 C4.9,5.6 5.7,5.6 6,6 Z" fill="none" stroke="#222" stroke-width="0.6"/>`; break;
 		default: inner = `<rect x="1" y="2" width="10" height="8" fill="${color}" stroke="#333"/>`;
 	}
 	return `<svg width="14" height="14" viewBox="0 0 12 12">${inner}</svg>`;

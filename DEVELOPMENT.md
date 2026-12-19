@@ -17,6 +17,22 @@ piece of UI is a one-table edit:
   one entry in `CANVAS_TYPES`, a glyph case in `drawGlyph` (canvasView.js), a
   snippet case in `nodeSnippet` (tikzGen.ts) and a parse pattern in
   `parseElementSnippet` (tikzgen.ts). Remove the same four places to remove it.
+- **Library categories** — `CANVAS_CATEGORIES` in `src/tikzGen.ts` lists the
+  sidebar sections in display order (`network`, `basic`, `electrical`,
+  `physics`, `em`). `canvasDialog.ts` builds one `.lib-section` per category
+  and the view's Inspector shape dropdown groups by the same list — a new
+  category is a one-line addition there plus its `CanvasCategory` member.
+- **Icon glyphs (pics)** — the built-in icon families (Network, Electrical &
+  Electronic, Physics, EM & Antenna) are TikZ `\pic` definitions in
+  `STYLE_HEADER`; each type also carries an `ICON_PICS` entry (pic name,
+  carrier w/h, label offset), a `PIC_SPEC` entry (style-override variant:
+  `fillbody` | `borderbody` | `nodeshape` | `strokes`) and a `PIC_TO_TYPE`
+  row for the source round-trip. The variant is what the fill/stroke/line-width
+  controls emit — `strokes` symbols (most circuit/physics glyphs) recolour
+  their strokes only and never take a fill, and the canvas view mirrors that
+  via `iconStyleKind()`. The canvas glyph itself is a `drawGlyph` branch drawn
+  at 4.5 px/mm (y flipped) with the `.glyph-whitebody` / `.glyph-silhouette` /
+  `.glyph-arc` classes so canvas and compiled note agree.
 - **Toolbar tools** — the `TOOLS` table in `src/canvasView.js`. Buttons are
   built from it at boot into `#toolButtons` in the dialog HTML; `section`
   controls the separators. Adding/removing a tool = editing the table (plus
@@ -24,7 +40,8 @@ piece of UI is a one-table edit:
 - **Library cards** — `CANVAS_LIBRARY` in `src/tikzGen.ts`: one entry per card
   (`label`, `category`, `kind: 'node' | 'edge'`, and the TikZ `preview` body
   that gets compiled to the thumbnail). Cards are generated from it by
-  `canvasDialog.ts`; a test asserts node-kind entries match `CANVAS_TYPES`.
+  `canvasDialog.ts` (icon cards via `iconPreview(type, label)`); a test asserts
+  node-kind entries match `CANVAS_TYPES`.
 - **Drawing tools** (line/arrow/curve/text) — behavior branches in the pointer
   handlers of `src/canvasView.js`; geometry lives on the element as `pts`
   (cm, y-up, relative to the chord midpoint), endpoints snap to node
