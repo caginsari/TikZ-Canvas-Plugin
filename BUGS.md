@@ -384,3 +384,27 @@ pins; the exported diagram with `fromPort: '1'` + `toPort: 'IN-'` compiles with 
 Tectonic and the wire leaves the resistor's left lead into the op-amp's lower input; edges
 without recorded pins still export via the nearest-centre fallback; changing a node's symbol
 clears its pins and falls back cleanly; 65 files / 365 tests green.
+
+## Cycle 21 — 2026-12-19 (link-creation UX — v0.9.12)
+
+User report (after testing v0.9.11): "linking the nodes to each other is really hard. I need
+to click many times and I am not sure of the reason. Also sometimes when clicking the text
+of the other nodes gets selected and pressing on ESC on the keyboard also doesn't help I
+have to click cancel to close the canvas and open it again."
+
+Probes: the real browser event sequence (pointerdown → pointerup → trailing click after
+pointer capture), a 5 px jittery click on the source node, drag-link + trailing click,
+pointercancel / window blur mid-gesture, and a CSS audit for native text selection.
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B57 | H | connect × pointer jitter | The drag threshold is 4 px. A click on the source node that jitters past it (trackpads, a moving mouse) released on the SOURCE node → `nodeAtWorld` = source → "Link cancelled — no target node at the drop point" and `edgeSource` was cleared. Most clicks on the source therefore disarmed the link instead of arming it → "I need to click many times". | FIXED — a release on the source node is treated as a click: the link stays armed for the click-click flow (hint reset to "Link armed from …"). Only a drop on empty canvas cancels; a drop on another node creates the link as before |
+| B58 | M | drag link × trailing click | After a drag-created link the view does `setTool('select'); selected = edge` — but the browser dispatches a `click` after pointerup (pointer capture retargets it to the svg), which reached the svg click handler (`tool === 'select'` → clear selection) and immediately deselected the new link. | FIXED — `suppressClick = true` when the drag link is created, so the trailing click is swallowed and the new link stays selected |
+| B59 | H | canvas × native text selection | The canvas had no `user-select:none` and no `dragstart` guard. Clicking/dragging a node's `<text>` label highlighted the text ("when clicking the text of the other nodes gets selected"); dragging selected text starts a native HTML5 drag that swallows the pointer stream — and Esc does nothing to a text selection, so the canvas felt stuck until Cancel + reopen. | FIXED — `user-select:none` on `#canvas` and `#mathLayer` (the label editor inputs live in #canvasWrap, outside the rule) + `dragstart` preventDefault on the svg |
+| B60 | H | gestures × pointercancel | No `pointercancel` handler anywhere: a cancelled pointer (native drag of selected text, window/app switch, touch interruption) never sends pointerup → `dragOp` / `connectDrag` / `marquee` / `drawDrag` / `penDrag` / `panning` stayed armed forever and the next clicks acted on the stale gesture (phantom link from the old source, node following the cursor). | FIXED — `abortPointerGesture()` on `pointercancel` and window `blur`: aborts the in-flight gesture (a move-drag reverts to its start, like Esc), resets `suppressClick`; `connectDrag`/`marquee`/… all cleared |
+
+Cycle-21 probes that came back clean: click-click with the real trailing-click sequence
+creates the link and stays armed for the next; Esc clears an armed link (tool → select),
+closes the label editor and cancels a drag; the drag link lands in Select with the link
+selected (v0.8.1 contract) and now keeps it after the trailing click; 66 files / 369 tests
+green.

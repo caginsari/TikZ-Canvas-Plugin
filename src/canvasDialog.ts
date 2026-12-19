@@ -330,7 +330,12 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 
 /* ---------- canvas ---------- */
 #canvasWrap { flex:1 1 auto; min-width:0; position:relative; overflow:hidden; background:var(--canvas-bg); }
-#canvas { display:block; width:100%; height:100%; background:var(--canvas-bg); }
+/* B59: no native text selection on the canvas — clicking/dragging a node's
+   label used to highlight its <text> (and dragging selected text started a
+   native drag that swallowed the pointer stream). The label editor inputs
+   live in #canvasWrap, outside this rule. */
+#canvas { display:block; width:100%; height:100%; background:var(--canvas-bg); user-select:none; -webkit-user-select:none; }
+#mathLayer { user-select:none; -webkit-user-select:none; }
 #canvas.crosshair { cursor:crosshair; }
 #canvas.pan-ready { cursor:grab; }
 #canvas.panning { cursor:grabbing; }

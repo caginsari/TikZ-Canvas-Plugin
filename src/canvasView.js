@@ -6132,6 +6132,9 @@
 	window.addEventListener('blur', function () {
 		spaceDown = false;
 		svg.classList.remove('pan-ready');
+		// B60: a window/app switch mid-gesture never delivers pointerup — abort
+		// the in-flight gesture instead of leaving it armed.
+		abortPointerGesture();
 	});
 
 	if (typeof ResizeObserver !== 'undefined') {
@@ -6583,6 +6586,27 @@
 		lightRender(n);
 	});
 
+	// B60: a cancelled pointer (native text drag, window/app switch, touch
+	// interruption) never sends pointerup — without this the in-flight gesture
+	// (move / connect / marquee / draw / pen / pan) stayed armed forever and the
+	// next clicks acted on the stale gesture (the canvas "felt stuck"). Abort
+	// like Esc does; a move-drag reverts to its start position.
+	function abortPointerGesture() {
+		var any = false;
+		if (dragOp) { restoreDragStart(dragOp); dragOp = null; any = true; }
+		if (connectDrag) { connectDrag = null; any = true; }
+		if (panning) { panning = false; svg.classList.remove('panning'); any = true; }
+		if (marquee) { marquee = null; any = true; }
+		if (drawDrag) { drawDrag = null; removeDrawPreview(); any = true; }
+		if (penDrag) { penDrag = null; removeDrawPreview(); any = true; }
+		if (any) { suppressClick = false; render(); }
+	}
+	svg.addEventListener('pointercancel', abortPointerGesture);
+	// B59: Chromium starts a native drag-and-drop when a drag begins on a text
+	// selection — that swallowed the pointer stream. With user-select:none on
+	// the canvas there is no text selection to drag, and this is the belt.
+	svg.addEventListener('dragstart', function (ev) { ev.preventDefault(); });
+
 	svg.addEventListener('pointerup', function (ev) {
 		if (dragOp && dragOp.moved) lastNodeDown = { id: null, time: 0 }; // a dragged gesture is never a double-click
 		if (panning) {
@@ -6645,11 +6669,24 @@
 					// unselectable ("I can't select the links once they are added").
 					setTool('select');
 					selected = { kind: 'edge', index: model.edges.length - 1 };
+					// B58: the browser's click after this pointerup (pointer capture
+					// retargets it to the svg) reached the svg click handler and
+					// cleared the fresh selection again — swallow it.
+					suppressClick = true;
 					stHint.textContent = 'Link created: ' + cd.from + ' → ' + target.id + ' — double-click it to label · pattern/arrowheads in the bar & Inspector';
+					edgeSource = null; edgeSourcePort = null;
+				} else if (target && target.id === cd.from) {
+					// B57 (user report: "linking … is really hard. I need to click many
+					// times"): a click with a few px of pointer jitter passes the 4 px
+					// drag threshold and releases on the SOURCE node — that used to
+					// count as "drop on no target" and CANCEL the armed link. It is a
+					// click on the source: stay armed for the click-click flow.
+					trace('connect drag released on source — stays armed');
+					stHint.textContent = 'Link armed from ' + cd.from + ' — drag onto a target node, or click it · Esc to cancel';
 				} else {
 					stHint.textContent = 'Link cancelled — no target node at the drop point (' + Math.round(wx / PX_PER_CM * 10) / 10 + ', ' + Math.round(-wy / PX_PER_CM * 10) / 10 + ' cm)';
+					edgeSource = null; edgeSourcePort = null; // gesture over — drop on empty canvas cancels
 				}
-				edgeSource = null; edgeSourcePort = null; // gesture over — drop on empty canvas cancels
 				render();
 			} else {
 				trace('connect click (no drag) on ' + cd.from + ' — stays armed');
