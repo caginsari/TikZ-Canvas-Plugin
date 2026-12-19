@@ -52,10 +52,10 @@ describe('render output freedom (v0.9.5)', () => {
 		expect(cu).toContain('\\fill[white] (1,2) rectangle (6,6);');
 		// page preset: A4 centred on the content centre (content centre = (4,2))
 		const a4 = generateTikz({ ...base, renderRegion: 'a4' });
-		expect(a4).toContain('\\useasboundingbox (-6.5,-12.85) rectangle (14.5,16.85);');
+		expect(a4).toContain('\\useasboundingbox (-6.45,-12.85) rectangle (14.55,16.85);');
 		// 16:9 slide
 		const s = generateTikz({ ...base, renderRegion: '16:9' });
-		expect(s).toContain('\\useasboundingbox (-12,-7) rectangle (20,11);');
+		expect(s).toContain('\\useasboundingbox (-11.95,-7) rectangle (20.05,11);');
 		// v0.9.6: shape dimensions in cm replace scale (stroke width stays fixed)
 		const dimsOut = generateTikz({ nodes: [{ id: 'd1', type: 'rect', x: 0, y: 0, label: 'R', widthCm: 2.4, heightCm: 1.6 }], edges: [] } as any);
 		expect(dimsOut).toContain('minimum width=2.4cm, minimum height=1.6cm');
@@ -63,6 +63,13 @@ describe('render output freedom (v0.9.5)', () => {
 		const cOut = generateTikz({ nodes: [{ id: 'c1', type: 'circle', x: 0, y: 0, label: 'C', widthCm: 2 }], edges: [] } as any);
 		expect(cOut).toContain('minimum width=2cm, minimum height=2cm'); // circle mirrors one dimension
 		expect(shapeDimsCm({ id: 'x', type: 'circle', x: 0, y: 0, label: '', widthCm: 2 } as any)).toEqual({ w: 2, h: 2 });
+		// v0.9.7: the content bounds must cover the ENLARGED shape — the old
+		// centre±1.2·scale rule left a white patch inside a no-fill rectangle.
+		const bigOut = generateTikz({ nodes: [{ id: 'b1', type: 'rect', x: 2, y: 2, label: 'B', widthCm: 4, heightCm: 2.5 }], edges: [] } as any);
+		expect(bigOut).toContain('\\fill[white] (-1.2,-0.45) rectangle (5.2,4.45);');
+		// B45: setting only ONE dimension keeps the other at the base size (not 10×)
+		const wOnly = generateTikz({ nodes: [{ id: 'b2', type: 'rect', x: 0, y: 0, label: 'W', widthCm: 4 }], edges: [] } as any);
+		expect(wOnly).toContain('minimum width=4cm, minimum height=0.8cm');
 		const back = parseElementSnippet('\\node[brect, minimum width=2.4cm, minimum height=1.6cm] (n0) at (0,0) {R};');
 		expect(back && back.style && back.style.widthCm).toBe(2.4);
 		expect(back && back.style && back.style.heightCm).toBe(1.6);

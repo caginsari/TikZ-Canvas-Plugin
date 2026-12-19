@@ -681,8 +681,8 @@ function nodeTransform(node: CanvasNode): { sx: number; sy: number; rot: number 
  *  Circle keeps its roundness: one dimension mirrors the other. */
 export function shapeDimsCm(node: CanvasNode): { w: number; h: number } {
 	const def = canvasType(node.type);
-	const bw = def ? (def.rx * 2) / 4.5 : 1.2; // CANVAS px per cm = 45 → 2·rx/45
-	const bh = def ? (def.ry * 2) / 4.5 : 0.8;
+	const bw = def ? (def.rx * 2) / 45 : 1.2; // CANVAS px per cm = 45 → 2·rx/45
+	const bh = def ? (def.ry * 2) / 45 : 0.8;
 	if (node.type === 'circle') {
 		const w = node.widthCm !== undefined ? node.widthCm : (node.heightCm !== undefined ? node.heightCm : bw);
 		const h = node.heightCm !== undefined ? node.heightCm : w;
@@ -692,6 +692,56 @@ export function shapeDimsCm(node: CanvasNode): { w: number; h: number } {
 		w: node.widthCm !== undefined ? node.widthCm : bw,
 		h: node.heightCm !== undefined ? node.heightCm : bh,
 	};
+}
+
+/**
+ * v0.9.7: half-extents of one element in cm — the export-side mirror of the
+ * canvas nodeExtents, used by the content bounding box (background fill and
+ * the 'content' render region). The old rule was node CENTRES ± 1.2·scale:
+ * once dimensions replaced scale on shapes the margin no longer grew with an
+ * enlarged shape, so a no-fill rectangle poked out of the white background —
+ * on a dark note that showed up as a WHITE SQUARE in the middle of the shape
+ * (user report 2026-12-18). Rotation is folded into the AABB so a turned
+ * shape stays covered too.
+ */
+export function nodeHalfExtentsCm(node: CanvasNode): { hx: number; hy: number } {
+	const { sx, sy, rot } = nodeTransform(node);
+	let hx: number, hy: number;
+	if (Array.isArray(node.pts) && node.pts.length) {
+		// drawn strokes: the geometry itself (cm, relative to the origin)
+		hx = 0; hy = 0;
+		for (const p of node.pts) { hx = Math.max(hx, Math.abs(p[0])); hy = Math.max(hy, Math.abs(p[1])); }
+		hx *= sx; hy *= sy;
+	} else if (node.type === 'rect' || node.type === 'circle' || node.type === 'diamond') {
+		const d = shapeDimsCm(node);
+		hx = (d.w / 2) * sx; hy = (d.h / 2) * sy;
+	} else if (node.type === 'image') {
+		const c = imageCarrierMm(node);
+		hx = (c.w / 20) * sx; hy = (c.h / 20) * sy; // mm → cm half-extents
+	} else if (node.type === 'text') {
+		// text boxes: minW/minH (mm) when set, otherwise a label-size estimate
+		const pt = fontPtOf(node) ?? 8.25;
+		const cmPerPt = 2.54 / 72;
+		const lines = String(node.label || '').split('\n');
+		let w = node.minW !== undefined ? node.minW / 10 : 0;
+		let h = node.minH !== undefined ? node.minH / 10 : 0;
+		if (!w) w = Math.max(0.4, ...lines.map((l) => l.length * pt * 0.55 * cmPerPt));
+		if (!h) h = Math.max(0.3, lines.length * pt * 1.4 * cmPerPt);
+		hx = (w / 2) * sx; hy = (h / 2) * sy;
+	} else {
+		// icons + generic types: registry half extents (canvas px / 45 = cm)
+		const def = canvasType(node.type);
+		hx = ((def ? def.rx : 22.5) / 45) * sx;
+		hy = ((def ? def.ry : 22.5) / 45) * sy;
+	}
+	if (rot) {
+		const a = (rot * Math.PI) / 180;
+		const ca = Math.abs(Math.cos(a)), sa = Math.abs(Math.sin(a));
+		const rx2 = hx * ca + hy * sa;
+		const ry2 = hx * sa + hy * ca;
+		hx = rx2; hy = ry2;
+	}
+	return { hx, hy };
 }
 
 /**
@@ -1450,15 +1500,21 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 
 	// Background covering the diagram (or a default area when empty) — white by
 	// default, the figure's custom color when set.
-	// The margin grows with the largest element scale so scaled-up nodes stay
-	// on the white background.
+	// v0.9.7: bounds come from each element's REAL half-extents (dimensions,
+	// scaled icons, image carriers, stroke points, rotation) + 1.2 cm margin —
+	// the old centre ± 1.2·scale rule let an enlarged shape poke out of the
+	// background (white patch inside a no-fill shape on a dark note).
 	let minX = 0, minY = 0, maxX = 10, maxY = 6;
 	if (model.nodes.length > 0) {
-		const margin = 1.2 * Math.max(1, ...model.nodes.map((n) => Math.max(nodeTransform(n).sx, nodeTransform(n).sy)));
-		minX = Math.min(...model.nodes.map((n) => n.x)) - margin;
-		maxX = Math.max(...model.nodes.map((n) => n.x)) + margin;
-		minY = Math.min(...model.nodes.map((n) => n.y)) - margin;
-		maxY = Math.max(...model.nodes.map((n) => n.y)) + margin;
+		let bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity;
+		for (const n of model.nodes) {
+			const e = nodeHalfExtentsCm(n);
+			bx0 = Math.min(bx0, n.x - e.hx); bx1 = Math.max(bx1, n.x + e.hx);
+			by0 = Math.min(by0, n.y - e.hy); by1 = Math.max(by1, n.y + e.hy);
+		}
+		const margin = 1.2;
+		minX = bx0 - margin; maxX = bx1 + margin;
+		minY = by0 - margin; maxY = by1 + margin;
 	}
 	// v0.9.5: render region — a custom rectangle or a page preset overrides the
 	// content bbox; the page preset centres the diagram inside the page.

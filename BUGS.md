@@ -306,3 +306,18 @@ the same), so shapes now size by explicit **Width/Height in cm** instead of scal
 
 Round-trip: the parser reads `minimum width/height=Ncm` into widthCm/heightCm (not the mm
 text-box minW/minH fields) and STYLE_KEYS carries both so snippet edits and reopen keep them.
+
+## Cycle 17 — 2026-12-18 (no-fill enlarged shape got a white patch in the middle)
+
+User report: "enlarged and made into a rectangle, infill none, border blue, dashed → the
+rendered image has a white square in the middle of the rectangle although the rest of the
+inner part has no infill". Root cause: the white render background (content bounds) was
+computed from node CENTRES ± 1.2·max(scale) — once v0.9.6 replaced scale with cm dimensions
+the margin no longer grew with the shape, so the background rect became a 2.4 cm square
+centred on the node: inside an enlarged no-fill shape it showed as a white patch on a dark
+note, with the rest of the interior showing the note background.
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B44 | H | content bounds × enlarged shapes | Background fill / 'content' region used centres ± 1.2·scale → an enlarged no-fill shape poked out of the white background (white square in the middle of the shape). | FIXED — `nodeHalfExtentsCm(node)` (export mirror of the canvas nodeExtents: shape dims, registry icon extents, image carriers, stroke pts, text estimate, rotation folded into the AABB) drives the content bounds with a 1.2 cm margin; canvas `fitToContent` uses nodeExtents too. Verified with tectonic: 4×2.5 cm no-fill blue dashed rect → page 64×49 mm = shape + margin, rect stroked with `[2.98 2.98] d` and no fill op |
+| B45 | M | shapeDimsCm defaults | `shapeDimsCm`'s default branch divided by 4.5 instead of 45 (px→cm) → default dims 10× too big. Latent because it only runs when a dimension is set: setting ONLY Width made Height default to 10× the base (e.g. 8 cm instead of 0.8). | FIXED — `/45`; regression pins `widthCm:4` alone → `minimum width=4cm, minimum height=0.8cm` |

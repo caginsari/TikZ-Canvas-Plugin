@@ -1359,13 +1359,17 @@
 			return;
 		}
 		// Content bbox in world px, with the same 1.2 cm margin the TikZ
-		// generator uses around diagrams.
+		// generator uses around diagrams. v0.9.7: include each element's real
+		// half-extents (nodeExtents) — the old centre-only box ignored enlarged
+		// shapes (cm dimensions) just like the export background did.
 		var m = 1.2 * PX_PER_CM;
 		var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
 		model.nodes.forEach(function (n) {
 			var p = toWorld(n.x, n.y);
-			minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
-			minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+			var e = nodeExtents(n);
+			var ex = e.rx * (n.scaleX || 1), ey = e.ry * (n.scaleY || 1);
+			minX = Math.min(minX, p[0] - ex); maxX = Math.max(maxX, p[0] + ex);
+			minY = Math.min(minY, p[1] - ey); maxY = Math.max(maxY, p[1] + ey);
 		});
 		minX -= m; maxX += m; minY -= m; maxY += m;
 		var bw = maxX - minX, bh = maxY - minY;

@@ -364,3 +364,16 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     lightRender swaps the g on Width typing. Tests: canvasRenderOutput (dims export/
     parse/migration), canvasV091 + canvasBugHunt14 updated to dims semantics. Full
     sweep green, tsc clean, tectonic-verified sizes. Released v0.9.6.
+
+25. [x] **v0.9.7 — content bounds cover enlarged shapes (B44) + shapeDimsCm unit slip (B45)**
+    (user report 2026-12-18: enlarged no-fill blue dashed rect → "white square in the middle
+    of the rectangle" in the note). Cause: background/content bounds = node centres ±
+    1.2·max(scale); after v0.9.6 dims replaced scale so the bg rect stayed 2.4cm and showed
+    as a white patch inside the shape on a dark note. Fix: tikzGen.nodeHalfExtentsCm(node)
+    (shape dims, CANVAS_TYPES rx/ry ÷45, imageCarrierMm ÷20, stroke pts, text estimate,
+    rotation → AABB) + 1.2cm margin in generateTikz; canvas fitToContent uses nodeExtents.
+    B45: shapeDimsCm default branch divided by 4.5 instead of 45 → partial dims gave a 10×
+    default on the other axis; fixed ÷45. Tests: canvasRenderOutput updated (a4/16:9 centres
+    shift to extents-based: (-6.45,-12.85)..(14.55,16.85) / (-11.95,-7)..(20.05,11)) + new
+    bigOut/wOnly assertions; full sweep green, tsc clean; tectonic: page 64×49mm, rect
+    stroked dashed without fill. Released v0.9.7.
