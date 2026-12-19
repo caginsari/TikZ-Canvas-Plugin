@@ -70,7 +70,11 @@ describe('multi-figure tabs (phase 8c)', () => {
 	it('the "+" button appends a new figure tab', async () => {
 		await bootView(); // same booted view — the IIFE runs once per module
 		const bar = registry['figureTabs']!;
-		fire(bar.children[bar.children.length - 1], 'click', {}); // the "+" button
+		fire(bar.children[bar.children.length - 1], 'click', {}); // the "+" button opens the kind menu
+		const menu = registry['menuLayer'] as any;
+		const entry = menu.children.find((c: any) => c._classes && c._classes.has('menu-entry') && String(c.textContent).indexOf('Network / Basic') !== -1);
+		expect(entry, 'kind menu entry').toBeTruthy();
+		fire(entry, 'click', {});
 
 		expect(exportedModel()).toEqual({ nodes: [], edges: [] });
 		const st = exportedState();

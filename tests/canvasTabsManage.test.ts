@@ -28,6 +28,13 @@ function plusBtn(): El {
 function closeOf(tab: El): El | null {
 	return tab.children.find((c: El) => c._classes.has('fig-close')) || null;
 }
+// v0.9.9: "+" opens a kind/template menu — pick the plain network/basic figure.
+function addViaMenu(): void {
+	fire(plusBtn(), 'click', {});
+	const menu = registry['menuLayer'] as El;
+	const entry = menu.children.find((c: El) => c._classes && c._classes.has('menu-entry') && String(c.textContent).indexOf('Network / Basic') !== -1);
+	fire(entry, 'click', {});
+}
 
 describe('figure tab management (v0.3.9)', () => {
 	it('tabs carry a close button once more than one exists', async () => {
@@ -37,7 +44,7 @@ describe('figure tab management (v0.3.9)', () => {
 		expect(closeOf(tabs()[0])).toBeTruthy();
 		expect(closeOf(tabs()[1])).toBeTruthy();
 
-		fire(plusBtn(), 'click', {}); // third figure
+		addViaMenu(); // third figure (via the "+" kind menu)
 		expect(tabs().length).toBe(3);
 		expect(closeOf(tabs()[2])).toBeTruthy();
 	});

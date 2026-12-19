@@ -136,8 +136,20 @@
 				if (m.widthCm !== undefined || m.heightCm !== undefined) { m.scaleX = 1; m.scaleY = 1; }
 			}
 		}
+		// v0.9.9 scientific figure tab: axes + function plot parameters ride the
+		// reopen whitelist like every other field (B46/B47 lesson).
+		if (n.type === 'axes') {
+			for (var aki = 0; aki < AXES_NODE_KEYS.length; aki++) { var ak = AXES_NODE_KEYS[aki]; if (n[ak] !== undefined) m[ak] = n[ak]; }
+		}
+		if (n.type === 'plot') {
+			for (var pki = 0; pki < PLOT_NODE_KEYS.length; pki++) { var pk = PLOT_NODE_KEYS[pki]; if (n[pk] !== undefined) m[pk] = n[pk]; }
+		}
 		return m;
 	}
+
+	// v0.9.9: model fields owned by the scientific axes / function-plot nodes.
+	var AXES_NODE_KEYS = ['xMin', 'xMax', 'yMin', 'yMax', 'tickX', 'tickY', 'grid', 'box', 'arrows', 'xLabel', 'yLabel'];
+	var PLOT_NODE_KEYS = ['axesId', 'expr', 'x0', 'x1', 'samples'];
 
 	function passStyle(dst, src) {
 		for (var i = 0; i < tikzGen.STYLE_KEYS.length; i++) {
@@ -216,6 +228,8 @@
 			if (typeof m.regionY === 'number') fig.model.regionY = m.regionY;
 			if (typeof m.regionW === 'number') fig.model.regionW = m.regionW;
 			if (typeof m.regionH === 'number') fig.model.regionH = m.regionH;
+			// v0.9.9: the figure kind (scientific tab) survives reopen too.
+			if (m.kind === 'sci') fig.model.kind = 'sci';
 		}
 		return fig;
 	}
@@ -369,7 +383,12 @@
 	// placement/drag/commit conversions funnel through toCm() or snapCmPt(),
 	// which both read this flag — no other code knows about the toggle.
 	var snapEnabled = true;
-	function gridSnap(v) { return snapEnabled ? Math.round(v / SNAP) * SNAP : v; }
+	function gridSnap(v) {
+		if (!snapEnabled) return v;
+		// v0.9.9: scientific tabs snap on a finer 0.1 cm grid.
+		var step = (typeof model !== 'undefined' && model && model.kind === 'sci') ? 0.1 : SNAP;
+		return Math.round(v / step) * step;
+	}
 	var RULER = 24; // px, ruler width/height
 	var ZOOM_MIN = 0.5, ZOOM_MAX = 4;
 	var SCALE_MIN = 0.2, SCALE_MAX = 10;
@@ -654,6 +673,17 @@
 			var sdim = shapeDimsCm(n);
 			return { rx: sdim.w * PX_PER_CM / 2, ry: sdim.h * PX_PER_CM / 2 };
 		}
+		// v0.9.9 scientific tab: axes frame size = widthCm/heightCm (10 × 6 default);
+		// a plot inherits its axes frame so selection boxes cover the plot area.
+		if (n.type === 'axes') {
+			var aw = n.widthCm !== undefined ? n.widthCm : 10, ah = n.heightCm !== undefined ? n.heightCm : 6;
+			return { rx: aw * PX_PER_CM / 2, ry: ah * PX_PER_CM / 2 };
+		}
+		if (n.type === 'plot') {
+			var pax = n.axesId ? nodeById(n.axesId) : null;
+			if (pax && pax.type === 'axes') return nodeExtents(pax);
+			return { rx: 10, ry: 10 };
+		}
 		if (!n.pts) return d;
 		var s = strokeSamplesWorld(n);
 		var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -845,6 +875,80 @@
 	function arrowLineW(g, x1, y1, x2, y2) {
 		g.appendChild(line(x1, y1, x2, y2, { 'class': 'glyph-fg-w' }));
 		arrowHead(g, x2, y2, x1, y1, 'glyph-arrowhead-w', 4.5, 2.2);
+	}
+
+	// v0.9.9 scientific tab — axes frame on canvas (mirror of tikzGen.axesSnippet:
+	// same tick values, same positions in cm → px).
+	function drawAxesGlyph(g, n) {
+		var ext = nodeExtents(n);
+		var hw = ext.rx, hh = ext.ry;
+		var spec = tikzGen.axesSpec(n);
+		var X = function (v) { return -hw + (v - spec.xmin) / (spec.xmax - spec.xmin) * 2 * hw; };
+		var Y = function (v) { return hh - (v - spec.ymin) / (spec.ymax - spec.ymin) * 2 * hh; };
+		var xs = tikzGen.axesTicks(spec.xmin, spec.xmax, spec.tickX);
+		var ys = tikzGen.axesTicks(spec.ymin, spec.ymax, spec.tickY);
+		if (spec.grid) {
+			for (var gi = 0; gi < xs.length; gi++) g.appendChild(line(round2(X(xs[gi])), -hh, round2(X(xs[gi])), hh, { 'class': 'ax-grid' }));
+			for (var gj = 0; gj < ys.length; gj++) g.appendChild(line(-hw, round2(Y(ys[gj])), hw, round2(Y(ys[gj])), { 'class': 'ax-grid' }));
+		}
+		if (spec.box) {
+			g.appendChild(el('rect', { x: -hw, y: -hh, width: 2 * hw, height: 2 * hh, 'class': 'ax-frame' }));
+		} else {
+			g.appendChild(el('path', { d: 'M' + (-hw) + ',' + (-hh) + ' L' + (-hw) + ',' + hh + ' M' + (-hw) + ',' + (-hh) + ' L' + hw + ',' + (-hh), 'class': 'ax-frame', fill: 'none' }));
+			if (spec.arrows) {
+				g.appendChild(el('polygon', { points: (-hw) + ',' + (hh - 9) + ' ' + (-hw - 4) + ',' + (hh - 2) + ' ' + (-hw + 4) + ',' + (hh - 2), fill: '#aab2bd' }));
+				g.appendChild(el('polygon', { points: (hw - 9) + ',' + (-hh) + ' ' + (hw - 2) + ',' + (-hh - 4) + ' ' + (hw - 2) + ',' + (-hh + 4), fill: '#aab2bd' }));
+			}
+		}
+		var tkPx = 0.12 * PX_PER_CM, offPx = 0.16 * PX_PER_CM;
+		for (var xi = 0; xi < xs.length; xi++) {
+			var px = round2(X(xs[xi]));
+			g.appendChild(line(px, hh, px, round2(hh + tkPx), { 'class': 'ax-tick' }));
+			var tx = el('text', { x: px, y: round2(hh + offPx + 9), 'text-anchor': 'middle', 'class': 'ax-ticklbl' });
+			tx.textContent = tikzGen.fmtTick(xs[xi]);
+			g.appendChild(tx);
+		}
+		for (var yi = 0; yi < ys.length; yi++) {
+			var py = round2(Y(ys[yi]));
+			g.appendChild(line(-hw, py, round2(-hw - tkPx), py, { 'class': 'ax-tick' }));
+			var ty = el('text', { x: round2(-hw - offPx - 3), y: round2(py + 3.5), 'text-anchor': 'end', 'class': 'ax-ticklbl' });
+			ty.textContent = tikzGen.fmtTick(ys[yi]);
+			g.appendChild(ty);
+		}
+		if (spec.xLabel) {
+			var xl = el('text', { x: 0, y: round2(hh + 0.62 * PX_PER_CM + 6), 'text-anchor': 'middle', 'class': 'ax-lbl' });
+			xl.textContent = spec.xLabel;
+			g.appendChild(xl);
+		}
+		if (spec.yLabel) {
+			var ylx = round2(-hw - 0.95 * PX_PER_CM);
+			var yl = el('text', { x: ylx, y: 0, 'text-anchor': 'middle', 'class': 'ax-lbl', transform: 'rotate(-90 ' + ylx + ' 0)' });
+			yl.textContent = spec.yLabel;
+			g.appendChild(yl);
+		}
+		g.appendChild(el('rect', { x: -hw, y: -hh, width: 2 * hw, height: 2 * hh, 'class': 'glyph-hitbox' }));
+	}
+
+	// v0.9.9 scientific tab — function plot on canvas: the same sampled runs the
+	// export writes as `plot coordinates` (tikzGen.sciPlotRuns).
+	function drawPlotGlyph(g, n) {
+		var ax = n.axesId ? nodeById(n.axesId) : null;
+		var runs = tikzGen.sciPlotRuns(n, ax);
+		var dx = ax ? (ax.x - n.x) : 0, dy = ax ? (ax.y - n.y) : 0;
+		var d = '';
+		for (var ri = 0; ri < runs.length; ri++) {
+			var run = runs[ri];
+			for (var i = 0; i < run.length; i++) {
+				d += (i === 0 ? 'M' : 'L') + round2((run[i][0] + dx) * PX_PER_CM) + ',' + round2(-(run[i][1] + dy) * PX_PER_CM) + ' ';
+			}
+		}
+		g.appendChild(el('path', { d: d, fill: 'none', stroke: 'transparent', 'stroke-width': 12, 'pointer-events': 'stroke' }));
+		var p = el('path', { d: d, fill: 'none', stroke: n.strokeColor || tikzGen.SCI_PLOT_COLOR, 'stroke-width': 2.4, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+		if (n.lineStyle === 'dashed') p.setAttribute('stroke-dasharray', '6 4');
+		else if (n.lineStyle === 'dotted') p.setAttribute('stroke-dasharray', '0.1 5');
+		else if (n.lineStyle === 'dashdot') p.setAttribute('stroke-dasharray', '9 3 2 3');
+		if (typeof n.lineWidth === 'number') p.setAttribute('stroke-width', round2(n.lineWidth * 96 / 72));
+		g.appendChild(p);
 	}
 
 	function drawGlyph(g, n) {
@@ -1057,6 +1161,10 @@
 				hint.textContent = 'missing';
 				g.appendChild(hint);
 			}
+		} else if (type === 'axes') {
+			drawAxesGlyph(g, n);
+		} else if (type === 'plot') {
+			drawPlotGlyph(g, n);
 		} else if (type === 'text') {
 			// No body: an invisible hit rectangle keeps the element grabbable; a
 			// dashed placeholder marks empty text so placement is visible. When a
@@ -1704,11 +1812,20 @@
 	// position (scale / rotation / font size) — lightRender compares it against
 	// the <g>'s data-sig and swaps in a fresh one when it moves.
 	function sigOf(n) {
-		return String(n.scaleX || 1) + ',' + String(n.scaleY || 1) + ',' +
+		var s = String(n.scaleX || 1) + ',' + String(n.scaleY || 1) + ',' +
 			String(n.rotation || 0) + ',' + (n.fontSize === undefined ? '' : String(n.fontSize)) +
 			// v0.9.6: shape dimensions repaint the body too
 			',' + (n.widthCm === undefined ? '' : String(n.widthCm)) +
 			',' + (n.heightCm === undefined ? '' : String(n.heightCm));
+		// v0.9.9 scientific tab: axes params, and plot expr/domain/samples + the
+		// axes frame it is drawn in (so moving the axes repaints the curve).
+		if (n.type === 'axes') s += '|ax:' + JSON.stringify(tikzGen.axesSpec(n));
+		if (n.type === 'plot') {
+			var pax = n.axesId ? nodeById(n.axesId) : null;
+			s += '|pl:' + [n.expr, n.samples, n.x0, n.x1, n.axesId, n.strokeColor, n.lineWidth, n.lineStyle,
+				pax ? [pax.x, pax.y, pax.widthCm, pax.heightCm, JSON.stringify(tikzGen.axesSpec(pax))].join(',') : ''].join('~');
+		}
+		return s;
 	}
 
 	function buildNodeG(n) {
@@ -2032,6 +2149,9 @@
 			// The figure background colour lives on the svg root — re-applied on every
 			// render so tab switches, undo and format-bar changes all stick.
 			if (svg && svg.style) svg.style.background = model.background || '';
+			// v0.9.9: scientific figure tabs paint labels in a serif face (the
+			// paper-figure look the export gets from the Roman family).
+			if (svg && svg.classList) svg.classList.toggle('sci-mode', model.kind === 'sci');
 			renderContent();
 			renderOverlay();
 			renderMathOverlays();
@@ -2061,6 +2181,16 @@
 		if (g && (n.type === 'text' || g.getAttribute('data-sig') !== sigOf(n))) {
 			var ng = buildNodeG(n);
 			if (g.parentNode) g.parentNode.replaceChild(ng, g);
+		}
+		// v0.9.9: plots follow their axes — moving/resizing the axes re-anchors
+		// and repaints every attached plot (their sig includes the axes frame).
+		if (n.type === 'axes') {
+			for (var pni = 0; pni < model.nodes.length; pni++) {
+				var pn = model.nodes[pni];
+				if (pn.type !== 'plot' || pn.axesId !== n.id) continue;
+				if (pn.x !== n.x || pn.y !== n.y) { pn.x = n.x; pn.y = n.y; }
+				lightRender(pn);
+			}
 		}
 		// v0.9.1: links follow the dragged node without a layer rebuild — each
 		// affected edge <g> is rebuilt and swapped at its own DOM slot.
@@ -2640,6 +2770,42 @@
 			'</div>';
 	}
 
+	// v0.9.9 scientific tab: axes + function-plot inspector sections.
+	function axesInspectorHtml(n) {
+		var spec = tikzGen.axesSpec(n);
+		var num = function (id, label, v, step) {
+			return '<label for="' + id + '">' + label + '</label><input id="' + id + '" type="number" step="' + (step || 0.5) + '" value="' + round2(v) + '">';
+		};
+		return '<div class="insp-section">Axes</div>' +
+			'<div class="insp-form">' +
+				num('inspAxXMin', 'x min', spec.xmin) + num('inspAxXMax', 'x max', spec.xmax) +
+				num('inspAxYMin', 'y min', spec.ymin) + num('inspAxYMax', 'y max', spec.ymax) +
+				num('inspAxTickX', 'tick x', spec.tickX, 0.1) + num('inspAxTickY', 'tick y', spec.tickY, 0.1) +
+				'<label for="inspAxGrid">Grid</label><input id="inspAxGrid" type="checkbox"' + (spec.grid ? ' checked' : '') + '>' +
+				'<label for="inspAxBox">Frame box</label><input id="inspAxBox" type="checkbox"' + (spec.box ? ' checked' : '') + '>' +
+				'<label for="inspAxArrows">Axis arrows</label><input id="inspAxArrows" type="checkbox"' + (spec.arrows ? ' checked' : '') + '>' +
+				'<label for="inspAxXLabel">x label</label><input id="inspAxXLabel" type="text" value="' + escapeHtml(n.xLabel || '') + '" placeholder="e.g. Time t (s)">' +
+				'<label for="inspAxYLabel">y label</label><input id="inspAxYLabel" type="text" value="' + escapeHtml(n.yLabel || '') + '" placeholder="e.g. v(t) (V)">' +
+			'</div>';
+	}
+	function plotInspectorHtml(n) {
+		var axOpts = '';
+		for (var i = 0; i < model.nodes.length; i++) {
+			var a = model.nodes[i];
+			if (a.type !== 'axes') continue;
+			axOpts += '<option value="' + escapeHtml(a.id) + '"' + (a.id === n.axesId ? ' selected' : '') + '>' + escapeHtml(a.id) + '</option>';
+		}
+		return '<div class="insp-section">Function plot</div>' +
+			'<div class="insp-form">' +
+				'<label for="inspPlotAxes">Axes</label><select id="inspPlotAxes">' + axOpts + '</select>' +
+				'<label for="inspPlotExpr">Expression y=f(x)</label><input id="inspPlotExpr" type="text" spellcheck="false" value="' + escapeHtml(n.expr || '') + '" placeholder="sin(x)">' +
+				'<label for="inspPlotSamples">Samples</label><input id="inspPlotSamples" type="number" min="2" max="2000" step="10" value="' + (n.samples !== undefined ? n.samples : 120) + '">' +
+				'<label for="inspPlotX0">x from</label><input id="inspPlotX0" type="number" step="0.5" value="' + (n.x0 !== undefined ? n.x0 : '') + '">' +
+				'<label for="inspPlotX1">x to</label><input id="inspPlotX1" type="number" step="0.5" value="' + (n.x1 !== undefined ? n.x1 : '') + '">' +
+			'</div>' +
+			'<div class="insp-note">f(x): + - * / ^ ( ), sin cos tan exp ln log sqrt abs, pi, e — sampled in the browser, exported as plot coordinates.</div>';
+	}
+
 	function renderInspector() {
 		// Never rebuild while the user is typing in one of the inspector's
 		// inputs — it would steal focus and reset the caret. The next render
@@ -2680,18 +2846,21 @@
 			'<div class="insp-form">' +
 				'<label for="inspX">X (cm)</label><input id="inspX" type="number" step="0.25" value="' + round2(n.x) + '">' +
 				'<label for="inspY">Y (cm)</label><input id="inspY" type="number" step="0.25" value="' + round2(n.y) + '">' +
-				(isShapeType(n.type)
+				(isShapeType(n.type) || n.type === 'axes'
 					? '<label for="inspWidth">Width (cm)</label><input id="inspWidth" type="number" step="0.1" min="0.4" value="' + round2(shapeDimsCm(n).w) + '">' +
 					  '<label for="inspHeight">Height (cm)</label><input id="inspHeight" type="number" step="0.1" min="0.4" value="' + round2(shapeDimsCm(n).h) + '">'
 					: '<label for="inspSX">Scale X</label><input id="inspSX" type="number" step="0.1" min="0.2" value="' + round2(n.scaleX || 1) + '">' +
 					  '<label for="inspSY">Scale Y</label><input id="inspSY" type="number" step="0.1" min="0.2" value="' + round2(n.scaleY || 1) + '">') +
 				'<label for="inspRot">Rotate (°)</label><input id="inspRot" type="number" step="5" value="' + round2(n.rotation || 0) + '">' +
 			'</div>' +
+			// v0.9.9 scientific tab: axes + function plot parameter sections.
+			(n.type === 'axes' ? axesInspectorHtml(n) : '') +
+			(n.type === 'plot' ? plotInspectorHtml(n) : '') +
 			// v0.8.5: the Label field — edit an element's text from the inspector
 			// like links always could (multi-line via hard breaks; `$$…$$` math
 			// labels stay verbatim). Snippet nodes skip it: their textarea IS the
 			// editor, and a second label source would fight it.
-			(n.snippet ? '' : '<div class="insp-section">Label</div>' +
+			(n.snippet || n.type === 'axes' ? '' : '<div class="insp-section">Label</div>' +
 				'<textarea id="inspNodeLabel" rows="2" spellcheck="false" placeholder="(empty label)">' + escapeHtml(n.label || '') + '</textarea>') +
 			styleSection(n) +
 			'<div class="insp-section">Snippet</div>' +
@@ -2879,6 +3048,74 @@
 			applyNum('inspSY', function (v) { n.scaleY = v; }, SCALE_MIN);
 		}
 		applyNum('inspRot', function (v) { n.rotation = ((v + 180) % 360 + 360) % 360 - 180; });
+		// v0.9.9 scientific tab: axes parameters.
+		if (n.type === 'axes') {
+			applyNum('inspAxXMin', function (v) { n.xMin = v; });
+			applyNum('inspAxXMax', function (v) { n.xMax = v; });
+			applyNum('inspAxYMin', function (v) { n.yMin = v; });
+			applyNum('inspAxYMax', function (v) { n.yMax = v; });
+			applyNum('inspAxTickX', function (v) { n.tickX = v; }, 0.01);
+			applyNum('inspAxTickY', function (v) { n.tickY = v; }, 0.01);
+			var wireAxCheck = function (id, key) {
+				var cb = document.getElementById(id);
+				if (!cb) return;
+				cb.addEventListener('change', function () { recordStep(); n[key] = !!cb.checked; render(); });
+			};
+			wireAxCheck('inspAxGrid', 'grid');
+			wireAxCheck('inspAxBox', 'box');
+			wireAxCheck('inspAxArrows', 'arrows');
+			var wireAxText = function (id, key) {
+				var inp = document.getElementById(id);
+				if (!inp) return;
+				inp.addEventListener('keydown', function (ev) { ev.stopPropagation(); });
+				inp.addEventListener('change', function () {
+					if ((n[key] || '') === inp.value) return;
+					recordStep(); n[key] = inp.value; render();
+				});
+			};
+			wireAxText('inspAxXLabel', 'xLabel');
+			wireAxText('inspAxYLabel', 'yLabel');
+		}
+		// v0.9.9 scientific tab: function plot — expression, samples, domain, axes.
+		if (n.type === 'plot') {
+			var exprInp = document.getElementById('inspPlotExpr');
+			if (exprInp) {
+				var exprSnap = null, exprPushed = false;
+				exprInp.addEventListener('focus', function () { exprSnap = snapshot(); exprPushed = false; });
+				exprInp.addEventListener('keydown', function (ev) { ev.stopPropagation(); });
+				exprInp.addEventListener('input', function () {
+					if ((n.expr || '') === exprInp.value) return;
+					n.expr = exprInp.value;
+					if (!exprPushed) { recordStep(exprSnap); exprPushed = true; }
+					lightRender(n);
+				});
+				exprInp.addEventListener('change', function () { render(); });
+			}
+			applyNum('inspPlotSamples', function (v) { n.samples = Math.round(v); }, 2);
+			var wireDom = function (id, key) {
+				var inp = document.getElementById(id);
+				if (!inp) return;
+				var snap0 = null, pushed0 = false;
+				inp.addEventListener('focus', function () { snap0 = snapshot(); pushed0 = false; });
+				inp.addEventListener('input', function () {
+					if (inp.value === '') { delete n[key]; }
+					else { var v = parseFloat(inp.value); if (isNaN(v)) return; n[key] = v; }
+					if (!pushed0) { recordStep(snap0); pushed0 = true; }
+					lightRender(n);
+				});
+				inp.addEventListener('change', function () { render(); });
+			};
+			wireDom('inspPlotX0', 'x0');
+			wireDom('inspPlotX1', 'x1');
+			var axSel = document.getElementById('inspPlotAxes');
+			if (axSel) axSel.addEventListener('change', function () {
+				recordStep();
+				n.axesId = axSel.value;
+				var ax2 = nodeById(n.axesId);
+				if (ax2) { n.x = ax2.x; n.y = ax2.y; }
+				render();
+			});
+		}
 		// Graphic Styles (v0.8.4) — the same control set as the link panel, on
 		// the element's own fields (null-guarded inside; icons render no controls).
 		wireGraphicStylesNode(n);
@@ -3545,7 +3782,7 @@
 		figPlusBtn.id = 'figAddBtn'; // id so menus/tests can drive it (and the harness registry picks it up)
 		figPlusBtn.title = 'Add a new figure — inserted as a new ```tikz block on Apply';
 		figPlusBtn.textContent = '+';
-		figPlusBtn.addEventListener('click', function () { addFigure(); });
+		figPlusBtn.addEventListener('click', function () { openFigPlusMenu(); });
 		bar.appendChild(figPlusBtn);
 		markActiveTab();
 	}
@@ -3580,12 +3817,60 @@
 		render();
 	}
 
-	function addFigure() {
+	function addFigure(kind, templateModel) {
 		var extra = figures.length - initialFigCount; // count of "+" figures so far
-		var f = makeFigure(extra > 0 ? 'New ' + (extra + 1) : 'New', false, null);
+		var base = kind === 'sci' ? 'Sci' : 'New';
+		var m = templateModel ? JSON.parse(JSON.stringify(templateModel)) : null;
+		var f = makeFigure(extra > 0 ? base + ' ' + (extra + 1) : base, false, m);
+		if (kind === 'sci' && f.model.kind !== 'sci') f.model.kind = 'sci';
 		figures.push(f);
 		buildFigureTabs();
 		loadFigure(figures.length - 1);
+	}
+
+	// v0.9.9 scientific figure templates (the "+" menu).
+	function sciTemplateAxes() {
+		return {
+			kind: 'sci',
+			nodes: [
+				{ id: 'ax1', type: 'axes', x: 0, y: 0, label: '', scaleX: 1, scaleY: 1, rotation: 0, widthCm: 10, heightCm: 6, xMin: 0, xMax: 10, yMin: 0, yMax: 6, tickX: 1, tickY: 1, grid: true, box: true, arrows: false },
+			],
+			edges: [],
+		};
+	}
+	function sciTemplateDemo() {
+		return {
+			kind: 'sci',
+			nodes: [
+				{ id: 'ax1', type: 'axes', x: 0, y: 0, label: '', scaleX: 1, scaleY: 1, rotation: 0, widthCm: 10, heightCm: 6, xMin: 0, xMax: 10, yMin: -1.5, yMax: 1.5, tickX: 1, tickY: 0.5, grid: true, box: true, arrows: false, xLabel: 'Time t (s)', yLabel: 'v(t)' },
+				{ id: 'pl1', type: 'plot', x: 0, y: 0, label: '', scaleX: 1, scaleY: 1, rotation: 0, axesId: 'ax1', expr: 'exp(-0.25*x)*sin(2*x)', samples: 120, strokeColor: '#3b82f6' },
+				{ id: 'pl2', type: 'plot', x: 0, y: 0, label: '', scaleX: 1, scaleY: 1, rotation: 0, axesId: 'ax1', expr: '0.6*exp(-0.2*x)*cos(1.5*x)', samples: 120, strokeColor: '#16a34a', lineStyle: 'dashed' },
+				{ id: 'lg1', type: 'text', x: 2.2, y: 1.05, label: 'blue: exp(-0.25x) sin 2x\ngreen: 0.6 exp(-0.2x) cos 1.5x', fontSize: 8.25 },
+			],
+			edges: [],
+		};
+	}
+
+	// v0.9.9: the "+" button opens a kind/template menu instead of adding blindly.
+	function openFigPlusMenu() {
+		if (!menuLayer || !figPlusBtn) { addFigure(); return; }
+		var wasOpen = openMenuBtn === figPlusBtn;
+		closeOpenMenu();
+		if (wasOpen) return;
+		menuLayer.innerHTML = '';
+		buildMenuEntries(menuLayer, [
+			{ label: 'Network / Basic figure', act: function () { addFigure(); } },
+			{ label: 'Scientific figure', act: function () { addFigure('sci'); } },
+			{ sep: true },
+			{ label: 'Scientific — empty axes', act: function () { addFigure('sci', sciTemplateAxes()); } },
+			{ label: 'Scientific — function demo', act: function () { addFigure('sci', sciTemplateDemo()); } },
+		], 0);
+		var r = figPlusBtn.getBoundingClientRect();
+		var maxLeft = (window.innerWidth || 1200) - 260;
+		menuLayer.style.left = Math.max(6, Math.min(r.left, maxLeft)) + 'px';
+		menuLayer.style.top = (r.bottom + 4) + 'px';
+		menuLayer.hidden = false;
+		openMenuBtn = figPlusBtn;
 	}
 
 	// ---------- tab close (confirmation modal) + rename (v0.3.9) ----------
@@ -5041,6 +5326,26 @@
 	function placeNode(type, cm) {
 		recordStep();
 		var node = { id: nextId(), type: type, x: cm[0], y: cm[1], label: nextAutoLabel(type), scaleX: 1, scaleY: 1, rotation: 0 };
+		// v0.9.9 scientific tab: sensible defaults for axes + function plot.
+		if (type === 'axes') {
+			node.label = '';
+			node.widthCm = 10; node.heightCm = 6;
+			node.xMin = 0; node.xMax = 10; node.yMin = 0; node.yMax = 6;
+			node.tickX = 1; node.tickY = 1; node.grid = true; node.box = true; node.arrows = false;
+		} else if (type === 'plot') {
+			var ax = null;
+			for (var ai = 0; ai < model.nodes.length; ai++) if (model.nodes[ai].type === 'axes') { ax = model.nodes[ai]; break; }
+			if (!ax) {
+				// no axes yet → create one first so the curve has a frame to live in
+				ax = { id: nextId(), type: 'axes', x: cm[0], y: cm[1], label: '', scaleX: 1, scaleY: 1, rotation: 0, widthCm: 10, heightCm: 6, xMin: 0, xMax: 10, yMin: -1.5, yMax: 1.5, tickX: 1, tickY: 0.5, grid: true, box: true, arrows: false };
+				model.nodes.push(ax);
+			}
+			node.label = '';
+			node.axesId = ax.id;
+			node.expr = 'sin(x)';
+			node.samples = 120;
+			node.x = ax.x; node.y = ax.y;
+		}
 		model.nodes.push(node);
 		trace('placed ' + type + ' as ' + node.id + ' at (' + cm[0] + ',' + cm[1] + ')');
 		if (tool !== 'select') setTool('select'); // otherwise the render below suffices
@@ -5947,6 +6252,10 @@
 			selectedMulti = [];
 		}
 		selected = { kind: 'node', id: id };
+		// v0.9.9: a function plot is positioned by its axes — selecting is enough,
+		// dragging it must not detach it from the frame.
+		var dnPlot = nodeById(id);
+		if (dnPlot && dnPlot.type === 'plot') { capturePointer(ev); render(); return; }
 		dragOp = { kind: 'move', id: id, pushed: false, start: snapshotPositions() };
 		capturePointer(ev);
 		render();
@@ -6015,13 +6324,15 @@
 
 	function applyResize(n, hd, pt) {
 		var l = screenToNodeLocal(n, pt[0], pt[1]); // rotated local frame, scaled
+		// v0.9.9: a function plot is positioned by its axes — no resize handles.
+		if (n.type === 'plot') return;
 		// Equation labels ($$…, including the $$$$ placeholder) keep the classic
 		// proportional scale — resizing an equation scales it in the note (the
 		// export's scope xscale/yscale), which is what its tikzGen test pins.
 		// v0.9.6: shapes resize by DIMENSIONS in cm, not by scale — the stroke width
 		// stays fixed (TikZ scale= multiplies line width, the user's report). The
 		// dragged edge follows the pointer; the other axis keeps its size.
-		if (isShapeType(n.type)) {
+		if (isShapeType(n.type) || n.type === 'axes') {
 			var extS = nodeExtents(n);
 			var wcm = function (px) { return Math.max(0.4, Math.min(80, Math.round((px * 2 / PX_PER_CM) * 100) / 100)); };
 			if (n.type === 'circle') {

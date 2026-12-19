@@ -374,6 +374,15 @@ button { font-family:inherit; color:inherit; background:none; border:none; curso
 .node .glyph-dot { fill:#333; stroke:none; pointer-events:none; }
 .node .glyph-dashed { stroke-dasharray:5 3; }
 .node-label { fill:#e8eaed; font-size:11px; text-anchor:middle; stroke:none; }
+/* v0.9.9: scientific figure tabs — serif labels by default (paper-figure look);
+   explicit label-sans / label-mono / node-math keep their own faces. */
+.sci-mode .node-label:not(.node-math):not(.label-sans):not(.label-mono) { font-family:Georgia, "Times New Roman", serif; }
+.sci-mode .edge-label { font-family:Georgia, "Times New Roman", serif; }
+.ax-grid { stroke:#343b45; stroke-width:1; }
+.ax-frame { fill:none; stroke:#aab2bd; stroke-width:1.4; }
+.ax-tick { stroke:#aab2bd; stroke-width:1.2; }
+.ax-ticklbl { fill:#9aa0a6; font-size:9.5px; }
+.ax-lbl { fill:#e8eaed; font-size:12px; }
 .node-label.node-math { fill:#e8c46a; font-family:Consolas, "Cascadia Code", monospace; }
 .node-label.label-sans { font-family:"Segoe UI", system-ui, sans-serif; }
 .node-label.label-serif { font-family:Georgia, "Times New Roman", serif; }
@@ -596,6 +605,8 @@ function libraryCard(item: LibraryItem): string {
 export function buildHtml(initJson: string, embedInit: boolean): string {
 	const networkCards = CANVAS_LIBRARY.filter((i) => i.category === 'network').map((i) => libraryCard(i)).join('');
 	const basicCards = CANVAS_LIBRARY.filter((i) => i.category === 'basic').map((i) => libraryCard(i)).join('');
+	// v0.9.9 scientific figure tab palette (Axes, Function plot)
+	const sciCards = CANVAS_LIBRARY.filter((i) => i.category === 'sci').map((i) => libraryCard(i)).join('');
 
 	return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${CSS}</style></head>
 <body>
@@ -719,6 +730,7 @@ export function buildHtml(initJson: string, embedInit: boolean): string {
         <div id="libraryWrap">
           <div class="lib-section"><div class="section-title">Network</div><div class="lib-grid">${networkCards}</div></div>
           <div class="lib-section"><div class="section-title">Basic</div><div class="lib-grid">${basicCards}</div></div>
+          <div class="lib-section"><div class="section-title">Scientific</div><div class="lib-grid">${sciCards}</div></div>
         </div>
         <div id="inspectorBody" hidden></div>
       </div>
@@ -938,6 +950,9 @@ function miniGlyph(type: string, color: string): string {
 		case 'arrow': inner = `<path d="M1,6 H10 M7,3 L10,6 L7,9" fill="none" stroke="#333"/>`; break;
 		case 'bentarrow': inner = `<path d="M2,10 V4 H9 M7,2 L10,4 L7,6" fill="none" stroke="#333"/>`; break;
 		case 'text': inner = `<text x="3" y="10" font-size="10" fill="#333" stroke="none">T</text>`; break;
+		// v0.9.9 scientific tab palette glyphs
+		case 'axes': inner = `<rect x="1" y="2" width="10" height="8" fill="none" stroke="#333"/><path d="M1,6 H11 M4,2 V10 M7,2 V10" stroke="#333" stroke-width="0.6" fill="none"/>`; break;
+		case 'plot': inner = `<rect x="1" y="2" width="10" height="8" fill="none" stroke="#333"/><path d="M1,8 L3.5,4 L6,7 L8.5,3.5 L11,6" stroke="#2563eb" stroke-width="1.2" fill="none"/>`; break;
 		case 'link': inner = `<line x1="1" y1="6" x2="11" y2="6" stroke="#333" stroke-width="1.4"/>`; break;
 		case 'bgp': inner = `<line x1="1" y1="6" x2="11" y2="6" stroke="#333" stroke-width="1.4" stroke-dasharray="3 2"/>`; break;
 		default: inner = `<rect x="1" y="2" width="10" height="8" fill="${color}" stroke="#333"/>`;

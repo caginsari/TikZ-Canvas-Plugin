@@ -389,3 +389,26 @@ generates `\definecolor{tk…}{HTML}{…}` + `fill=`/`draw=` options; the compil
     values, dirty flag, generateTikz fill[white], editsFromState edit, DOM z order, undo
     background). Full sweep green, tsc clean. Released v0.9.8 (pushed; did not wait for CI
     per user).
+
+27. [x] **v0.9.9 (branch `scientific-figure`) — scientific figure tab, PHASE 1 (MVP)**.
+    Model: `CanvasModel.kind='sci'` (makeFigure whitelist, reopen-tested). "+" button opens a
+    kind/template menu (Network/Basic, Scientific, Scientific — empty axes / function demo);
+    canvasFigures + canvasTabsManage tests updated to pick the menu entry. Palette: Scientific
+    section (axes, plot) with previews + miniGlyph. Typography: wrapper skips \sfdefault for
+    kind sci (lmodern only); canvas toggles `svg.sci-mode` (CSS serif labels). Snap 0.1 cm in
+    sci tabs (gridSnap). New node types `axes` + `plot` in CANVAS_TYPES (rx 225/135): axes
+    fields xMin/xMax/yMin/yMax/tickX/tickY/grid/box/arrows/xLabel/yLabel (+widthCm/heightCm);
+    plot fields axesId/expr/x0/x1/samples (+ strokeColor/lineWidth/lineStyle reuse). tikzGen:
+    `sciCompile` safe recursive-descent evaluator (no eval), `axesSpec`/`axesTicks`/`fmtTick`,
+    `sciPlotRuns` (shared sampling → canvas polyline AND export `\draw[...] plot coordinates`
+    = pixel parity), `axesSnippet` (axgrid/axframe/axtick/axticklbl/axlabel styles in
+    STYLE_HEADER), `plotSnippet` (default colour SCI_PLOT_COLOR #3b82f6 → customHexes);
+    nodeSnippet(node, axes) + emitNode axes lookup. canvasView: drawAxesGlyph/drawPlotGlyph,
+    nodeExtents (axes dims; plot = its axes frame), sigOf (+axes/plot sig incl. axes frame),
+    lightRender axes→plots sync, applyResize (axes dims, plot no-op), plot drag guard,
+    Inspector sections (axes params; plot axes select/expr/samples/x0/x1), placeNode defaults
+    (plot auto-creates an axes), mapNode/whitelist for the new fields. Tests:
+    tests/canvasSciTab.test.ts (evaluator, helpers, export pins, wrapper serif, reopen, canvas
+    glyphs, Inspector edits, "+" template, palette drop). Tectonic probe of the demo template
+    compiles (lmodern, no sfdefault, 2 plot-coordinates runs). Full sweep green, tsc clean.
+    On branch scientific-figure — main stays at v0.9.8, no release tagged.

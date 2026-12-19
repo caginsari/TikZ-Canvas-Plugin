@@ -104,7 +104,11 @@ export function buildWrapper(source: string, settings: RenderSettings): { tex: s
 	// document default they were written against — and on the v0.8.1 icon mode:
 	// 'bw' restores the FULL old look, including the old Latin Modern Roman font.
 	if (source.includes(CANVAS_MODEL_PREFIX) && settings.iconRenderMode !== 'bw') {
-		header.push('\\usepackage{lmodern}', '\\renewcommand{\\familydefault}{\\sfdefault}');
+		// v0.9.9: scientific figures (model kind 'sci') keep the Roman family —
+		// Latin Modern serif, the paper-figure look — instead of the canvas sans.
+		const sciKind = /"kind"\s*:\s*"sci"/.test(source);
+		header.push('\\usepackage{lmodern}');
+		if (!sciKind) header.push('\\renewcommand{\\familydefault}{\\sfdefault}');
 	}
 	// amsmath/amssymb: equation labels are emitted verbatim as $$...$$ and
 	// routinely contain \frac/\dfrac/\sqrt etc. Without amsmath the kernel has

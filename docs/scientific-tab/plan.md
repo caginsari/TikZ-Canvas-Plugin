@@ -1,4 +1,6 @@
-# Scientific Figure Tab — brainstorm & implementation plan (draft, not implemented)
+# Scientific Figure Tab — brainstorm & implementation plan
+
+> **Status:** Phase 1 (MVP) implemented on branch `scientific-figure` (v0.9.9): scientific tab kind + "+" kind/template menu, Scientific palette (Axes, Function plot), serif typography (export Roman / canvas serif), 0.1 cm snap, axes object, y=f(x) plot with safe evaluator and sampled `plot coordinates` export, templates. Phases 2-4 pending.
 
 ## Concept
 A new figure-tab kind: "+" → "Network / Basic figure" or "Scientific figure".

@@ -12,7 +12,9 @@ export type CanvasNodeType =
 	| 'database' | 'laptop' | 'mobile' | 'printer' | 'ap' | 'internet'
 	| 'modem' | 'vpn' | 'monitor'
 	| 'rect' | 'circle' | 'diamond' | 'arrow' | 'bentarrow' | 'text'
-	| 'line' | 'curve' | 'ink' | 'image';
+	| 'line' | 'curve' | 'ink' | 'image'
+	// v0.9.9 scientific figure tab
+	| 'axes' | 'plot';
 
 export interface CanvasNode {
 	id: string;
@@ -64,6 +66,17 @@ export interface CanvasNode {
 	/** v0.9.0: explicit label placement relative to the body — 'above'|'below'|'left'|'right'.
 	 *  Absent = the type default (shapes/text inside, icons below, strokes above). */
 	labelPos?: 'above' | 'below' | 'left' | 'right';
+	// ---- v0.9.9 scientific figure tab: axes + function plot ------------------
+	/** axes: data ranges + tick spacing (axes frame size = widthCm/heightCm). */
+	xMin?: number; xMax?: number; yMin?: number; yMax?: number;
+	tickX?: number; tickY?: number;
+	grid?: boolean; box?: boolean; arrows?: boolean;
+	xLabel?: string; yLabel?: string;
+	/** plot: id of the axes node the curve is drawn in, the expression, domain + samples. */
+	axesId?: string;
+	expr?: string;
+	x0?: number; x1?: number;
+	samples?: number;
 	/**
 	 * Raw TikZ body override. When set, it is exported verbatim inside the
 	 * element's scope instead of the generated snippet (custom hand-edits the
@@ -342,6 +355,9 @@ export function needsArrowsMeta(model: CanvasModel): boolean {
 export interface CanvasModel {
 	nodes: CanvasNode[];
 	edges: CanvasEdge[];
+	/** v0.9.9: 'sci' = scientific figure tab — serif (Latin Modern) typography
+	 *  in the wrapper instead of the canvas sans look, scientific palette. */
+	kind?: 'sci';
 	/** Figure background — CSS hex; the export fills the diagram rectangle with it. */
 	background?: string;
 	/** v0.9.5: render background — 'white' (default) | 'dark' | 'transparent' | '#rrggbb'.
@@ -550,6 +566,11 @@ const STYLE_HEADER = String.raw`\begin{tikzpicture}[
   brect/.style={rectangle, draw, line width=1.05pt, fill=black!4, minimum width=12mm, minimum height=8mm},
   bcirc/.style={circle, draw, line width=1.05pt, fill=black!4, minimum size=8mm},
   bdiamond/.style={diamond, draw, line width=1.05pt, fill=black!4, aspect=2, minimum width=14mm, minimum height=7mm},
+  axgrid/.style={draw=black!18, line width=0.35pt},
+  axframe/.style={draw, line width=0.7pt},
+  axtick/.style={draw, line width=0.5pt},
+  axticklbl/.style={font=\fontsize{7}{8.4}\selectfont},
+  axlabel/.style={font=\fontsize{9}{10.8}\selectfont},
   link/.style={very thick}
 ]`;
 
@@ -715,6 +736,12 @@ export function nodeHalfExtentsCm(node: CanvasNode): { hx: number; hy: number } 
 	} else if (node.type === 'rect' || node.type === 'circle' || node.type === 'diamond') {
 		const d = shapeDimsCm(node);
 		hx = (d.w / 2) * sx; hy = (d.h / 2) * sy;
+	} else if (node.type === 'axes') {
+		const w = typeof node.widthCm === 'number' && node.widthCm > 0 ? node.widthCm : 10;
+		const h = typeof node.heightCm === 'number' && node.heightCm > 0 ? node.heightCm : 6;
+		hx = (w / 2) * sx; hy = (h / 2) * sy;
+	} else if (node.type === 'plot') {
+		hx = 0; hy = 0; // drawn inside its axes node — already in the bounds
 	} else if (node.type === 'image') {
 		const c = imageCarrierMm(node);
 		hx = (c.w / 20) * sx; hy = (c.h / 20) * sy; // mm → cm half-extents
@@ -1105,6 +1132,181 @@ function curvePts(node: CanvasNode): [[number, number], [number, number], [numbe
 	return [a, c1, c2, b];
 }
 
+// ===========================================================================
+// v0.9.9 scientific figure tab — axes + function plots
+// ===========================================================================
+
+/** Default stroke colour of a function plot without an explicit strokeColor. */
+export const SCI_PLOT_COLOR = '#3b82f6';
+
+/** Normalised axes parameters (defaults applied, degenerate ranges repaired). */
+export interface AxesSpec {
+	xmin: number; xmax: number; ymin: number; ymax: number;
+	tickX: number; tickY: number;
+	grid: boolean; box: boolean; arrows: boolean;
+	xLabel: string; yLabel: string;
+}
+function niceStep(span: number): number {
+	const raw = span / 5;
+	const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+	const m = raw / mag;
+	return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * mag;
+}
+export function axesSpec(n: CanvasNode): AxesSpec {
+	const num = (v: any, d: number): number => (typeof v === 'number' && isFinite(v) ? v : d);
+	let xmin = num(n.xMin, 0), xmax = num(n.xMax, 10), ymin = num(n.yMin, 0), ymax = num(n.yMax, 6);
+	if (xmax <= xmin) xmax = xmin + 1;
+	if (ymax <= ymin) ymax = ymin + 1;
+	const tickX = num(n.tickX, 0) > 0 ? (n.tickX as number) : niceStep(xmax - xmin);
+	const tickY = num(n.tickY, 0) > 0 ? (n.tickY as number) : niceStep(ymax - ymin);
+	return { xmin, xmax, ymin, ymax, tickX, tickY, grid: n.grid !== false, box: n.box !== false, arrows: !!n.arrows, xLabel: n.xLabel || '', yLabel: n.yLabel || '' };
+}
+/** Tick values lo..hi stepping by `step` (float-noise cleaned). */
+export function axesTicks(lo: number, hi: number, step: number): number[] {
+	const out: number[] = [];
+	if (!(step > 0)) return out;
+	const start = Math.ceil(lo / step - 1e-9) * step;
+	for (let k = 0; k < 10000; k++) {
+		const v = start + k * step;
+		if (v > hi + step * 1e-6) break;
+		out.push(Math.round(v / step) * step);
+	}
+	return out;
+}
+export function fmtTick(v: number): string {
+	const r = Math.round(v * 1e6) / 1e6;
+	return String(Object.is(r, -0) ? 0 : r);
+}
+
+/**
+ * Safe expression compiler for function plots: recursive descent over
+ * numbers, `x`/`t`, `pi`, `e`, + - * / ^ ( ), and a whitelist of functions.
+ * No eval/Function — the canvas runs user-typed strings inside the webview.
+ */
+const SCI_FNS: Record<string, (x: number) => number> = {
+	sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan,
+	exp: Math.exp, ln: Math.log, log: (x) => Math.log(x) / Math.LN10, sqrt: Math.sqrt, abs: Math.abs,
+	sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh,
+};
+export function sciCompile(src: string): (x: number) => number {
+	const s = String(src || '').toLowerCase();
+	let i = 0;
+	const ws = () => { while (i < s.length && /\s/.test(s[i])) i++; };
+	function expr(): (x: number) => number {
+		let v = term();
+		for (;;) {
+			ws();
+			const c = s[i];
+			if (c === '+') { i++; const a = v, r = term(); v = (x) => a(x) + r(x); }
+			else if (c === '-') { i++; const a = v, r = term(); v = (x) => a(x) - r(x); }
+			else break;
+		}
+		return v;
+	}
+	function term(): (x: number) => number {
+		let v = unary();
+		for (;;) {
+			ws();
+			const c = s[i];
+			if (c === '*') { i++; const a = v, r = unary(); v = (x) => a(x) * r(x); }
+			else if (c === '/') { i++; const a = v, r = unary(); v = (x) => a(x) / r(x); }
+			else break;
+		}
+		return v;
+	}
+	function unary(): (x: number) => number {
+		ws();
+		if (s[i] === '-') { i++; const r = unary(); return (x) => -r(x); }
+		if (s[i] === '+') { i++; return unary(); }
+		return power();
+	}
+	function power(): (x: number) => number {
+		const b = primary();
+		ws();
+		if (s[i] === '^') { i++; const e = unary(); return (x) => Math.pow(b(x), e(x)); }
+		return b;
+	}
+	function primary(): (x: number) => number {
+		ws();
+		if (s[i] === '(') { i++; const v = expr(); ws(); if (s[i] === ')') i++; return v; }
+		if (/[0-9.]/.test(s[i] || '')) {
+			let j = i;
+			while (j < s.length && /[0-9.]/.test(s[j])) j++;
+			const n = parseFloat(s.slice(i, j));
+			i = j;
+			return () => n;
+		}
+		const m = /^[a-z]+/.exec(s.slice(i));
+		if (m) {
+			const name = m[0];
+			i += name.length;
+			ws();
+			if (s[i] === '(') {
+				i++;
+				const args: Array<(x: number) => number> = [];
+				ws();
+				if (s[i] !== ')') {
+					args.push(expr());
+					ws();
+					while (s[i] === ',') { i++; args.push(expr()); ws(); }
+				}
+				if (s[i] === ')') i++;
+				const f = SCI_FNS[name];
+				if (!f) throw new Error('unknown function: ' + name);
+				if (args.length !== 1) throw new Error(name + ' takes one argument');
+				const a0 = args[0];
+				return (x) => f(a0(x));
+			}
+			if (name === 'x' || name === 't') return (x) => x;
+			if (name === 'pi') return () => Math.PI;
+			if (name === 'e') return () => Math.E;
+			throw new Error('unknown name: ' + name);
+		}
+		throw new Error('unexpected input at ' + i);
+	}
+	const f = expr();
+	ws();
+	if (i < s.length) throw new Error('unexpected input at ' + i);
+	return f;
+}
+
+/**
+ * Sampled runs of one function plot in the AXES-LOCAL cm frame (origin at the
+ * axes centre; y up). The canvas paints these points and the export writes the
+ * same points as `plot coordinates` — the curve is pixel-identical on both
+ * surfaces. Runs break where the curve leaves the visible y-range.
+ */
+export function sciPlotRuns(plot: CanvasNode, axes?: CanvasNode | null): [number, number][][] {
+	if (!axes || axes.type !== 'axes') return [];
+	const spec = axesSpec(axes);
+	const w = typeof axes.widthCm === 'number' && axes.widthCm > 0 ? axes.widthCm : 10;
+	const h = typeof axes.heightCm === 'number' && axes.heightCm > 0 ? axes.heightCm : 6;
+	let f: (x: number) => number;
+	try { f = sciCompile(plot.expr || ''); } catch (e) { return []; }
+	const x0 = typeof plot.x0 === 'number' && isFinite(plot.x0) ? plot.x0 : spec.xmin;
+	const x1 = typeof plot.x1 === 'number' && isFinite(plot.x1) ? plot.x1 : spec.xmax;
+	if (!(x1 > x0)) return [];
+	const n = Math.max(2, Math.min(2000, Math.round(typeof plot.samples === 'number' && plot.samples >= 2 ? plot.samples : 120)));
+	const pad = (spec.ymax - spec.ymin) * 0.02;
+	const runs: [number, number][][] = [];
+	let cur: [number, number][] = [];
+	for (let k = 0; k <= n; k++) {
+		const x = x0 + (x1 - x0) * k / n;
+		let y = NaN;
+		try { y = f(x); } catch (e) { y = NaN; }
+		if (!isFinite(y) || y < spec.ymin - pad || y > spec.ymax + pad) {
+			if (cur.length > 1) runs.push(cur);
+			cur = [];
+			continue;
+		}
+		const lx = -w / 2 + (x - spec.xmin) / (spec.xmax - spec.xmin) * w;
+		const ly = -h / 2 + (y - spec.ymin) / (spec.ymax - spec.ymin) * h;
+		cur.push([Math.round(lx * 100) / 100, Math.round(ly * 100) / 100]);
+	}
+	if (cur.length > 1) runs.push(cur);
+	return runs;
+}
+
 /**
  * The standalone TikZ body of one element, drawn around the element origin
  * (the scope wrapping it supplies shift/scale/rotation). Network elements
@@ -1116,7 +1318,7 @@ function curvePts(node: CanvasNode): [[number, number], [number, number], [numbe
  * text options on the label (below the icon, midway on arrows). With no
  * style fields set this emits exactly the historical snippets.
  */
-export function nodeSnippet(node: CanvasNode): string {
+export function nodeSnippet(node: CanvasNode, axes?: CanvasNode | null): string {
 	if (node.snippet) return node.snippet;
 	// `$$…$$` labels are LaTeX math — emit them verbatim (escaping would
 	// destroy the TeX). They render as real math in the compiled note.
@@ -1230,9 +1432,73 @@ export function nodeSnippet(node: CanvasNode): string {
 		}
 		case 'image':
 			return imageEmbedSnippet(node);
+		case 'axes':
+			return axesSnippet(node);
+		case 'plot':
+			return plotSnippet(node, axes);
 		default:
 			return `\\node[${node.type}] (${node.id}) at (0,0) {${label}};`;
 	}
+}
+
+/** v0.9.9: axes frame — grid, frame/L-axes, ticks + tick labels, axis labels. */
+function axesSnippet(node: CanvasNode): string {
+	const spec = axesSpec(node);
+	const w = typeof node.widthCm === 'number' && node.widthCm > 0 ? node.widthCm : 10;
+	const h = typeof node.heightCm === 'number' && node.heightCm > 0 ? node.heightCm : 6;
+	const hw = w / 2, hh = h / 2;
+	const X = (v: number) => -hw + (v - spec.xmin) / (spec.xmax - spec.xmin) * w;
+	const Y = (v: number) => -hh + (v - spec.ymin) / (spec.ymax - spec.ymin) * h;
+	const out: string[] = [];
+	const xs = axesTicks(spec.xmin, spec.xmax, spec.tickX);
+	const ys = axesTicks(spec.ymin, spec.ymax, spec.tickY);
+	if (spec.grid) {
+		for (const v of xs) out.push(`\\draw[axgrid] (${round2(X(v))},${round2(-hh)}) -- (${round2(X(v))},${round2(hh)});`);
+		for (const v of ys) out.push(`\\draw[axgrid] (${round2(-hw)},${round2(Y(v))}) -- (${round2(hw)},${round2(Y(v))});`);
+	}
+	if (spec.box) {
+		out.push(`\\draw[axframe] (${round2(-hw)},${round2(-hh)}) rectangle (${round2(hw)},${round2(hh)});`);
+	} else if (spec.arrows) {
+		out.push(`\\draw[axframe, -latex] (${round2(-hw)},${round2(hh)}) -- (${round2(-hw)},${round2(-hh)});`);
+		out.push(`\\draw[axframe, -latex] (${round2(-hw)},${round2(-hh)}) -- (${round2(hw)},${round2(-hh)});`);
+	} else {
+		out.push(`\\draw[axframe] (${round2(-hw)},${round2(hh)}) -- (${round2(-hw)},${round2(-hh)}) -- (${round2(hw)},${round2(-hh)});`);
+	}
+	for (const v of xs) {
+		const px = round2(X(v));
+		out.push(`\\draw[axtick] (${px},${round2(-hh)}) -- (${px},${round2(-hh - 0.12)});`);
+		out.push(`\\node[axticklbl, anchor=north] at (${px},${round2(-hh - 0.16)}) {$${fmtTick(v)}$};`);
+	}
+	for (const v of ys) {
+		const py = round2(Y(v));
+		out.push(`\\draw[axtick] (${round2(-hw)},${py}) -- (${round2(-hw - 0.12)},${py});`);
+		out.push(`\\node[axticklbl, anchor=east] at (${round2(-hw - 0.16)},${py}) {$${fmtTick(v)}$};`);
+	}
+	if (spec.xLabel) out.push(`\\node[axlabel, anchor=north] at (0,${round2(-hh - 0.62)}) {${escapeLatex(spec.xLabel)}};`);
+	if (spec.yLabel) out.push(`\\node[axlabel, rotate=90, anchor=south] at (${round2(-hw - 0.95)},0) {${escapeLatex(spec.yLabel)}};`);
+	return out.join('\n');
+}
+
+/** v0.9.9: one function plot — the SAME sampled points the canvas drew. */
+function plotSnippet(node: CanvasNode, axes?: CanvasNode | null): string {
+	if (!axes || axes.type !== 'axes') return `% plot ${node.id}: no axes attached`;
+	const runs = sciPlotRuns(node, axes);
+	const dx = (axes.x || 0) - (node.x || 0);
+	const dy = (axes.y || 0) - (node.y || 0);
+	const col = node.strokeColor
+		? (HEX_RE.test(node.strokeColor) ? customColorName(node.strokeColor) : node.strokeColor)
+		: customColorName(SCI_PLOT_COLOR);
+	const style = ['draw=' + col];
+	if (typeof node.lineWidth === 'number') style.push(`line width=${round2(node.lineWidth)}pt`);
+	if (node.lineStyle === 'dashed') style.push('dashed');
+	else if (node.lineStyle === 'dotted') style.push('dotted');
+	else if (node.lineStyle === 'dashdot') style.push('dash dot');
+	const out: string[] = [];
+	for (const run of runs) {
+		const coords = run.map(([px, py]) => `(${round2(px + dx)},${round2(py + dy)})`).join(' ');
+		out.push(`\\draw[${style.join(', ')}] plot coordinates {${coords}};`);
+	}
+	return out.length ? out.join('\n') : `% plot ${node.id}: empty`;
 }
 
 /** Deterministic PNG filename for a rasterized imported-icon asset. */
@@ -1483,6 +1749,8 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 	model.nodes.forEach((n) => {
 		if (HEX_RE.test(n.fillColor || '')) customHexes.push(n.fillColor!);
 		if (HEX_RE.test(n.strokeColor || '')) customHexes.push(n.strokeColor!);
+		// v0.9.9: a function plot without an explicit colour uses the default blue.
+		if (n.type === 'plot' && !n.strokeColor) customHexes.push(SCI_PLOT_COLOR);
 		// v0.8.5: a hex label colour needs its \definecolor too — `text=` only
 		// accepts colour NAMES, and the generated name is deterministic.
 		if (HEX_RE.test(n.textColor || '')) customHexes.push(n.textColor!);
@@ -1543,9 +1811,11 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 	const emitNode = (node: CanvasNode) => {
 		// Image nodes whose PNG could not be staged fall back to the dashed box
 		// instead of referencing a missing file (which would fail the compile).
+		// v0.9.9: a function plot resolves its axes node for the shared frame.
+		const axesFor = node.type === 'plot' ? model.nodes.find((n) => n.id === node.axesId) : undefined;
 		const snippet = node.type === 'image' && !node.snippet && unresolvedImageNodeIds?.includes(node.id)
 			? imagePlaceholderSnippet(node)
-			: nodeSnippet(node);
+			: nodeSnippet(node, axesFor);
 		lines.push(`  \\begin{scope}[${scopeOptions(node)}]`);
 		// Bug-hunt cycle 4 (B9): group membership as a comment — invisible to the
 		// compiler, recovered by parseScopeNode so source edits keep groups.
@@ -1636,7 +1906,7 @@ export function generateTikz(model: CanvasModel, unresolvedImageNodeIds?: string
 export interface CanvasTypeDef {
 	type: CanvasNodeType;
 	label: string;
-	category: 'network' | 'basic';
+	category: 'network' | 'basic' | 'sci';
 	/** Auto-label prefix ('' = none). */
 	autoPrefix: string;
 	rx: number;
@@ -1669,6 +1939,9 @@ export const CANVAS_TYPES: CanvasTypeDef[] = [
 	{ type: 'curve', label: 'Curve', category: 'basic', autoPrefix: 'CURV', rx: 33.75, ry: 13.5 },
 	{ type: 'ink', label: 'Freehand', category: 'basic', autoPrefix: '', rx: 33.75, ry: 13.5 }, // fallback; real extents come from pts
 	{ type: 'text', label: 'Text', category: 'basic', autoPrefix: 'TXT', rx: 12, ry: 6 },
+	// v0.9.9 scientific figure tab (rx/ry = the default 10 × 6 cm frame in canvas px)
+	{ type: 'axes', label: 'Axes', category: 'sci', autoPrefix: '', rx: 225, ry: 135 },
+	{ type: 'plot', label: 'Function plot', category: 'sci', autoPrefix: '', rx: 225, ry: 135 },
 ];
 
 export function canvasType(type: string): CanvasTypeDef | undefined {
@@ -1680,7 +1953,7 @@ export interface LibraryItem {
 	/** Node type for placeable elements, or the tool id for connectors. */
 	id: string;
 	label: string;
-	category: 'network' | 'basic';
+	category: 'network' | 'basic' | 'sci';
 	/** 'node' = places an element; 'edge' = activates the connect tool. */
 	kind: 'node' | 'edge';
 	/** For kind='edge': dashed (BGP-style) connector. */
@@ -1727,6 +2000,9 @@ export const CANVAS_LIBRARY: LibraryItem[] = [
 	{ id: 'arrow', label: 'Arrow', category: 'basic', kind: 'node', preview: '\\draw[-latex, thick] (-7.5mm,0) -- (7.5mm,0);' },
 	{ id: 'bentarrow', label: 'Bent arrow', category: 'basic', kind: 'node', preview: '\\draw[-latex, thick, rounded corners=1mm] (-7.5mm,-3mm) |- (7.5mm,3mm);' },
 	{ id: 'text', label: 'Text', category: 'basic', kind: 'node', preview: '\\node[font=\\small] (x) at (0,0) {Text};' },
+	// v0.9.9 scientific figure tab
+	{ id: 'axes', label: 'Axes', category: 'sci', kind: 'node', preview: '\\draw[axframe] (-0.6,-0.4) rectangle (0.6,0.4);\\draw[axgrid] (-0.2,-0.4) -- (-0.2,0.4);\\draw[axgrid] (0.2,-0.4) -- (0.2,0.4);\\draw[axgrid] (-0.6,0) -- (0.6,0);' },
+	{ id: 'plot', label: 'Function plot', category: 'sci', kind: 'node', preview: '\\draw[axframe] (-0.6,-0.4) rectangle (0.6,0.4);\\draw[draw=blue, line width=1pt] plot coordinates {(-0.6,-0.3) (-0.35,0.2) (-0.1,-0.15) (0.15,0.3) (0.4,-0.2) (0.6,0.1)};' },
 ];
 
 /** The full TikZ block content used to render one library item's preview. */
