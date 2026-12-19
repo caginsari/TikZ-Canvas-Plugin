@@ -340,7 +340,7 @@ registry['canvasSettings'].hidden = true;
 // Static library category sections mirror the dialog HTML so the collapsible-
 // category binding (canvasView init) has something to bind to.
 (function buildLibSections(): void {
-	['Network', 'Basic', 'Electrical & Electronic', 'Physics', 'EM & Antenna'].forEach((name) => {
+	['Network', 'Basic', 'Electrical & Electronic'].forEach((name) => {
 		const sec = makeEl('div');
 		sec.setAttribute('class', 'lib-section');
 		const title = makeEl('div');

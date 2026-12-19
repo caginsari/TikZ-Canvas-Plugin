@@ -398,11 +398,10 @@
 		diode: 1, led: 1, battery: 1, ground: 1, acsource: 1, vsource: 1,
 		isource: 1, spst: 1, npn: 1, nmos: 1, opamp: 1, andgate: 1, orgate: 1,
 		notgate: 1, nandgate: 1, xorgate: 1, chip: 1, motor: 1,
-		// Physics library
+		// Legacy glyphs (v0.9.9 Physics / EM) — hidden from the library, still drawn
 		axes: 1, mass: 1, pulley: 1, spring: 1, pendulum: 1, incline: 1,
 		projectile: 1, wave: 1, lensconvex: 1, lensconcave: 1, prism: 1,
 		mirror: 1, atom: 1, orbit: 1,
-		// EM & Antenna library
 		dipole: 1, monopole: 1, loop: 1, patch: 1, horn: 1, dish: 1, yagi: 1,
 		array: 1, lensant: 1, waveguide: 1, coax: 1, emwave: 1, pattern: 1 };
 	var AUTO_LABEL_PREFIX = {};
@@ -1430,6 +1429,27 @@
 		return [p[0] + dx * Math.min(t, 1), p[1] + dy * Math.min(t, 1)];
 	}
 
+	// Logical connection points (electrical library): wires and stroke ends attach
+	// to the NEAREST port of the icon (the lead end / pin) instead of clipping to
+	// the bounding ellipse — an op-amp lands on in+/in−/out, a resistor on one of
+	// its two lead ends. Nodes without ports keep the historical boundary clip.
+	// The port list lives in tikzGen.ICON_PORTS (glyph-local mm, y up) — the same
+	// table the export reads, so canvas and compiled note pick the same pin.
+	function nodeAnchor(node, tx, ty) {
+		var ports = tikzGen.ICON_PORTS[node.type];
+		if (ports && ports.length) {
+			var mm = PX_PER_CM / 10; // glyph-local mm → world px
+			var best = null, bestD = Infinity;
+			for (var i = 0; i < ports.length; i++) {
+				var w = nodeLocalToWorld(node, ports[i].x * mm, -ports[i].y * mm);
+				var d = (w[0] - tx) * (w[0] - tx) + (w[1] - ty) * (w[1] - ty);
+				if (d < bestD) { best = w; bestD = d; }
+			}
+			return best;
+		}
+		return clipToBoundary(node, tx, ty);
+	}
+
 	// ---------- grid & rulers (view-dependent) ----------
 	function clearEl(e) { while (e.firstChild) e.removeChild(e.firstChild); }
 
@@ -1725,8 +1745,8 @@
 		var a = nodeById(e.from), b = nodeById(e.to);
 		if (!a || !b) return null;
 			var pa = toWorld(a.x, a.y), pb = toWorld(b.x, b.y);
-			var c1 = clipToBoundary(a, pb[0], pb[1]);
-			var c2 = clipToBoundary(b, pa[0], pa[1]);
+			var c1 = nodeAnchor(a, pb[0], pb[1]);
+			var c2 = nodeAnchor(b, pa[0], pa[1]);
 			var ls = tikzGen.edgeLineStyle(e);
 			var g = el('g', { 'class': 'edge' + (ls === 'dashed' ? ' edge-dashed' : ls === 'dashdot' ? ' edge-dashdot' : ls === 'dotted' ? ' edge-dotted' : '') + (selIds.length && selIds.indexOf(e.from) !== -1 && selIds.indexOf(e.to) !== -1 ? ' edge-linked' : '') + (selected && selected.kind === 'edge' && selected.index === idx ? ' selected' : '') });
 			// Routing (v0.8.6): elbow / zigzag / curve links draw their real path;
@@ -1995,6 +2015,28 @@
 
 	function paintNodeG(g, n) {
 		drawGlyph(g, n);
+			// Electrical symbols: paint the logical connection points (pins) as
+			// small dots at the lead ends — wires land exactly on them, so the
+			// terminals are visible and selectable targets. Glyph-local coords
+			// (mm → px, y flipped), so they scale/rotate with the node.
+			var ports = tikzGen.ICON_PORTS[n.type];
+			if (ports) {
+				// B50 (user report: "hard to move newly created icons"): the circuit
+				// symbols are drawn with .glyph-arc strokes (pointer-events:none) and
+				// have no filled body, so the DOM had NOTHING to click — a press on
+				// the glyph fell through to the canvas marquee and the node could not
+				// be selected or dragged. A transparent hit rect behind the glyph
+				// (the same .glyph-hitbox the text/image nodes use) makes the whole
+				// icon grabbable; thin symbols (resistor/inductor) get a minimum
+				// hit height so they are comfortable to grab at any zoom.
+				var hd = nodeExtents(n);
+				var hx = Math.max(hd.rx, 12), hy = Math.max(hd.ry, 8);
+				g.insertBefore(el('rect', { x: -hx, y: -hy, width: 2 * hx, height: 2 * hy, 'class': 'glyph-hitbox' }), g.firstChild);
+				var pmm = PX_PER_CM / 10;
+				for (var pi = 0; pi < ports.length; pi++) {
+					g.appendChild(el('circle', { cx: ports[pi].x * pmm, cy: -ports[pi].y * pmm, r: 2.2, 'class': 'glyph-port' }));
+				}
+			}
 			// Icon elements carry their label below (Cisco style); strokes get
 			// it above the line/curve; basic shapes have it centered inside.
 			var ext = nodeExtents(n);
@@ -2131,7 +2173,12 @@
 		// Strokes extend the box to cover their label above the line/curve;
 		// icon elements include their label below.
 		var strokeLike = isStrokeType(n.type);
-		var top = -d.ry - (strokeLike && n.label ? 14 : 0);
+		// B52: thin icons (resistor ry=4.5px, inductor 2px, spst 5px) had their
+		// top-mid resize handle sitting ON the glyph body — a press on the upper
+		// half started a resize instead of a move. Lift the box top to at least
+		// 8px so the whole symbol body stays a move target (thicker icons keep
+		// their historical box unchanged).
+		var top = -d.ry - (ICON_TYPES[n.type] ? Math.max(0, 8 - d.ry) : 0) - (strokeLike && n.label ? 14 : 0);
 		var bot = d.ry + (ICON_TYPES[n.type] ? 14 : 0);
 		var mid = (top + bot) / 2;
 
@@ -2756,6 +2803,11 @@
 			types.forEach(function (t) { html += selOpt(t.type, NODE_DEFS[t.type].label, current); });
 			html += '</optgroup>';
 		});
+		// Legacy (removed-library) types are not listed; keep the node's own shape
+		// visible in the select so the Inspector does not show a wrong entry.
+		if (current && html.indexOf('value="' + current + '"') === -1) {
+			html = '<option value="' + current + '" selected>' + escapeHtml((NODE_DEFS[current] && NODE_DEFS[current].label) || current) + '</option>' + html;
+		}
 		return html;
 	}
 
@@ -5437,10 +5489,18 @@
 		if (!connectDrag || !connectDrag.px) return;
 		var a = nodeById(connectDrag.from);
 		if (!a) return;
-		var c = clipToBoundary(a, connectDrag.px[0], connectDrag.px[1]);
+		var c = nodeAnchor(a, connectDrag.px[0], connectDrag.px[1]);
+		// Hovering a target node: the rubber band lands on the pin the finished
+		// link will use (nearest port to the SOURCE CENTRE — the export's rule).
+		var endPt = [connectDrag.px[0], connectDrag.px[1]];
+		var tgt = nodeAtWorld(connectDrag.px[0], connectDrag.px[1]);
+		if (tgt && tgt.id !== connectDrag.from) {
+			var pac = toWorld(a.x, a.y);
+			endPt = nodeAnchor(tgt, pac[0], pac[1]);
+		}
 		// v0.8.6: the rubber band previews the routing picked in the gallery, so
 		// what you drag is what gets created.
-		var egp = edgeScreenGeom(connectDrag.route || 'straight', c, [connectDrag.px[0], connectDrag.px[1]]);
+		var egp = edgeScreenGeom(connectDrag.route || 'straight', c, endPt);
 		var l = el('path', { id: 'connectPreview', d: egp.d, 'class': 'edge-line connect-preview', fill: 'none' });
 		var dash = connectDrag.ls === 'dashed' ? '6 4' : connectDrag.ls === 'dashdot' ? '9 3 2 3' : '';
 		if (dash) l.setAttribute('stroke-dasharray', dash);
@@ -5497,7 +5557,7 @@
 		var aSnap = !!dd.anchorId;
 		if (dd.anchorId) {
 			var a = nodeById(dd.anchorId);
-			if (a) { var ca = clipToBoundary(a, cwx, cwy); sx = ca[0]; sy = ca[1]; }
+			if (a) { var ca = nodeAnchor(a, cwx, cwy); sx = ca[0]; sy = ca[1]; }
 		} else {
 			// Start free → may attach to an existing stroke end instead. Test the
 			// RAW down point: dd.cm is grid-snapped and can sit ~11 px off it.
@@ -5514,7 +5574,7 @@
 		var e = nodeAtWorld(cwx, cwy);
 		if (e && (!dd.anchorId || e.id !== dd.anchorId)) {
 			if (e.pts) return { sx: sx, sy: sy, ex: cwx, ey: cwy, aSnap: aSnap, bSnap: false };
-			var cb = clipToBoundary(e, sx, sy);
+			var cb = nodeAnchor(e, sx, sy);
 			return { sx: sx, sy: sy, ex: cb[0], ey: cb[1], aSnap: aSnap, bSnap: true };
 		}
 		return { sx: sx, sy: sy, ex: cwx, ey: cwy, aSnap: aSnap, bSnap: false };
@@ -5707,7 +5767,7 @@
 					// Snap to the other node's boundary, aimed from the far endpoint.
 					var otherIdx = idx === 0 ? n.pts.length - 1 : 0;
 					var oW = nodeLocalToWorld(n, n.pts[otherIdx][0] * PX_PER_CM, -n.pts[otherIdx][1] * PX_PER_CM);
-					var cbp = clipToBoundary(target, oW[0], oW[1]);
+					var cbp = nodeAnchor(target, oW[0], oW[1]);
 					np = worldToLocalCm(n, cbp[0], cbp[1]);
 				} else {
 					np = [snapCmPt(free[0]), snapCmPt(free[1])];

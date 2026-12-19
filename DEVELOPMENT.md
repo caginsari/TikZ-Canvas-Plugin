@@ -18,21 +18,30 @@ piece of UI is a one-table edit:
   snippet case in `nodeSnippet` (tikzGen.ts) and a parse pattern in
   `parseElementSnippet` (tikzgen.ts). Remove the same four places to remove it.
 - **Library categories** — `CANVAS_CATEGORIES` in `src/tikzGen.ts` lists the
-  sidebar sections in display order (`network`, `basic`, `electrical`,
-  `physics`, `em`). `canvasDialog.ts` builds one `.lib-section` per category
-  and the view's Inspector shape dropdown groups by the same list — a new
-  category is a one-line addition there plus its `CanvasCategory` member.
+  sidebar sections in display order (`network`, `basic`, `electrical`).
+  `canvasDialog.ts` builds one `.lib-section` per category and the view's
+  Inspector shape dropdown groups by the same list — a new category is a
+  one-line addition there plus its `CanvasCategory` member.
+- **Connection points (ports)** — `ICON_PORTS` in `src/tikzGen.ts` gives an
+  icon its logical terminals in glyph-local mm (y up, same coords as the pic):
+  e.g. `resistor: [{1,-5.5,0},{2,5.5,0}]`, `opamp: [IN+, IN-, OUT]`,
+  `chip: 8 pins`. `pickIconPort()`/`portWorldCm()` are shared by the export
+  (edge endpoints become `([xshift=..mm,yshift=..mm]n0.center)` — core TikZ,
+  no calc library; routed bends use the resolved endpoints) and the canvas
+  view (`nodeAnchor()` replaces `clipToBoundary()` for wires, connect preview
+  and stroke-end snapping; `paintNodeG` paints `.glyph-port` dots at the pins).
+  Nodes without an `ICON_PORTS` row keep the historical ellipse/box clipping.
 - **Icon glyphs (pics)** — the built-in icon families (Network, Electrical &
-  Electronic, Physics, EM & Antenna) are TikZ `\pic` definitions in
-  `STYLE_HEADER`; each type also carries an `ICON_PICS` entry (pic name,
-  carrier w/h, label offset), a `PIC_SPEC` entry (style-override variant:
-  `fillbody` | `borderbody` | `nodeshape` | `strokes`) and a `PIC_TO_TYPE`
-  row for the source round-trip. The variant is what the fill/stroke/line-width
-  controls emit — `strokes` symbols (most circuit/physics glyphs) recolour
-  their strokes only and never take a fill, and the canvas view mirrors that
-  via `iconStyleKind()`. The canvas glyph itself is a `drawGlyph` branch drawn
-  at 4.5 px/mm (y flipped) with the `.glyph-whitebody` / `.glyph-silhouette` /
-  `.glyph-arc` classes so canvas and compiled note agree.
+  Electronic) are TikZ `\pic` definitions in `STYLE_HEADER`; each type also
+  carries an `ICON_PICS` entry (pic name, carrier w/h, label offset), a
+  `PIC_SPEC` entry (style-override variant: `fillbody` | `borderbody` |
+  `nodeshape` | `strokes`) and a `PIC_TO_TYPE` row for the source round-trip.
+  The variant is what the fill/stroke/line-width controls emit — `strokes`
+  symbols (most circuit symbols) recolour their strokes only and never take a
+  fill, and the canvas view mirrors that via `iconStyleKind()`. The canvas
+  glyph itself is a `drawGlyph` branch drawn at 4.5 px/mm (y flipped) with the
+  `.glyph-whitebody` / `.glyph-silhouette` / `.glyph-arc` classes so canvas and
+  compiled note agree.
 - **Toolbar tools** — the `TOOLS` table in `src/canvasView.js`. Buttons are
   built from it at boot into `#toolButtons` in the dialog HTML; `section`
   controls the separators. Adding/removing a tool = editing the table (plus

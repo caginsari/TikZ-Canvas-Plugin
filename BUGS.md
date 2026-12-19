@@ -340,3 +340,28 @@ Cycle-18 probes that came back clean: copy/paste deep-copies whole nodes (no fie
 snapshot/undo JSON-copies nodes+edges including z; parseCanvasModel returns the comment
 model verbatim; zOrder writes dense z on both arrays; recordStep precedes mutation in every
 render-settings handler.
+
+## Cycle 19 — 2026-12-19 (Electrical & Electronic library + connection points — deep hunt)
+
+User report (2026-12-19): "when I tested the 0.9.10 it was really hard to move newly created
+icons" — after the Physics / EM libraries were removed and the electrical symbols got logical
+connection points. Probes: glyph hit-testing (pointer-events audit of every new glyph), the
+port table vs pic coordinates, port export/parse round-trips for every route and style,
+scaled/rotated pins, and notes made with v0.9.9 that used the removed types.
+
+| ID | Sev | Area | Finding | Status |
+|----|-----|------|---------|--------|
+| B50 | H | hit-test × stroke-only icons | 10 of the 24 electrical symbols (resistor US, capacitor, polar cap, inductor, transformer, battery, ground, switch, NPN, NMOS) are drawn only with `.glyph-arc` strokes — and that class is `pointer-events:none`. With no filled body (unlike the network silhouettes) and no hit rect (unlike text/image), the DOM had nothing to press: a click on the glyph fell through to the canvas marquee, so the node could not be selected or dragged — "really hard to move newly created icons". | FIXED — every node with `ICON_PORTS` gets a transparent `.glyph-hitbox` rect behind the glyph (first child; extents with a 24×16 px minimum so thin symbols like the 9 px-tall resistor are comfortable to grab). Regression: canvasLibraries.test asserts the hit rect exists, is the first child and has non-zero size for a dropped resistor + op-amp; a drag-move probe moves a placed resistor |
+| B51 | H | removing types × old notes | v0.9.9 was published with the Physics / EM types. Removing them from the registry broke notes that used them: an old model comment (`type: 'pendulum'`) exported `\node[pendulum]` (unknown TikZ style key → compile error), and an old source `\pic at (0,0) {pendulum};` parsed to a label-less box snippet whose pic had no definition → compile error. | FIXED — the 27 types stay registered as category `legacy` (not in CANVAS_CATEGORIES → no sidebar section, no Inspector entry, no library cards); their pic bodies moved to `LEGACY_PIC_DEFS` and generateTikz splices in only the ones a model references (type or raw snippet), so normal diagrams stay lean; old sources parse back to type + label and re-generate with the pic defined; the Inspector keeps a legacy node's own shape visible in the Shape select |
+| B52 | M | selection handles × thin icons | The top-mid resize handle sits at y = −ry: for thin symbols (resistor ry 4.5 px, inductor 2 px, switch 5 px) its 7×7 box covered the glyph body, so pressing the upper half started a resize instead of a move. | FIXED — the selection box top is lifted to at least 8 px for icon types (thicker icons keep their historical box) |
+| B53 | L | CSS × legacy axes glyph | The `.glyph-arc-text` rule was dropped with the Physics set, but the legacy `axes` glyph still uses it for its x/y letters → they rendered in default black instead of the arc grey. | FIXED — rule restored with a legacy note |
+
+Cycle-19 probes that came back clean: all four link routes (straight/elbow/zigzag/curve) with
+labels and port-anchored endpoints round-trip generate→parse→generate byte-identically;
+arrow tips (legacy `->`/`<->` and arrows.meta pairs), dash patterns, colour and width keep
+working on port edges; scaled (2×) and rotated (90°) nodes emit the transformed pin offsets
+(`xshift=11mm`, `-1.2mm/-5.5mm`) and `portWorldCm` agrees; nodes without ports still export
+the historical `(n0) -- (n1)`; the connect preview and stroke-end snapping share the same
+`nodeAnchor()` as the finished link; `buildNodeG` (lightRender swap) re-creates hit rect +
+pins; all 24 previews and a mixed port-wired diagram with a styled legacy node compile with
+the bundled Tectonic.
